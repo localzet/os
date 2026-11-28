@@ -22,8 +22,12 @@ class CandidateScriptTests(unittest.TestCase):
 
     def test_installed_files_has_a_separate_real_screen_capture(self):
         script = module.installed_script("complete", native_files=True)
-        self.assertIn("launch_app_x11 localzet-candidate-nautilus /usr/bin/nautilus", script)
+        self.assertIn("launch_app_x11 localzet-candidate-nautilus nautilus", script)
         self.assertIn("/usr/bin/nautilus --new-window", script)
+        self.assertIn('gnome_shell_env="$(tr \'\\0\' \'\\n\' < "/proc/$gnome_shell_pid/environ")', script)
+        self.assertIn('DISPLAY=$x11_display', script)
+        self.assertIn('x11_env+=(--setenv="XAUTHORITY=$x11_authority")', script)
+        self.assertIn('systemd-run --user --wait --pipe --collect "${x11_env[@]}"', script)
         self.assertIn('busctl --user list --no-pager', script)
         self.assertIn("org.gnome.Nautilus", script)
         self.assertIn("getwindowname", script)
