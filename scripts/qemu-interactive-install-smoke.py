@@ -1498,20 +1498,19 @@ printf '\nLOCALZET_CANDIDATE_GLASS_BASE_READY\n'
 # dock button. The launcher must then report a mapped Mutter blur effect.
 sleep 12
 journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
-bounds="$(sed -n 's/.*Localzet Launcher: bounds=\([0-9,]*\).*/\1/p' <<< "$journal" | tail -n 1)"
-test -n "$bounds"
-if ! grep -Fq "Localzet Glass: wallpaper compositor effect active launcher mode=1" <<< "$journal"; then
-    printf 'LOCALZET_GLASS_DIAG_FAILURE effect-not-active\n'
+bounds="$(sed -n 's/.*Localzet Glass: wallpaper compositor effect active launcher .* bounds=\\([0-9,]*\\).*/\\1/p' <<< "$journal" | tail -n 1)"
+if [[ -z "$bounds" ]] || ! grep -Fq "Localzet Glass: wallpaper compositor effect active launcher mode=1" <<< "$journal"; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE effect-not-active-or-geometry-missing\\n'
     diagnostics="$(grep -E 'Localzet (Launcher: opened|Launcher: button=|Glass:|Dock: opaque fallback|Dock: material=)' <<< "$journal" | tail -n 40 || true)"
     while IFS= read -r line; do
-        printf 'LOCALZET_GLASS_DIAG %s\n' "${line:0:240}"
+        printf 'LOCALZET_GLASS_DIAG %s\\n' "${line:0:240}"
     done <<< "$diagnostics"
-    printf 'LOCALZET_GLASS_DIAG_SETTINGS uri=%s dark=%s crop=%s scheme=%s contrast=%s locked=%s\n' \
-        "$(gsettings_user get org.gnome.desktop.background picture-uri)" \
-        "$(gsettings_user get org.gnome.desktop.background picture-uri-dark)" \
-        "$(gsettings_user get org.gnome.desktop.background picture-options)" \
-        "$(gsettings_user get org.gnome.desktop.interface color-scheme)" \
-        "$(gsettings_user get org.gnome.desktop.a11y.interface high-contrast)" \
+    printf 'LOCALZET_GLASS_DIAG_SETTINGS uri=%s dark=%s crop=%s scheme=%s contrast=%s locked=%s\\n' \\
+        "$(gsettings_user get org.gnome.desktop.background picture-uri)" \\
+        "$(gsettings_user get org.gnome.desktop.background picture-uri-dark)" \\
+        "$(gsettings_user get org.gnome.desktop.background picture-options)" \\
+        "$(gsettings_user get org.gnome.desktop.interface color-scheme)" \\
+        "$(gsettings_user get org.gnome.desktop.a11y.interface high-contrast)" \\
         "$(loginctl show-session "$session" -p LockedHint --value)"
     exit 1
 fi
