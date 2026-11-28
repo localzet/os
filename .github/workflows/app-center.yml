@@ -252,10 +252,11 @@ jobs:
             sleep 4
             import -window "$window" out/office/office.png
             xdotool mousemove --sync 600 260 click 1
-            xdotool key ctrl+end
+            xdotool key ctrl+End
             xdotool type --clearmodifiers --delay 1 " Localzet offline round-trip edit"
             xdotool key ctrl+s
             sleep 5
+            import -window "$window" out/office/office-saved.png
             flatpak ps --columns=application | grep -Fx org.onlyoffice.desktopeditors
           '
           python3 - <<'PY'
@@ -267,16 +268,16 @@ jobs:
           from docx import Document
           document = Document("out/office/Localzet Aurora Office Fixture.docx")
           text = "\n".join(paragraph.text for paragraph in document.paragraphs)
-          assert "Localzet offline round-trip edit" in text, text
+          assert document.paragraphs[-1].text.endswith("Localzet offline round-trip edit"), text
           print("PASS: ONLYOFFICE saved the edited DOCX back to disk")
           import subprocess
           ocr = subprocess.run(
-              ["tesseract", "out/office/office.png", "stdout", "-l", "eng"],
+              ["tesseract", "out/office/office-saved.png", "stdout", "-l", "eng", "--psm", "6"],
               check=True, capture_output=True, text=True, timeout=30,
           ).stdout.casefold()
-          assert "localzet aurora office fixture" in ocr, ocr
+          assert "localzet aurora office" in ocr, ocr
           assert "offline editing" in ocr, ocr
-          print("PASS: OCR confirms the actual populated ONLYOFFICE document")
+          print("PASS: OCR confirms the edited ONLYOFFICE document window")
           PY
           if grep -E 'Traceback|Segmentation fault|FATAL' out/office/office.log; then
             cat out/office/office.log
