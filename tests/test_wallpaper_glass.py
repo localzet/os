@@ -228,14 +228,27 @@ class WallpaperGlassTests(unittest.TestCase):
         self.assertIn("github.base_ref == 'integration/aurora-professional-candidate'", workflow)
 
 
-    def test_date_menu_glass_runs_in_an_isolated_fresh_session(self):
+    def test_date_menu_glass_runs_in_the_same_clean_compositor_session(self):
         script = (ROOT / "scripts/ci/gnome50-visual-smoke.sh").read_text()
         workflow = (ROOT / ".github/workflows/gnome-visual-smoke.yml").read_text()
-        self.assertIn('if [[ "${LOCALZET_GLASS_MENU_ONLY:-0}" == "1" ]]', script)
+        self.assertIn('if [[ "${LOCALZET_TEST_DATE_MENU:-0}" == "1" ]]', script)
         self.assertIn('aurora-date-menu.png', script)
-        self.assertIn('LOCALZET_GLASS_MENU_ONLY: "1"', workflow)
-        self.assertIn('LOCALZET_GNOME_SMOKE_OUT: out/gnome-glass-menu', workflow)
-        self.assertIn('out/gnome-glass-menu/', workflow)
+        self.assertIn('xdotool key --clearmodifiers Escape', script)
+        self.assertIn('LOCALZET_TEST_DATE_MENU: "1"', workflow)
+        self.assertNotIn('LOCALZET_GLASS_MENU_ONLY', workflow)
+        self.assertNotIn('localzet-glass-menu-home', workflow)
+        self.assertNotIn('out/gnome-glass-menu/', workflow)
+
+    def test_installed_glass_qmp_click_uses_the_measured_launcher_button(self):
+        qemu = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
+        button = qemu.index('LOCALZET_CANDIDATE_GLASS_BUTTON')
+        baseline = qemu.index('LOCALZET_CANDIDATE_GLASS_BASE_READY')
+        self.assertLess(button, baseline)
+        self.assertIn('button_lines = [line for line in lines', qemu)
+        self.assertIn('self.click(round((bx + bw / 2) / (width - 1) * 32767)', qemu)
+        self.assertNotIn('round(124 / (width - 1)', qemu)
+        self.assertIn('LOCALZET_CANDIDATE_GLASS_CAPTURE_READY', qemu)
+        self.assertIn('Localzet Glass: wallpaper compositor effect active launcher mode=1', qemu)
 
 
     def test_visible_window_disables_dock_glass_before_tray_and_accessibility_fallback(self):
