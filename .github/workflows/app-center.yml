@@ -248,7 +248,8 @@ jobs:
               tail -n 160 out/office/office.log out/office/openbox.log >&2 || true
               exit 1
             fi
-            xdotool windowactivate --sync "$window"
+            xdotool windowraise "$window"
+            xdotool windowfocus --sync "$window"
             sleep 4
             import -window "$window" out/office/office.png
             xdotool mousemove --sync 600 260 click 1
