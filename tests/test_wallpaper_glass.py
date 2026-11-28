@@ -32,3 +32,8 @@ class WallpaperGlassTests(unittest.TestCase):
                     gray = im.convert("L")
                     return ImageStat.Stat(ImageChops.difference(gray.crop((0,0,3800,2160)), gray.crop((4,0,3804,2160)))).mean[0]
                 self.assertLess(edge(blurred), edge(original) * .2)
+
+
+    def test_complete_rc_installs_ocr_for_files_evidence(self):
+        workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text()
+        self.assertIn("python3-pil tesseract-ocr", workflow)
