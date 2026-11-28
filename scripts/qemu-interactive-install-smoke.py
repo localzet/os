@@ -1304,6 +1304,12 @@ files_fixture="$home/Localzet Visual Fixture"
 install -d -o localzet-test -g localzet-test "$files_fixture"
 printf 'Aurora Professional installed Files visual fixture\n' > "$files_fixture/README.md"
 printf 'metric,value\ncpu,17\nmemory,42\n' > "$files_fixture/metrics.csv"
+# Close the terminal used by the earlier launch smoke. All processes under
+# localzet-test belong to this disposable guest test, never the host user.
+runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+    systemctl --user stop localzet-candidate-ptyxis.service >/dev/null 2>&1 || true
+runuser -u localzet-test -- pkill -x ptyxis >/dev/null 2>&1 || true
 runuser -u localzet-test -- pkill -x nautilus >/dev/null 2>&1 || true
 launch_app_x11 localzet-candidate-nautilus nautilus \
     /usr/bin/nautilus --new-window "$files_fixture"
@@ -1337,8 +1343,16 @@ for attempt in $(seq 1 45); do
         height="$(sed -n 's/^HEIGHT=//p' <<< "$geometry")"
         [[ "$width" =~ ^[0-9]+$ && "$height" =~ ^[0-9]+$ ]] || continue
         (( width >= 600 && height >= 400 )) || continue
-        timeout 2 xdotool windowactivate "$candidate" || continue
-        for poll in $(seq 1 5); do
+        # Raise Files before moving the pointer into its own client area.
+        # This is important in Mutter sessions using focus-follows-mouse: the
+        # pointer must never remain over the earlier Ptyxis window.
+        center_x=$((x + width / 2))
+        center_y=$((y + height / 2))
+        timeout 2 xdotool windowraise "$candidate" || continue
+        timeout 2 xdotool mousemove --sync "$center_x" "$center_y" || continue
+        timeout 2 xdotool windowactivate --sync "$candidate" || continue
+        timeout 2 xdotool windowfocus --sync "$candidate" || continue
+        for poll in $(seq 1 10); do
             if [[ "$(xdotool getactivewindow 2>/dev/null || true)" == "$candidate" ]]; then
                 window="$candidate"
                 break
@@ -1376,9 +1390,21 @@ printf 'LOCALZET_CANDIDATE_FILES_CAPTURE_READY\n'
 sleep 12
 FILESWINDOW
 chmod 0755 /run/localzet-candidate-check/files-window.sh
-runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+if ! runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
-    systemd-run --user --wait --pipe --collect "${x11_env[@]}" /bin/bash /run/localzet-candidate-check/files-window.sh
+    systemd-run --user --unit=localzet-candidate-files-window --wait --pipe --collect \
+    "${x11_env[@]}" /bin/bash /run/localzet-candidate-check/files-window.sh; then
+    echo "Installed Files activation/capture failed; preserving user-unit diagnostics" >&2
+    runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+        journalctl --user -u localzet-candidate-files-window.service --no-pager -n 120 -o cat >&2 || true
+    runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+        systemctl --user status localzet-candidate-files-window.service --no-pager -l >&2 || true
+    xprop -root _NET_CLIENT_LIST _NET_ACTIVE_WINDOW >&2 || true
+    xwininfo -root -tree >&2 || true
+    exit 1
+fi
 runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" nautilus --quit || true
 printf 'PASS: installed Executive Files window was active over a populated user fixture\n'
