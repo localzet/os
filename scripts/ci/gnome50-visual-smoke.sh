@@ -144,10 +144,11 @@ PY
   grep -E "Localzet Dock: material=compositor .*allocated=[1-9][0-9]*x[1-9][0-9]* enabled=true" "$OUT/gnome-shell.log" || exit 1
   import -window root "$OUT/aurora-panel-experimental.png" || exit 1
   cp "$OUT/aurora-panel-experimental.png" "$OUT/gnome-running.png" || exit 1
-  if [[ "${LOCALZET_GLASS_MENU_ONLY:-0}" == "1" ]]; then
-    # Isolated fresh session: no application windows, so the wallpaper-only
-    # date menu is eligible for real Mutter background blur. Capture and exit
-    # immediately; this GNOME 50 devkit closes its outer window after menu input.
+  if [[ "${LOCALZET_TEST_DATE_MENU:-0}" == "1" ]]; then
+    # Run the wallpaper-only date-menu probe in this same clean compositor
+    # session, before any application window is opened. A second devkit
+    # invocation is intentionally avoided: it would create a different bus,
+    # runtime and HOME and could invalidate the screenshot session.
     width=$(xdotool getwindowgeometry --shell "$window" | sed -n 's/^WIDTH=//p')
     notify-send --app-name="Localzet" "Aurora" "Проверка уведомлений" || exit 1
     sleep 2
@@ -156,8 +157,9 @@ PY
     grep -F "Localzet Surfaces: opened dateMenu" "$OUT/gnome-shell.log" || exit 1
     grep -F "Localzet Glass: wallpaper compositor effect active dateMenu" "$OUT/gnome-shell.log" || exit 1
     import -window root "$OUT/aurora-date-menu.png" || exit 1
-    echo "PASS: native date menu captured with wallpaper-only Mutter background blur" > "$OUT/result.txt"
-    exit 0
+    echo "PASS: native date menu captured with wallpaper-only Mutter background blur" > "$OUT/date-menu-result.txt"
+    xdotool key --clearmodifiers Escape || exit 1
+    sleep 1
   fi
   # Devkit window content starts under its title bar; use the actual
   # dock position reported by the extension, not fixed monitor coordinates.
