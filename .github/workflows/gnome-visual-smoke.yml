@@ -54,6 +54,7 @@ jobs:
       - name: Verify native date-menu compositor glass in a fresh session
         timeout-minutes: 7
         env:
+          HOME: ${{ runner.temp }}/localzet-glass-menu-home
           LOCALZET_GLASS_MENU_ONLY: "1"
           LOCALZET_GNOME_SMOKE_OUT: out/gnome-glass-menu
         run: bash scripts/ci/gnome50-visual-smoke.sh
