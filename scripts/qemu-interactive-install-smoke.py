@@ -507,7 +507,7 @@ uid="$(id -u localzet-test)"
 # user units instead of assuming systemd --user imported DISPLAY/XAUTHORITY.
 gnome_shell_pid="$(pgrep -u "$uid" -x gnome-shell | head -n 1)"
 [[ -n "$gnome_shell_pid" ]]
-gnome_shell_env="$(tr '\\0' '\\n' < "/proc/$gnome_shell_pid/environ")"
+gnome_shell_env="$(tr '\0' '\n' < "/proc/$gnome_shell_pid/environ")"
 x11_display="$(sed -n 's/^DISPLAY=//p' <<< "$gnome_shell_env" | head -n 1)"
 x11_authority="$(sed -n 's/^XAUTHORITY=//p' <<< "$gnome_shell_env" | head -n 1)"
 [[ -n "$x11_display" ]] || { echo "Authenticated GNOME session has no XWayland DISPLAY" >&2; exit 1; }
@@ -515,7 +515,7 @@ x11_env=(--setenv=GDK_BACKEND=x11 --setenv=GSK_RENDERER=cairo --setenv=GTK_A11Y=
 if [[ -n "$x11_authority" ]]; then
     x11_env+=(--setenv="XAUTHORITY=$x11_authority")
 fi
-printf 'PASS: captured authenticated XWayland environment DISPLAY=%s\\n' "$x11_display"
+printf 'PASS: captured authenticated XWayland environment DISPLAY=%s\n' "$x11_display"
 # Launch from the real authenticated GNOME user manager, not a burst of
 # Alt+F2 keystrokes that can race the compositor and TTY switch.
 launch_app() {
