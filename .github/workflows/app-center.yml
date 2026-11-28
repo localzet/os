@@ -21,7 +21,7 @@ jobs:
       - name: Resolve and install signed archive gaming dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak gnome-software-plugin-flatpak lutris gamemode mangohud vulkan-tools mesa-vulkan-drivers ptyxis python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth xdotool dbus-x11 imagemagick python3-pil
+          sudo apt-get install -y --no-install-recommends flatpak gnome-software-plugin-flatpak lutris gamemode mangohud vulkan-tools mesa-vulkan-drivers ptyxis python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth xdotool dbus-x11 imagemagick python3-pil tesseract-ocr
           dpkg-query -W flatpak gnome-software-plugin-flatpak lutris gamemode mangohud vulkan-tools mesa-vulkan-drivers
           dpkg -L lutris | grep -Fx /usr/games/lutris
           test -x /usr/games/lutris
@@ -105,6 +105,13 @@ jobs:
               light_sample = sum(light.convert("RGB").getpixel((700, 500)))
               print("Dark/light background samples:", dark_sample, light_sample)
               assert light_sample > dark_sample + 300, "Libadwaita light fallback did not activate"
+          import subprocess
+          office_ocr = subprocess.run(
+              ["tesseract", "out/app-center/office.png", "stdout", "-l", "eng"],
+              check=True, capture_output=True, text=True, timeout=30,
+          ).stdout.casefold()
+          assert "onlyoffice" in office_ocr, office_ocr
+          print("PASS: App Center search exposes the ONLYOFFICE offer")
           for path in Path('out/app-center').glob('*.png'):
               with Image.open(path) as image:
                   assert image.width >= 500 and image.height >= 400, image.size
