@@ -1,33 +1,46 @@
 # Implementation and release acceptance
 
-No production release until approved visual direction and actual functionality
-are demonstrated. The physical alpha failed; do not treat QEMU-only evidence
-as product readiness. See [physical-test rework](../PHYSICAL-TEST-REWORK.md).
+No production release until the approved visual direction and actual
+functionality are demonstrated. QEMU-only evidence is not physical product
+readiness. See [physical-test rework](../PHYSICAL-TEST-REWORK.md).
 
 | Area | Acceptance evidence |
 | --- | --- |
-| Storage | VMD/RST/NVMe and AHCI detection on real hardware; distinguish controller absence from safety policy rejection; no unsafe RST toggles. |
+| Storage | VMD/RST/NVMe and AHCI detection on real hardware; distinguish controller absence from safety-policy rejection; no unsafe RST toggles. |
 | Installer | Review Calamares/Ubuntu installer backend. Explicit stable disk ID, separate SSD or explicitly selected unallocated space, before/after plan; preserve existing partition contents and EFI/GRUB/Windows Boot Manager. Existing ESP never formatted; unique EFI loader path, no overwrite of shared fallback or foreign GRUB. Boot both OSes, hash non-target data, fail safely on interruption/encryption/RAID/ambiguity. |
-| Desktop | Actual fresh ISO screenshots matching Professional design, multiple DPI/screens, keyboard, mouse, no clipped icons/labels, no duplicated UI, normal/fullscreen dock behavior, contrast and performance. |
-| Glass | Compare detailed, bright and dark backgrounds; demonstrate real blur and fallback, verify GPU and CPU rendering, no severe animation/frame regressions. |
+| Desktop | Actual fresh ISO screenshots matching the approved Professional reference, multiple DPI/screens, keyboard, mouse, no clipped icons/labels, no duplicated UI, normal/fullscreen dock behavior, contrast and performance. |
+| Glass | Compare detailed, bright and dark backgrounds; demonstrate compositor-backed blur and accessibility/performance fallback; verify GPU and CPU rendering, no severe animation/frame regressions. A devkit optical pass is not installed-ISO acceptance. |
 | Settings | One Control Center entry, all upstream panels intact, working Localzet integrations and About branding. |
-| Office/apps | Installed profiles and verified official sources, all selected desktop IDs, launch/open/save tests, Telegram mandatory in Standard/Complete, proxy failure tests. ONLYOFFICE must pass corresponding-source, license, and update-channel review before an ISO containing it can be published. |
-| Third-party redistribution | Every bundled third-party binary or Flatpak must have a pinned identity, license, source/build evidence and redistribution review. Missing package copyright notices or unverified UserNet/Telegram provenance block ISO upload. |
-| Containers | Actual rootless and rootful authorization tests; live Compose lifecycle, image/volume/network management, logs, metrics, terminal, remote contexts and rollback; no fake stats or insecure API. |
+| Office/apps | Standard/Complete App Center offers ONLYOFFICE Desktop Editors from the signed Flathub remote after explicit user consent; no LibreOffice fallback. Capture the actual editor window and verify DOCX/XLSX/PPTX open/edit/save/reopen, PDF, printing, Cyrillic, file associations and offline use. Record the upstream permission set. Telegram is mandatory in Standard/Complete; test launch and proxy-failure behavior. |
+| Third-party redistribution | Every bundled third-party binary or Flatpak must have pinned identity, license, corresponding-source/build evidence and redistribution review. The ONLYOFFICE Flathub payload is external and is not bundled by Localzet OS; its broad filesystem/network permissions must be disclosed. Native ONLYOFFICE DEB and UserNet Linux DEB remain engineering-only until their source/build, license and update gates pass. |
+| Containers | Actual rootless and rootful authorization tests; live supported Compose lifecycle, image/volume/network management, logs, metrics, terminal, remote SSH/TLS endpoints and rollback; no fake stats or insecure API. Clearly label unsupported native Docker contexts and remote resource operations. |
 | Windows | EXE/MSI, 32/64-bit, graphics, profile isolation of configuration, menu integration, backup/uninstall, Windows Runtime test evidence. |
 | Gaming | Legally acquired Witcher 3: installation, launch, in-game operation, save/load, GPU performance, relaunch; Steam/Proton/GOG sources and constraints. |
-| Network | NetBird + UserNet route/DNS coexistence; Telegram/Discord proxy-only no direct bypass including IPv6/UDP/DNS and reconnect; no credentials in logs. |
+| Network | NetBird + UserNet route/DNS coexistence; Telegram/Discord proxy-only no direct bypass including IPv6/UDP/DNS and reconnect; fail closed when proxy is unavailable; no credentials in logs. |
 | NectarLink | Actual upstream tray menu, Android pairing, revoke/reconnect, real status and permission-aware actions. |
-| Release | Signed update/build provenance, redistribution review, boot/recovery/physical QA, owner review of fresh screenshots and feature matrix. |
+| Release | Signed update/build provenance, redistribution review, boot/recovery/physical QA, owner review of fresh installed screenshots and feature matrix. |
 
-ONLYOFFICE 10.0.0 and the UserNet Linux DEB are currently engineering-only. Disposable CI may install and test them, but a public ISO artifact containing either package is forbidden until the exact source/build mapping, license/copyright notices, redistribution status and update channel are verified. The release gate also validates the installed Telegram Flatpak's exact Flathub app commit and GPL-3.0 metadata. Missing package copyright notices block publication. The CI must publish only logs, screenshots, package inventory and the ISO checksum until every gate is explicitly verified.\n\nMilestones: hardware and safe installer foundations; desktop design system
-and real compositor glass; profile provisioning; container/network backends;
-Windows/gaming; integrated QA. Keep each milestone truthful and separately
-testable; don't ship an alpha with placeholder features enabled by default.
+## Current distribution boundary
 
+- The native ONLYOFFICE DEB \`10.0.0-169\` and UserNet Linux DEB are
+  engineering-only. Do not bundle either in a redistributable ISO until the
+  exact corresponding-source/build mapping, license/copyright notices and
+  supported update channel are independently reviewed.
+- ONLYOFFICE is offered separately through the signed Flathub remote after
+  explicit user consent. The ISO contains the catalog entry, not the Flatpak
+  payload. The current upstream manifest grants host-filesystem and network
+  access; this must remain visible to the user. After installation, editing is
+  local and can work offline.
+- The profile planner remains read-only. A required application offer does not
+  imply that its binary is preinstalled or that the profile is install-ready.
+- The original approved PNG reference is still absent from the repository and
+  available file library. Preserve its recorded SHA-256
+  \`0352fc93154997b1bb7e3510a797f2fc74a257477957b9a023ab6fe1261622af\`; do not
+  substitute a mockup or claim a development screenshot matches it.
+- Do not publish a stable release or public ISO while any required software,
+  visual, redistribution or physical-acceptance gate remains open. A private
+  engineering artifact may be shared only with its exact checksum and explicit
+  limitations.
 
-The pinned ONLYOFFICE 10.0.0-169 package is currently engineering-only. Disposable
-CI may install and test it, but a public ISO containing it must not be uploaded
-until the exact corresponding source/build mapping, redistribution status and
-supported update channel are verified. Until then, publish only test evidence,
-inventory and the ISO checksum without the ISO binary.
+Keep each milestone truthful and separately testable. Do not ship an alpha with
+placeholder features enabled by default.

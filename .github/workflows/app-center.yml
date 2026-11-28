@@ -21,7 +21,7 @@ jobs:
       - name: Resolve and install signed archive gaming dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak gnome-software-plugin-flatpak lutris gamemode mangohud vulkan-tools mesa-vulkan-drivers ptyxis python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth xdotool dbus-x11 imagemagick python3-pil
+          sudo apt-get install -y --no-install-recommends flatpak gnome-software-plugin-flatpak lutris gamemode mangohud vulkan-tools mesa-vulkan-drivers ptyxis python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth xdotool dbus-x11 imagemagick python3-pil tesseract-ocr
           dpkg-query -W flatpak gnome-software-plugin-flatpak lutris gamemode mangohud vulkan-tools mesa-vulkan-drivers
           dpkg -L lutris | grep -Fx /usr/games/lutris
           test -x /usr/games/lutris
@@ -46,6 +46,7 @@ jobs:
           export GDK_BACKEND=x11 GSK_RENDERER=cairo
           export GTK_A11Y=none
           xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash -euo pipefail -c '
+            export ADW_DEBUG_COLOR_SCHEME=prefer-dark
             python3 -c "from localzet.app_center import main; raise SystemExit(main())" > out/app-center/gui.log 2>&1 &
             pid=$!
             trap "kill $pid 2>/dev/null || true" EXIT
@@ -66,13 +67,24 @@ jobs:
             sleep 1
             xdotool getwindowname "$window" | grep -F "Игры"
             import -window "$window" out/app-center/gaming.png
-            xdotool windowfocus "$window" key ctrl+f
+            xdotool windowfocus "$window" key ctrl+6
+            xdotool key ctrl+f
+            xdotool type ONLYOFFICE
+            sleep 1
+            import -window "$window" out/app-center/office.png
+            xdotool key ctrl+a
             xdotool type Steam
             sleep 1
             import -window "$window" out/app-center/search.png
-            gsettings set org.gnome.desktop.interface color-scheme prefer-light
-            sleep 2
-            import -window "$window" out/app-center/light.png
+            kill "$pid"
+            wait "$pid" || true
+            export ADW_DEBUG_COLOR_SCHEME=prefer-light
+            python3 -c "from localzet.app_center import main; raise SystemExit(main())" > out/app-center/gui-light.log 2>&1 &
+            pid=$!
+            window_light="$(timeout 40 xdotool search --sync --onlyvisible --name "Localzet" | head -n 1)"
+            test -n "$window_light"
+            sleep 3
+            import -window "$window_light" out/app-center/light.png
             kill -0 "$pid"
           '
           python3 - <<'PY'
@@ -86,8 +98,20 @@ jobs:
               start = rgb.getpixel((20, y))
               end = next((x for x in range(30, rgb.width - 20)
                           if sum(abs(a-b) for a,b in zip(rgb.getpixel((x,y)), start)) > 12), rgb.width)
-              print("Sidebar boundary at", end, "of", rgb.width)
-              assert 120 <= end <= rgb.width * .31, "Sidebar consumes too much width"
+              print("Dark sidebar boundary at", end, "of", rgb.width)
+              assert 120 <= end <= rgb.width * .31, "Dark sidebar consumes too much width"
+          with Image.open("out/app-center/system.png") as dark, Image.open("out/app-center/light.png") as light:
+              dark_sample = sum(dark.convert("RGB").getpixel((700, 500)))
+              light_sample = sum(light.convert("RGB").getpixel((700, 500)))
+              print("Dark/light background samples:", dark_sample, light_sample)
+              assert light_sample > dark_sample + 300, "Libadwaita light fallback did not activate"
+          import subprocess
+          office_ocr = subprocess.run(
+              ["tesseract", "out/app-center/office.png", "stdout", "-l", "eng"],
+              check=True, capture_output=True, text=True, timeout=30,
+          ).stdout.casefold()
+          assert "onlyoffice" in office_ocr, office_ocr
+          print("PASS: App Center search exposes the ONLYOFFICE offer")
           for path in Path('out/app-center').glob('*.png'):
               with Image.open(path) as image:
                   assert image.width >= 500 and image.height >= 400, image.size
@@ -128,3 +152,143 @@ jobs:
   preloaded-telegram:
     if: github.head_ref == 'feat/telegram-preloaded' || github.head_ref == 'design/apps-compact-catalog'
     uses: ./.github/workflows/telegram-preloaded.yml
+
+  office:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Flatpak and disposable desktop test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak openbox xvfb xauth xdotool dbus-x11 imagemagick python3-pil python3-docx tesseract-ocr
+      - name: Install ONLYOFFICE from the signed Flathub remote and record permissions
+        env:
+          XDG_DATA_HOME: ${{ runner.temp }}/onlyoffice-data
+          XDG_CONFIG_HOME: ${{ runner.temp }}/onlyoffice-config
+          XDG_CACHE_HOME: ${{ runner.temp }}/onlyoffice-cache
+          XDG_RUNTIME_DIR: ${{ runner.temp }}/onlyoffice-runtime
+        run: |
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          flatpak install --user --noninteractive --assumeyes --from https://dl.flathub.org/repo/appstream/org.onlyoffice.desktopeditors.flatpakref
+          flatpak info --user org.onlyoffice.desktopeditors
+          flatpak info --user --show-permissions org.onlyoffice.desktopeditors > office-permissions.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          permissions = {}
+          for line in Path("office-permissions.txt").read_text().splitlines():
+              if "=" in line and not line.startswith("["):
+                  key, value = line.split("=", 1)
+                  permissions[key] = set(filter(None, value.split(";")))
+          assert "host" in permissions.get("filesystems", set()), permissions
+          assert "network" in permissions.get("shared", set()), permissions
+          print("Reviewed ONLYOFFICE upstream permissions:", permissions)
+          PY
+          PYTHONPATH=src python3 - <<'PY'
+          from localzet.app_catalog import action, flatpak_installed
+          installed = flatpak_installed()
+          assert "org.onlyoffice.desktopeditors" in installed
+          assert action("office", installed) == (
+              "launch", ("/usr/bin/flatpak", "run", "org.onlyoffice.desktopeditors")
+          )
+          print("PASS: App Center detects the installed ONLYOFFICE Flatpak")
+          PY
+      - name: Create a local editable DOCX fixture
+        run: |
+          mkdir -p out/office
+          python3 - <<'PY'
+          from docx import Document
+          path = "out/office/Localzet Aurora Office Fixture.docx"
+          document = Document()
+          document.add_heading("Localzet Aurora Office Fixture", level=1)
+          document.add_paragraph("This local document is stored on disk for offline editing.")
+          document.save(path)
+          print("Created local DOCX fixture:", path)
+          PY
+      - name: Launch the actual ONLYOFFICE Flatpak window
+        env:
+          XDG_DATA_HOME: ${{ runner.temp }}/onlyoffice-data
+          XDG_CONFIG_HOME: ${{ runner.temp }}/onlyoffice-config
+          XDG_CACHE_HOME: ${{ runner.temp }}/onlyoffice-cache
+          XDG_RUNTIME_DIR: ${{ runner.temp }}/onlyoffice-runtime
+        run: |
+          mkdir -p out/office "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          export GDK_BACKEND=x11 GTK_A11Y=none QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1
+          xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -euo pipefail -c '
+            openbox --sm-disable > out/office/openbox.log 2>&1 &
+            wm=$!
+            document="$PWD/out/office/Localzet Aurora Office Fixture.docx"
+            flatpak run --user --verbose --env=GDK_BACKEND=x11 --env=QT_QPA_PLATFORM=xcb --env=LIBGL_ALWAYS_SOFTWARE=1 org.onlyoffice.desktopeditors "$document" > out/office/office.log 2>&1 &
+            pid=$!
+            trap "flatpak kill org.onlyoffice.desktopeditors >/dev/null 2>&1 || true; kill $pid $wm 2>/dev/null || true" EXIT
+            window=""
+            for attempt in $(seq 1 100); do
+              while read -r candidate; do
+                title="$(xdotool getwindowname "$candidate" 2>/dev/null || true)"
+                if grep -qi "Localzet Aurora Office Fixture" <<< "$title"; then
+                  window="$candidate"
+                  break
+                fi
+              done < <(xdotool search --onlyvisible --name ".*" 2>/dev/null || true)
+              [[ -n "$window" ]] && break
+              sleep 1
+            done
+            if [[ -z "$window" ]]; then
+              echo "ONLYOFFICE did not open the local DOCX fixture" >&2
+              ps -ef >&2 || true
+              flatpak ps --columns=application,instance,pid >&2 || true
+              xprop -root _NET_CLIENT_LIST _NET_ACTIVE_WINDOW >&2 || true
+              xdotool search --onlyvisible --name ".*" 2>/dev/null | while read -r candidate; do
+                printf "Window %s: " "$candidate"
+                xdotool getwindowname "$candidate" 2>/dev/null || true
+                xprop -id "$candidate" WM_CLASS 2>/dev/null || true
+              done
+              tail -n 160 out/office/office.log out/office/openbox.log >&2 || true
+              exit 1
+            fi
+            xdotool windowraise "$window"
+            xdotool windowfocus --sync "$window"
+            sleep 4
+            import -window "$window" out/office/office.png
+            xdotool mousemove --sync 600 260 click 1
+            xdotool key ctrl+End
+            xdotool type --clearmodifiers --delay 1 " Localzet offline round-trip edit"
+            xdotool key ctrl+s
+            sleep 5
+            import -window "$window" out/office/office-saved.png
+            flatpak ps --columns=application | grep -Fx org.onlyoffice.desktopeditors
+          '
+          python3 - <<'PY'
+          from PIL import Image
+          image = Image.open("out/office/office.png").convert("RGB")
+          assert image.width >= 900 and image.height >= 600, image.size
+          assert len(set(image.resize((80, 50)).getdata())) >= 32, "Blank ONLYOFFICE window"
+          print("PASS: real ONLYOFFICE Flatpak document window", image.size)
+          from docx import Document
+          document = Document("out/office/Localzet Aurora Office Fixture.docx")
+          text = "\n".join(paragraph.text for paragraph in document.paragraphs)
+          assert document.paragraphs[-1].text.endswith("Localzet offline round-trip edit"), text
+          print("PASS: ONLYOFFICE saved the edited DOCX back to disk")
+          import subprocess
+          ocr = subprocess.run(
+              ["tesseract", "out/office/office-saved.png", "stdout", "-l", "eng", "--psm", "6"],
+              check=True, capture_output=True, text=True, timeout=30,
+          ).stdout.casefold()
+          assert "localzet aurora office" in ocr, ocr
+          assert "offline editing" in ocr, ocr
+          print("PASS: OCR confirms the edited ONLYOFFICE document window")
+          PY
+          if grep -E 'Traceback|Segmentation fault|FATAL' out/office/office.log; then
+            cat out/office/office.log
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: onlyoffice-flathub-window-evidence
+          path: |
+            out/office/
+            office-permissions.txt
+          retention-days: 7

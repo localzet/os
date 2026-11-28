@@ -23,6 +23,10 @@ class ProfileTests(unittest.TestCase):
         self.assertNotIn("libreoffice", " ".join(result["ubuntu_package_candidates"]))
         self.assertNotIn("onlyoffice-desktopeditors", result["ubuntu_package_candidates"])
         self.assertIn("office", result["external_or_localzet_pending"])
+        office = self.data["applications"]["office"]
+        self.assertEqual(office["source"], "upstream")
+        self.assertEqual(office["packages"], [])
+        self.assertEqual(office["url"], "https://flathub.org/apps/org.onlyoffice.desktopeditors")
         self.assertIn("gpu-unlocker", result["external_or_localzet_pending"])
         self.assertTrue({"codex", "claude-code"} <= set(result["external_or_localzet_pending"]))
         self.assertTrue({"bubblewrap", "socat", "nodejs", "ripgrep"} <= set(result["ubuntu_package_candidates"]))

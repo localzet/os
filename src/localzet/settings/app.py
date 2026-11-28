@@ -81,7 +81,7 @@ def main() -> int:
             page = Adw.PreferencesPage()
             group = Adw.PreferencesGroup(
                 title="Модули Localzet OS",
-                description="Каталог возможностей. Установка появится после проверки системного backend.",
+                description="Каталог возможностей. Статус показывает готовность интеграции, а не факт установки; приложения устанавливаются через Центр приложений и системные инструменты.",
             )
             root = Path(__file__).resolve().parents[3]
             options = (Path("/opt/localzet-os/config/modules"), root / "config/modules")

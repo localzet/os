@@ -17,8 +17,8 @@ class ModuleTests(unittest.TestCase):
         self.assertEqual(catalog["ai-development"].depends_on, ("developer", "usernet"))
         self.assertEqual([m.id for m in resolve(catalog, ("ai-development",))],
                          ["developer", "usernet", "ai-development"])
-        self.assertEqual(catalog['office'].packages, ('onlyoffice-desktopeditors',))
-        self.assertEqual(catalog['office'].status, 'planned')
+        self.assertEqual(catalog['office'].packages, ())
+        self.assertEqual(catalog['office'].status, 'supported')
         self.assertEqual(catalog['phone'].status, 'prototype')
         self.assertEqual(catalog['phone'].packages, ('nectarlink',))
         self.assertEqual(catalog["usernet"].status, "prototype")

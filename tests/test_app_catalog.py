@@ -46,6 +46,23 @@ class AppCatalogTests(unittest.TestCase):
         with patch.object(c, "executable", side_effect=lambda p: p == "/usr/bin/onlyoffice-desktopeditors"):
             self.assertEqual(c.action("office", frozenset()), ("launch", ("/usr/bin/onlyoffice-desktopeditors",)))
 
+    def test_office_has_a_confirmed_flathub_install_and_launch_path(self):
+        app = c.APPS["office"]
+        self.assertEqual(app.flatpak_id, "org.onlyoffice.desktopeditors")
+        self.assertIn("host filesystem + network access", app.note)
+        self.assertEqual(
+            c.install_command("office"),
+            ("/usr/bin/flatpak", "install", "--user", "--from",
+             "https://dl.flathub.org/repo/appstream/org.onlyoffice.desktopeditors.flatpakref"),
+        )
+        with patch.object(c, "executable", side_effect=lambda p: p in (c.FLATPAK, c.PTYXIS)):
+            self.assertEqual(c.action("office", frozenset())[0], "install")
+            self.assertEqual(c.action_source("office", "install", c.terminal_command("office")), "Flathub")
+        self.assertEqual(
+            c.action("office", frozenset({"org.onlyoffice.desktopeditors"})),
+            ("launch", (c.FLATPAK, "run", "org.onlyoffice.desktopeditors")),
+        )
+
     def test_native_vendor_apps_are_detected_without_reinstall(self):
         for key, path in (("vscode", "/usr/bin/code"), ("chrome", "/usr/bin/google-chrome-stable"),
                           ("edge", "/usr/bin/microsoft-edge-stable")):
