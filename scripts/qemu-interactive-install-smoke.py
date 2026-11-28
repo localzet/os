@@ -510,7 +510,30 @@ gnome_shell_pid="$(pgrep -u "$uid" -x gnome-shell | head -n 1)"
 gnome_shell_env="$(tr '\0' '\n' < "/proc/$gnome_shell_pid/environ")"
 x11_display="$(sed -n 's/^DISPLAY=//p' <<< "$gnome_shell_env" | head -n 1)"
 x11_authority="$(sed -n 's/^XAUTHORITY=//p' <<< "$gnome_shell_env" | head -n 1)"
-[[ -n "$x11_display" ]] || { echo "Authenticated GNOME session has no XWayland DISPLAY" >&2; exit 1; }
+if [[ -z "$x11_display" ]]; then
+    # Mutter may expose an XWayland socket without importing DISPLAY into the
+    # compositor environment. Use only a socket that already exists.
+    for socket in /tmp/.X11-unix/X*; do
+        [[ -S "$socket" ]] || continue
+        x11_display=":${socket##*X}"
+        break
+    done
+fi
+if [[ -z "$x11_display" ]]; then
+    echo "Authenticated GNOME session has no XWayland display/socket" >&2
+    printf 'Session type: %s\\n' "$(loginctl show-session "$session" -p Type --value)" >&2
+    pgrep -a Xwayland >&2 || true
+    find /tmp/.X11-unix -maxdepth 1 -type s -printf '%f\\n' >&2 || true
+    journalctl -b --no-pager -o cat | grep -i Xwayland | tail -n 40 >&2 || true
+    exit 1
+fi
+if [[ -z "$x11_authority" ]]; then
+    for candidate in "$home/.Xauthority" /run/user/"$uid"/.mutter-Xwaylandauth.*; do
+        [[ -f "$candidate" ]] || continue
+        x11_authority="$candidate"
+        break
+    done
+fi
 x11_env=(--setenv=GDK_BACKEND=x11 --setenv=GSK_RENDERER=cairo --setenv=GTK_A11Y=none --setenv=WAYLAND_DISPLAY= --setenv=XDG_CURRENT_DESKTOP=GNOME --setenv="DISPLAY=$x11_display")
 if [[ -n "$x11_authority" ]]; then
     x11_env+=(--setenv="XAUTHORITY=$x11_authority")
