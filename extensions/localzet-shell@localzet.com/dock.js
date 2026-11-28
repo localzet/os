@@ -5,7 +5,7 @@ import St from 'gi://St';
 import Clutter from 'gi://Clutter';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {AuroraLauncher} from './launcher.js';
-import {hasStageAllocation, wallpaperGlassAvailable, wallpaperPath} from './wallpaper-glass.js';
+import {hasStageAllocation, wallpaperGlassUnavailableReason, wallpaperPath} from './wallpaper-glass.js';
 
 export class LocalzetDock {
     constructor(path) {
@@ -16,6 +16,7 @@ export class LocalzetDock {
         this._interface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
         this._materialPath = wallpaperPath();
         this._materialActive = false;
+        this._lastMaterialReason = null;
         this._glassEffect = null;
         this._materialIdle = 0;
         this._materialRefreshPending = false;
@@ -278,14 +279,27 @@ export class LocalzetDock {
         if (this._destroyed || !this._anchor || this._actorDestroyed ||
             this._anchorGeometrySource)
             return;
-        // The dock can grow after favorites resolve. Re-log the anchor after
-        // every allocation so visual automation never clicks a stale slot.
-        this._anchorGeometrySource = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-            this._anchorGeometrySource = 0;
+        // Allocation can be delivered before the actor is mapped. Retry for
+        // a bounded two seconds so the installed-session probe receives real
+        // Mutter coordinates rather than silently losing its launcher anchor.
+        let attempts = 0;
+        this._anchorGeometrySource = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 50, () => {
+            if (this._destroyed || !this._anchor || this._actorDestroyed) {
+                this._anchorGeometrySource = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            const mapped = this._anchor.get_stage() !== null && this._anchor.is_mapped();
             const [x, y] = this._anchor.get_transformed_position();
             const [w, h] = this._anchor.get_transformed_size();
-            if (w <= 0 || h <= 0)
+            if (!mapped || w <= 0 || h <= 0) {
+                attempts++;
+                if (attempts < 40)
+                    return GLib.SOURCE_CONTINUE;
+                this._anchorGeometrySource = 0;
+                console.warn('Localzet Launcher: anchor geometry unavailable after 40 mapped-allocation checks');
                 return GLib.SOURCE_REMOVE;
+            }
+            this._anchorGeometrySource = 0;
             console.log('Localzet Launcher: button=' + [x, y, w, h].map(Math.round).join(','));
             return GLib.SOURCE_REMOVE;
         });
@@ -317,8 +331,12 @@ export class LocalzetDock {
     _refreshMaterial() {
         if (this._destroyed || !this._actor || this._actorDestroyed || this._materialRefreshPending)
             return;
-        const active = wallpaperGlassAvailable(
+        const reason = wallpaperGlassUnavailableReason(
             this._background, this._interface, this._settings, this._materialPath);
+        const active = reason === null;
+        if (!active && this._lastMaterialReason !== reason)
+            console.log('Localzet Dock: opaque fallback reason=' + reason);
+        this._lastMaterialReason = active ? null : reason;
         if (active && !this._glassEffect) {
             // Mutter 50 can silently skip BACKGROUND effects before the dock
             // has a mapped, non-zero allocation. notify::allocation retries.

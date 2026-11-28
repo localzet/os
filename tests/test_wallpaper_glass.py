@@ -185,12 +185,34 @@ class WallpaperGlassTests(unittest.TestCase):
         self.assertIn("this._anchor.connect('notify::allocation'", dock)
         self.assertIn("this._actor.connect('notify::allocation'", dock)
         self.assertIn("this._logAnchorBounds()", dock)
+        self.assertIn("GLib.SOURCE_CONTINUE", dock)
 
     def test_installed_glass_geometry_is_logged_without_experimental_environment(self):
         dock = (ROOT / "extensions/localzet-shell@localzet.com/dock.js").read_text()
         anchor = dock[dock.index("    _logAnchorBounds() {"):dock.index("    _clearMaterial() {")]
         self.assertIn("console.log('Localzet Launcher: button='", anchor)
+        self.assertIn("GLib.timeout_add(GLib.PRIORITY_DEFAULT, 50", anchor)
+        self.assertIn("this._anchor.is_mapped()", anchor)
+        self.assertIn("attempts < 40", anchor)
         self.assertNotIn("LOCALZET_EXPERIMENTAL_GLASS", anchor)
+
+    def test_installed_glass_failure_emits_bounded_diagnostics(self):
+        qemu = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
+        self.assertIn("LOCALZET_GLASS_DIAG_EXTENSIONS", qemu)
+        self.assertIn("LOCALZET_GLASS_DIAG_BUTTON", qemu)
+        self.assertIn("LOCALZET_GLASS_DIAG_FAILURE", qemu)
+        self.assertIn("tail -n 40", qemu)
+        self.assertIn("Installed compositor glass diagnostic failed", qemu)
+
+    def test_glass_fallback_reason_is_privacy_safe_and_explicit(self):
+        source = (ROOT / "extensions/localzet-shell@localzet.com/wallpaper-glass.js").read_text()
+        helper = source[source.index("export function wallpaperGlassUnavailableReason"):
+                        source.index("export function wallpaperGlassAvailable")]
+        self.assertIn("visible-windows:", helper)
+        self.assertIn("'high-contrast'", helper)
+        self.assertIn("'scale-factor'", helper)
+        self.assertNotIn("get_title()", helper)
+        self.assertNotIn("get_wm_class()", helper)
 
     def test_popup_disposal_guards_against_actor_use_after_free(self):
         source = (ROOT / "extensions/localzet-shell@localzet.com/wallpaper-glass.js").read_text()

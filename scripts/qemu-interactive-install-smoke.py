@@ -256,6 +256,11 @@ class Guest:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             lines = self.serial.read_bytes().splitlines() if self.serial.exists() else []
+            glass_failures = [line for line in lines
+                              if line.startswith(b"LOCALZET_GLASS_DIAG_FAILURE ")]
+            if glass_failures:
+                raise RuntimeError("Installed compositor glass diagnostic failed: " +
+                                   glass_failures[-1].decode("utf-8", "replace"))
             if b"LOCALZET_CANDIDATE_FILES_CAPTURE_READY" in lines and not getattr(self, "_files_qmp_captured", False):
                 # The guest already verified the real Nautilus window is active.
                 # Do not move the pointer: focus-follows-mouse could raise another
@@ -1421,9 +1426,21 @@ gsettings_user set org.gnome.desktop.background picture-uri-dark "file://$wallpa
 test "$(gsettings_user get org.gnome.desktop.background picture-uri-dark)" = "'file://$wallpaper'"
 test "$(gsettings_user get org.gnome.desktop.background picture-options)" = "'zoom'"
 sleep 3
+active_extensions="$(runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+    gnome-extensions list --active 2>&1 || true)"
+printf 'LOCALZET_GLASS_DIAG_EXTENSIONS %s\n' "$(tr '\n' ',' <<< "$active_extensions")"
 journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
 button_bounds="$(sed -n 's/.*Localzet Launcher: button=\([0-9,]*\).*/\1/p' <<< "$journal" | tail -n 1)"
-test -n "$button_bounds"
+printf 'LOCALZET_GLASS_DIAG_BUTTON %s\n' "${button_bounds:-missing}"
+if [[ -z "$button_bounds" ]]; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE no-anchor-geometry\n'
+    diagnostics="$(grep -E 'Localzet (Launcher: button=|Glass:|Dock: opaque fallback|Dock: material=)' <<< "$journal" | tail -n 40 || true)"
+    while IFS= read -r line; do
+        printf 'LOCALZET_GLASS_DIAG %s\n' "${line:0:240}"
+    done <<< "$diagnostics"
+    exit 1
+fi
 printf 'LOCALZET_CANDIDATE_GLASS_BUTTON %s\n' "$button_bounds"
 printf '\nLOCALZET_CANDIDATE_GLASS_BASE_READY\n'
 # The QMP host captures the untouched checkerboard and clicks the measured
@@ -1433,14 +1450,18 @@ journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
 bounds="$(sed -n 's/.*Localzet Launcher: bounds=\([0-9,]*\).*/\1/p' <<< "$journal" | tail -n 1)"
 test -n "$bounds"
 if ! grep -Fq "Localzet Glass: wallpaper compositor effect active launcher mode=1" <<< "$journal"; then
-    echo "Installed-session compositor glass did not activate; recent Localzet diagnostics:"
-    grep -E 'Localzet (Launcher|Glass|Dock)' <<< "$journal" | tail -n 100 || true
-    printf 'picture-uri=%s\n' "$(gsettings_user get org.gnome.desktop.background picture-uri)"
-    printf 'picture-uri-dark=%s\n' "$(gsettings_user get org.gnome.desktop.background picture-uri-dark)"
-    printf 'picture-options=%s\n' "$(gsettings_user get org.gnome.desktop.background picture-options)"
-    printf 'color-scheme=%s\n' "$(gsettings_user get org.gnome.desktop.interface color-scheme)"
-    printf 'high-contrast=%s\n' "$(gsettings_user get org.gnome.desktop.a11y.interface high-contrast)"
-    printf 'session-locked=%s\n' "$(loginctl show-session "$session" -p LockedHint --value)"
+    printf 'LOCALZET_GLASS_DIAG_FAILURE effect-not-active\n'
+    diagnostics="$(grep -E 'Localzet (Launcher: opened|Launcher: button=|Glass:|Dock: opaque fallback|Dock: material=)' <<< "$journal" | tail -n 40 || true)"
+    while IFS= read -r line; do
+        printf 'LOCALZET_GLASS_DIAG %s\n' "${line:0:240}"
+    done <<< "$diagnostics"
+    printf 'LOCALZET_GLASS_DIAG_SETTINGS uri=%s dark=%s crop=%s scheme=%s contrast=%s locked=%s\n' \
+        "$(gsettings_user get org.gnome.desktop.background picture-uri)" \
+        "$(gsettings_user get org.gnome.desktop.background picture-uri-dark)" \
+        "$(gsettings_user get org.gnome.desktop.background picture-options)" \
+        "$(gsettings_user get org.gnome.desktop.interface color-scheme)" \
+        "$(gsettings_user get org.gnome.desktop.a11y.interface high-contrast)" \
+        "$(loginctl show-session "$session" -p LockedHint --value)"
     exit 1
 fi
 printf 'LOCALZET_CANDIDATE_GLASS_GEOMETRY %s\n' "$bounds"

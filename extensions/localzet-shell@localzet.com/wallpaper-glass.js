@@ -19,27 +19,44 @@ export function wallpaperPath() {
     return WALLPAPER;
 }
 
-export function wallpaperGlassAvailable(background, settings, contrast, path) {
+export function wallpaperGlassUnavailableReason(background, settings, contrast, path) {
     // Every unsupported/accessibility state fails closed to the opaque style.
-    if (GLib.getenv('LOCALZET_DISABLE_GLASS') === '1' ||
-        contrast.get_boolean('high-contrast') ||
-        Main.sessionMode.isLocked || Main.sessionMode.isGreeter || Main.overview.visible ||
-        Main.layoutManager.monitors.length !== 1 ||
-        St.ThemeContext.get_for_stage(global.stage).scale_factor !== 1)
-        return false;
+    if (GLib.getenv('LOCALZET_DISABLE_GLASS') === '1')
+        return 'disabled';
+    if (contrast.get_boolean('high-contrast'))
+        return 'high-contrast';
+    if (Main.sessionMode.isLocked)
+        return 'locked';
+    if (Main.sessionMode.isGreeter)
+        return 'greeter';
+    if (Main.overview.visible)
+        return 'overview';
+    if (Main.layoutManager.monitors.length !== 1)
+        return 'monitor-count';
+    if (St.ThemeContext.get_for_stage(global.stage).scale_factor !== 1)
+        return 'scale-factor';
 
     const dark = settings.get_string('color-scheme') === 'prefer-dark';
     const uri = background.get_string(dark ? 'picture-uri-dark' : 'picture-uri');
-    if (uri !== Gio.File.new_for_path(path).get_uri() ||
-        background.get_string('picture-options') !== 'zoom' ||
-        !GLib.file_test(path, GLib.FileTest.IS_REGULAR))
-        return false;
+    if (uri !== Gio.File.new_for_path(path).get_uri())
+        return 'wallpaper-uri';
+    if (background.get_string('picture-options') !== 'zoom')
+        return 'wallpaper-crop';
+    if (!GLib.file_test(path, GLib.FileTest.IS_REGULAR))
+        return 'wallpaper-missing';
 
-    // The dock and popovers use wallpaper-only glass. Never blur live windows.
-    if (global.workspace_manager.get_active_workspace().list_windows().some(w =>
-        !w.minimized && w.showing_on_its_workspace()))
-        return false;
-    return !!Main.layoutManager.primaryMonitor;
+    // Count only; never log window titles, application names or other content.
+    const visibleWindows = global.workspace_manager.get_active_workspace().list_windows()
+        .filter(w => !w.minimized && w.showing_on_its_workspace());
+    if (visibleWindows.length)
+        return 'visible-windows:' + visibleWindows.length;
+    if (!Main.layoutManager.primaryMonitor)
+        return 'no-primary-monitor';
+    return null;
+}
+
+export function wallpaperGlassAvailable(background, settings, contrast, path) {
+    return wallpaperGlassUnavailableReason(background, settings, contrast, path) === null;
 }
 
 export function hasStageAllocation(actor) {
@@ -55,6 +72,7 @@ export class WallpaperGlass {
         this._effectActor = null;
         this._idle = 0;
         this._disposed = false;
+        this._lastFallbackReason = null;
         this._allocationSignals = [];
         this._allocationTimeout = 0;
         // The desktop wallpaper lives inside global.window_group, itself a
@@ -154,12 +172,22 @@ export class WallpaperGlass {
     }
 
     _refresh() {
-        if (this._disposed || !this._backdrop || !this._stackingSupported || !this._menu.isOpen ||
-            !wallpaperGlassAvailable(this._background, this._interface, this._contrast, this._path)) {
+        if (this._disposed || !this._backdrop || !this._stackingSupported || !this._menu.isOpen) {
             this._clearAllocationWait();
             this._restore();
             return;
         }
+        const reason = wallpaperGlassUnavailableReason(
+            this._background, this._interface, this._contrast, this._path);
+        if (reason) {
+            if (this._lastFallbackReason !== reason)
+                console.log('Localzet Glass: opaque fallback ' + this._surface + ' reason=' + reason);
+            this._lastFallbackReason = reason;
+            this._clearAllocationWait();
+            this._restore();
+            return;
+        }
+        this._lastFallbackReason = null;
         if (this._effect)
             return;
 
