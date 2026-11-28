@@ -56,6 +56,8 @@ def ensure_ci_kvm_access(device: Path = Path("/dev/kvm")) -> bool:
 LOCK_RECHECK = b"LOCALZET_CANDIDATE_STILL_LOCKED"
 GLASS_BASE_READY = b"LOCALZET_CANDIDATE_GLASS_BASE_READY"
 GLASS_READY = b"LOCALZET_CANDIDATE_GLASS_CAPTURE_READY"
+GLASS_HIGH_CONTRAST_READY = b"LOCALZET_CANDIDATE_GLASS_HIGH_CONTRAST_READY"
+GLASS_RESTORED = b"LOCALZET_CANDIDATE_GLASS_RESTORED"
 
 
 def foreign_fixture_module():
@@ -245,6 +247,20 @@ class Guest:
         # Exclude titlebar and outer wallpaper; inspect central app content.
         return (x + w//10, y + h//10, w*8//10, h*8//10)
 
+    def _glass_detail_ratio(self, image_path):
+        from PIL import Image, ImageChops, ImageFilter, ImageStat
+        base_path = self.screen.with_name(f"{self.screen.stem}-glass-base.ppm")
+        region = self._glass_region
+        with Image.open(base_path) as base_source, Image.open(image_path) as glass_source:
+            base = base_source.convert("L").crop(region)
+            glass = glass_source.convert("L").crop(region)
+        base_low = base.filter(ImageFilter.GaussianBlur(radius=6))
+        glass_low = glass.filter(ImageFilter.GaussianBlur(radius=6))
+        base_high = ImageChops.difference(base, base_low)
+        glass_high = ImageChops.difference(glass, glass_low)
+        sigma = lambda image: ImageStat.Stat(image).stddev[0]
+        return sigma(glass_high) / sigma(base_high), sigma(glass_low) / sigma(base_low)
+
     def launch(self, app):
         self.key("alt-f2")
         time.sleep(1)
@@ -351,20 +367,17 @@ class Guest:
                 from PIL import Image, ImageChops, ImageFilter, ImageStat
                 region = (x + int(width * .30), y + int(height * .48),
                           x + int(width * .75), y + int(height * .77))
-                with Image.open(base_path) as base_source, Image.open(path) as glass_source:
+                self._glass_region = region
+                with Image.open(base_path) as base_source:
                     base = base_source.convert("L").crop(region)
-                    glass = glass_source.convert("L").crop(region)
+                from PIL import ImageStat
                 base_low = base.filter(ImageFilter.GaussianBlur(radius=6))
-                glass_low = glass.filter(ImageFilter.GaussianBlur(radius=6))
                 base_high = ImageChops.difference(base, base_low)
-                glass_high = ImageChops.difference(glass, glass_low)
-                sigma = lambda image: ImageStat.Stat(image).stddev[0]
-                base_high_sigma, glass_high_sigma = sigma(base_high), sigma(glass_high)
-                base_low_sigma, glass_low_sigma = sigma(base_low), sigma(glass_low)
+                base_high_sigma = ImageStat.Stat(base_high).stddev[0]
+                base_low_sigma = ImageStat.Stat(base_low).stddev[0]
                 if base_high_sigma < 10 or base_low_sigma < 10:
                     raise RuntimeError("Installed wallpaper probe lacks independent high- and low-frequency detail")
-                high_ratio = glass_high_sigma / base_high_sigma
-                low_ratio = glass_low_sigma / base_low_sigma
+                high_ratio, low_ratio = self._glass_detail_ratio(path)
                 print("Installed QEMU glass high-frequency ratio:", round(high_ratio, 3),
                       "low-frequency retention:", round(low_ratio, 3), flush=True)
                 if high_ratio >= .15:
@@ -372,6 +385,32 @@ class Guest:
                 if low_ratio <= .15:
                     raise RuntimeError("Installed glass is opaque; low-frequency wallpaper detail vanished")
                 self._glass_qmp_captured = True
+            if GLASS_HIGH_CONTRAST_READY in lines and not getattr(self, "_glass_high_contrast_captured", False):
+                self.wake_display()
+                time.sleep(2)
+                self.capture("glass-high-contrast")
+                path = self.screen.with_name(f"{self.screen.stem}-glass-high-contrast.ppm")
+                if not path.is_file():
+                    raise RuntimeError("Missing installed high-contrast fallback screenshot")
+                high_ratio, low_ratio = self._glass_detail_ratio(path)
+                print("Installed high-contrast glass fallback high-frequency ratio:",
+                      round(high_ratio, 3), "low-frequency retention:", round(low_ratio, 3), flush=True)
+                if high_ratio <= .15:
+                    raise RuntimeError("High-contrast mode retained compositor wallpaper blur")
+                self._glass_high_contrast_captured = True
+            if GLASS_RESTORED in lines and not getattr(self, "_glass_restored_captured", False):
+                self.wake_display()
+                time.sleep(2)
+                self.capture("glass-restored")
+                path = self.screen.with_name(f"{self.screen.stem}-glass-restored.ppm")
+                if not path.is_file():
+                    raise RuntimeError("Missing restored compositor glass screenshot")
+                high_ratio, low_ratio = self._glass_detail_ratio(path)
+                print("Restored compositor glass high-frequency ratio:",
+                      round(high_ratio, 3), "low-frequency retention:", round(low_ratio, 3), flush=True)
+                if high_ratio >= .15 or low_ratio <= .15:
+                    raise RuntimeError("Compositor glass did not restore after high-contrast mode")
+                self._glass_restored_captured = True
             if marker in lines:
                 print(f"PASS: {marker.decode()}", flush=True)
                 return
@@ -1467,6 +1506,29 @@ fi
 printf 'LOCALZET_CANDIDATE_GLASS_GEOMETRY %s\n' "$bounds"
 printf '\nLOCALZET_CANDIDATE_GLASS_CAPTURE_READY\n'
 sleep 10
+# High contrast must remove wallpaper blur immediately and restore it when disabled.
+gsettings_user set org.gnome.desktop.a11y.interface high-contrast true
+sleep 2
+journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
+if ! grep -Fq "Localzet Glass: opaque fallback launcher reason=high-contrast" <<< "$journal"; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE high-contrast-fallback-not-active\n'
+    diagnostics="$(grep -E 'Localzet Glass:|Localzet Launcher:' <<< "$journal" | tail -n 40 || true)"
+    while IFS= read -r line; do printf 'LOCALZET_GLASS_DIAG %s\n' "${line:0:240}"; done <<< "$diagnostics"
+    exit 1
+fi
+printf '\nLOCALZET_CANDIDATE_GLASS_HIGH_CONTRAST_READY\n'
+sleep 3
+gsettings_user set org.gnome.desktop.a11y.interface high-contrast false
+sleep 2
+journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
+if ! grep -Fq "Localzet Glass: wallpaper compositor effect active launcher mode=1" <<< "$journal"; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE glass-not-restored-after-high-contrast\n'
+    diagnostics="$(grep -E 'Localzet Glass:|Localzet Launcher:' <<< "$journal" | tail -n 40 || true)"
+    while IFS= read -r line; do printf 'LOCALZET_GLASS_DIAG %s\n' "${line:0:240}"; done <<< "$diagnostics"
+    exit 1
+fi
+printf '\nLOCALZET_CANDIDATE_GLASS_RESTORED\n'
+sleep 3
 restore_glass_wallpaper
 trap - EXIT
 loginctl lock-session "$session"
@@ -1681,6 +1743,8 @@ def main():
             installed.wait(WINE_READY, 900 if args.fixture32 is not None else 360)
             if args.expect_executive_review:
                 installed.wait(GLASS_READY, 60)
+                installed.wait(GLASS_HIGH_CONTRAST_READY, 45)
+                installed.wait(GLASS_RESTORED, 45)
                 installed.wait(LOCK_READY, 45)
                 installed.visual_capture("native-lock", wake=True)
                 installed.wait(LOCK_RECHECK, 45)

@@ -204,6 +204,18 @@ class WallpaperGlassTests(unittest.TestCase):
         self.assertIn("tail -n 40", qemu)
         self.assertIn("Installed compositor glass diagnostic failed", qemu)
 
+    def test_installed_high_contrast_fallback_is_captured_and_restored(self):
+        qemu = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
+        self.assertIn("gsettings_user set org.gnome.desktop.a11y.interface high-contrast true", qemu)
+        self.assertIn("gsettings_user set org.gnome.desktop.a11y.interface high-contrast false", qemu)
+        self.assertIn("Localzet Glass: opaque fallback launcher reason=high-contrast", qemu)
+        self.assertIn("LOCALZET_CANDIDATE_GLASS_HIGH_CONTRAST_READY", qemu)
+        self.assertIn("LOCALZET_CANDIDATE_GLASS_RESTORED", qemu)
+        self.assertIn('self.capture("glass-high-contrast")', qemu)
+        self.assertIn('self.capture("glass-restored")', qemu)
+        self.assertIn("High-contrast mode retained compositor wallpaper blur", qemu)
+        self.assertIn("Compositor glass did not restore after high-contrast mode", qemu)
+
     def test_glass_fallback_reason_is_privacy_safe_and_explicit(self):
         source = (ROOT / "extensions/localzet-shell@localzet.com/wallpaper-glass.js").read_text()
         helper = source[source.index("export function wallpaperGlassUnavailableReason"):
