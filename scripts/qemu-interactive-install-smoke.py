@@ -1432,7 +1432,17 @@ sleep 12
 journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
 bounds="$(sed -n 's/.*Localzet Launcher: bounds=\([0-9,]*\).*/\1/p' <<< "$journal" | tail -n 1)"
 test -n "$bounds"
-grep -F "Localzet Glass: wallpaper compositor effect active launcher mode=1" <<< "$journal"
+if ! grep -Fq "Localzet Glass: wallpaper compositor effect active launcher mode=1" <<< "$journal"; then
+    echo "Installed-session compositor glass did not activate; recent Localzet diagnostics:"
+    grep -E 'Localzet (Launcher|Glass|Dock)' <<< "$journal" | tail -n 100 || true
+    printf 'picture-uri=%s\n' "$(gsettings_user get org.gnome.desktop.background picture-uri)"
+    printf 'picture-uri-dark=%s\n' "$(gsettings_user get org.gnome.desktop.background picture-uri-dark)"
+    printf 'picture-options=%s\n' "$(gsettings_user get org.gnome.desktop.background picture-options)"
+    printf 'color-scheme=%s\n' "$(gsettings_user get org.gnome.desktop.interface color-scheme)"
+    printf 'high-contrast=%s\n' "$(gsettings_user get org.gnome.desktop.a11y.interface high-contrast)"
+    printf 'session-locked=%s\n' "$(loginctl show-session "$session" -p LockedHint --value)"
+    exit 1
+fi
 printf 'LOCALZET_CANDIDATE_GLASS_GEOMETRY %s\n' "$bounds"
 printf '\nLOCALZET_CANDIDATE_GLASS_CAPTURE_READY\n'
 sleep 10
