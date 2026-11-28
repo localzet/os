@@ -77,7 +77,9 @@ export class AuroraPanel {
             }
             this._effect = null;
         }
-        this._panel.remove_style_class_name(GLASS);
+        if (this._panel) {
+            try { this._panel.remove_style_class_name(GLASS); } catch (_) {}
+        }
         if (reason && reason !== this._lastPanelFallbackReason)
             console.log('Localzet Glass: panel opaque fallback reason=' + reason);
         this._lastPanelFallbackReason = reason;
@@ -88,7 +90,7 @@ export class AuroraPanel {
             return;
         if (this._panelBlurIdle)
             GLib.source_remove(this._panelBlurIdle);
-        this._panelBlurIdle = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
+        this._panelBlurIdle = GLib.timeout_add(GLib.PRIORITY_DEFAULT, Math.max(1, delay), () => {
             this._panelBlurIdle = 0;
             if (this._panel)
                 this._refreshPanelBlur();
@@ -97,7 +99,9 @@ export class AuroraPanel {
     }
 
     _refreshPanelBlur() {
-        if (!this._panel || !this._glassEnabled) {
+        if (!this._panel)
+            return;
+        if (!this._glassEnabled) {
             this._clearPanelBlur();
             return;
         }
@@ -107,8 +111,11 @@ export class AuroraPanel {
             this._clearPanelBlur(reason);
             return;
         }
+        const restoring = this._lastPanelFallbackReason !== null;
         this._lastPanelFallbackReason = null;
         this._installPanelBlur();
+        if (restoring && this._effect)
+            console.log('Localzet Glass: panel background effect restored');
     }
 
     _clear() {

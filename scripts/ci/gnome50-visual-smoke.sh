@@ -324,6 +324,11 @@ PY
     sleep 1
   done
   grep -F "Localzet Dock: material=opaque" "$OUT/gnome-shell.log" || exit 1
+  for attempt in $(seq 1 10); do
+    if grep -Fq "Localzet Glass: panel opaque fallback reason=visible-windows:" "$OUT/gnome-shell.log"; then break; fi
+    sleep 1
+  done
+  grep -F "Localzet Glass: panel opaque fallback reason=visible-windows:" "$OUT/gnome-shell.log" || exit 1
   import -window root "$OUT/aurora-network.png" || exit 1
   # Keep the verified Files window visible through tray and accessibility checks.
   # The disposable fixture is removed after the nested session has exited.

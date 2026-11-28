@@ -58,6 +58,8 @@ GLASS_BASE_READY = b"LOCALZET_CANDIDATE_GLASS_BASE_READY"
 GLASS_READY = b"LOCALZET_CANDIDATE_GLASS_CAPTURE_READY"
 GLASS_HIGH_CONTRAST_READY = b"LOCALZET_CANDIDATE_GLASS_HIGH_CONTRAST_READY"
 GLASS_RESTORED = b"LOCALZET_CANDIDATE_GLASS_RESTORED"
+PANEL_OPAQUE_READY = b"LOCALZET_CANDIDATE_PANEL_OPAQUE_WITH_WINDOW"
+PANEL_RESTORED = b"LOCALZET_CANDIDATE_PANEL_RESTORED"
 
 
 def foreign_fixture_module():
@@ -411,6 +413,16 @@ class Guest:
                 if high_ratio >= .15 or low_ratio <= .15:
                     raise RuntimeError("Compositor glass did not restore after high-contrast mode")
                 self._glass_restored_captured = True
+            if PANEL_OPAQUE_READY in lines and not getattr(self, "_panel_opaque_captured", False):
+                self.wake_display()
+                time.sleep(2)
+                self.capture("panel-window-opaque")
+                self._panel_opaque_captured = True
+            if PANEL_RESTORED in lines and not getattr(self, "_panel_restored_captured", False):
+                self.wake_display()
+                time.sleep(2)
+                self.capture("panel-glass-restored")
+                self._panel_restored_captured = True
             if marker in lines:
                 print(f"PASS: {marker.decode()}", flush=True)
                 return
@@ -1531,6 +1543,35 @@ printf '\nLOCALZET_CANDIDATE_GLASS_RESTORED\n'
 sleep 3
 restore_glass_wallpaper
 trap - EXIT
+# A mapped application window must disable the panel's wallpaper-only blur.
+launch_app_x11 localzet-candidate-panel-window /usr/bin/nautilus \
+    /usr/bin/nautilus --new-window "$home"
+for attempt in $(seq 1 20); do
+    journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
+    if grep -Fq "Localzet Glass: panel opaque fallback reason=visible-windows:" <<< "$journal"; then break; fi
+    sleep 1
+done
+if ! grep -Fq "Localzet Glass: panel opaque fallback reason=visible-windows:" <<< "$journal"; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE panel-blur-remained-over-application-window\n'
+    diagnostics="$(grep -E 'Localzet Glass: panel|Localzet Glass: wallpaper' <<< "$journal" | tail -n 30 || true)"
+    while IFS= read -r line; do printf 'LOCALZET_GLASS_DIAG %s\n' "${line:0:240}"; done <<< "$diagnostics"
+    exit 1
+fi
+printf '\nLOCALZET_CANDIDATE_PANEL_OPAQUE_WITH_WINDOW\n'
+runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" nautilus --quit || true
+for attempt in $(seq 1 20); do
+    journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
+    if grep -Fq "Localzet Glass: panel background effect restored" <<< "$journal"; then break; fi
+    sleep 1
+done
+if ! grep -Fq "Localzet Glass: panel background effect restored" <<< "$journal"; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE panel-blur-did-not-restore-after-window-close\n'
+    diagnostics="$(grep -E 'Localzet Glass: panel' <<< "$journal" | tail -n 30 || true)"
+    while IFS= read -r line; do printf 'LOCALZET_GLASS_DIAG %s\n' "${line:0:240}"; done <<< "$diagnostics"
+    exit 1
+fi
+printf '\nLOCALZET_CANDIDATE_PANEL_RESTORED\n'
 loginctl lock-session "$session"
 for attempt in $(seq 1 30); do
     [[ "$(loginctl show-session "$session" -p LockedHint --value)" == yes ]] && break
@@ -1745,6 +1786,8 @@ def main():
                 installed.wait(GLASS_READY, 60)
                 installed.wait(GLASS_HIGH_CONTRAST_READY, 45)
                 installed.wait(GLASS_RESTORED, 45)
+                installed.wait(PANEL_OPAQUE_READY, 45)
+                installed.wait(PANEL_RESTORED, 45)
                 installed.wait(LOCK_READY, 45)
                 installed.visual_capture("native-lock", wake=True)
                 installed.wait(LOCK_RECHECK, 45)

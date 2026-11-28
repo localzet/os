@@ -147,11 +147,26 @@ class WallpaperGlassTests(unittest.TestCase):
     def test_panel_and_dock_blur_wait_for_mapped_allocation(self):
         dock = (ROOT / "extensions/localzet-shell@localzet.com/dock.js").read_text()
         panel = (ROOT / "extensions/localzet-shell@localzet.com/panel.js").read_text()
+        smoke = (ROOT / "scripts/ci/gnome50-visual-smoke.sh").read_text()
         self.assertIn("hasStageAllocation(this._actor)", dock)
         self.assertIn("hasStageAllocation(this._panel)", panel)
         self.assertIn("this._panel.connect('notify::allocation'", panel)
         self.assertIn("this._scheduleMaterialRefresh()", dock)
-        self.assertIn("panel opaque fallback high-contrast", panel)
+        self.assertIn("wallpaperGlassUnavailableReason", panel)
+        self.assertIn("const reason = wallpaperGlassUnavailableReason(", panel)
+        for signal in ("'window-created'", "'window-closed'", "'notify::focus-window'",
+                       "'active-workspace-changed'", "'monitors-changed'"):
+            self.assertIn(signal, panel)
+        self.assertIn("panel opaque fallback reason=high-contrast", panel)
+        self.assertIn("panel opaque fallback reason=visible-windows:", smoke)
+        self.assertIn("panel background effect restored", panel)
+
+    def test_installed_panel_blur_is_disabled_over_real_application_windows(self):
+        qemu = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
+        self.assertIn("PANEL_OPAQUE_READY", qemu)
+        self.assertIn("PANEL_RESTORED", qemu)
+        self.assertIn("panel opaque fallback reason=visible-windows:", qemu)
+        self.assertIn("panel background effect restored", qemu)
 
     def test_accessibility_and_performance_fallbacks_remain(self):
         source = (ROOT / "extensions/localzet-shell@localzet.com/wallpaper-glass.js").read_text()
