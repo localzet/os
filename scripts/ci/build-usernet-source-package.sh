@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-: "\${USERNET_SOURCE_DIR:?USERNET_SOURCE_DIR must point to the checked-out UserNet source}"
-: "\${OUT_DIR:?OUT_DIR must point to the evidence output directory}"
-: "\${USERNET_SOURCE_COMMIT:?USERNET_SOURCE_COMMIT must be pinned}"
-: "\${USERNET_DEB_VERSION:?USERNET_DEB_VERSION must be pinned}"
+: "${USERNET_SOURCE_DIR:?USERNET_SOURCE_DIR must point to the checked-out UserNet source}"
+: "${OUT_DIR:?OUT_DIR must point to the evidence output directory}"
+: "${USERNET_SOURCE_COMMIT:?USERNET_SOURCE_COMMIT must be pinned}"
+: "${USERNET_UPSTREAM_DEB_VERSION:?USERNET_UPSTREAM_DEB_VERSION must be pinned}"
+: "${USERNET_DEB_VERSION:?USERNET_DEB_VERSION must be pinned}"
 
 source_dir="$(realpath -e "$USERNET_SOURCE_DIR")"
 out_dir="$(mkdir -p "$OUT_DIR" && realpath "$OUT_DIR")"
@@ -13,8 +14,11 @@ actual_commit="$(git -C "$source_dir" rev-parse HEAD)"
   echo "UserNet source commit mismatch: expected $USERNET_SOURCE_COMMIT, got $actual_commit" >&2
   exit 1
 }
-[[ -z "$(git -C "$source_dir" status --porcelain)" ]] || {
-  echo "UserNet checkout is not clean before lock generation" >&2
+status="$(git -C "$source_dir" status --porcelain --untracked-files=all)"
+expected_status="$(printf ' M core/go.mod\n M core/go.sum\n?? services/helper/Cargo.lock')"
+[[ "$status" == "$expected_status" ]] || {
+  echo "Unexpected UserNet source modifications; only the pinned Go security patch and generated Cargo.lock are allowed:" >&2
+  printf '%s\n' "$status" >&2
   exit 1
 }
 
@@ -31,6 +35,24 @@ test -s pubspec.lock
 test -s core/go.mod
 test -s core/go.sum
 test -s services/helper/Cargo.toml
+[[ "$(awk '$1 == "toolchain" { print $2 }' core/go.mod)" == "go1.27.4" ]] || {
+  echo "Expected the patched Go 1.27.4 toolchain directive" >&2; exit 1;
+}
+grep -Eq '^github.com/gobwas/ws v1\.5\.0([[:space:]]|$)' core/go.mod || {
+  echo "Expected github.com/gobwas/ws v1.5.0 (GO-2026-6940)" >&2; exit 1;
+}
+! grep -Eq '^github.com/gobwas/ws v1\.4\.0([[:space:]]|$)' core/go.mod || {
+  echo "Vulnerable github.com/gobwas/ws v1.4.0 remains in go.mod" >&2; exit 1;
+}
+(cd core && go mod verify)
+
+go_mod_sha="$(sha256sum core/go.mod | awk '{print $1}')"
+go_sum_sha="$(sha256sum core/go.sum | awk '{print $1}')"
+git -C "$source_dir" diff -- core/go.mod core/go.sum > "$out_dir/source-patches.patch"
+test -s "$out_dir/source-patches.patch"
+source_patch_sha="$(sha256sum "$out_dir/source-patches.patch" | awk '{print $1}')"
+cp core/go.mod "$out_dir/core-go.mod"
+cp core/go.sum "$out_dir/core-go.sum"
 
 # The pinned upstream tag has no Cargo.lock. Generate it once, use it for the
 # build, and ship that exact lockfile with the corresponding source bundle.
@@ -74,11 +96,26 @@ package_name="$(dpkg-deb -f "$deb" Package)"
 package_version="$(dpkg-deb -f "$deb" Version)"
 package_arch="$(dpkg-deb -f "$deb" Architecture)"
 [[ "$package_name" == "usernet" ]] || { echo "Unexpected package name: $package_name" >&2; exit 1; }
-[[ "$package_version" == "$USERNET_DEB_VERSION" ]] || { echo "Unexpected UserNet DEB version: $package_version" >&2; exit 1; }
+[[ "$package_version" == "$USERNET_UPSTREAM_DEB_VERSION" ]] || { echo "Unexpected upstream UserNet DEB version: $package_version" >&2; exit 1; }
+dpkg --compare-versions "$USERNET_DEB_VERSION" gt "$USERNET_UPSTREAM_DEB_VERSION" || {
+  echo "Localzet security build version must sort newer than the upstream package" >&2; exit 1;
+}
 [[ "$package_arch" == "amd64" ]] || { echo "Unexpected UserNet architecture: $package_arch" >&2; exit 1; }
 
 pkg_root="$out_dir/package-root"
 dpkg-deb -R "$deb" "$pkg_root"
+python3 - "$pkg_root/DEBIAN/control" "$USERNET_DEB_VERSION" <<'PY'
+from pathlib import Path
+import re, sys
+path, version = Path(sys.argv[1]), sys.argv[2]
+text = path.read_text(encoding="utf-8")
+matches = re.findall(r"(?m)^Version: .+$", text)
+if len(matches) != 1:
+    raise SystemExit("Expected exactly one Debian Version field")
+text = re.sub(r"(?m)^Version: .+$", "Version: " + version, text)
+path.write_text(text, encoding="utf-8")
+PY
+package_version="$USERNET_DEB_VERSION"
 doc_dir="$pkg_root/usr/share/doc/usernet"
 mkdir -p "$doc_dir/third-party"
 cp "$source_dir/LICENSE" "$doc_dir/LICENSE"
@@ -88,6 +125,9 @@ cp "$out_dir/flutter-licenses.txt" "$doc_dir/third-party/flutter-licenses.txt"
 cp "$out_dir/go-licenses.csv" "$doc_dir/third-party/go-licenses.csv"
 cp "$out_dir/cargo-metadata.json" "$doc_dir/third-party/cargo-metadata.json"
 cp "$out_dir/flutter-deps.json" "$doc_dir/third-party/flutter-deps.json"
+cp "$out_dir/core-go.mod" "$doc_dir/third-party/core-go.mod"
+cp "$out_dir/core-go.sum" "$doc_dir/third-party/core-go.sum"
+cp "$out_dir/source-patches.patch" "$doc_dir/third-party/source-patches.patch"
 cp -a "$out_dir/licenses/go/." "$doc_dir/third-party/go/"
 cp -a "$out_dir/licenses/rust/." "$doc_dir/third-party/rust/"
 
@@ -129,10 +169,10 @@ cargo_lock_sha_after="$(sha256sum "$source_dir/services/helper/Cargo.lock" | awk
   exit 1
 }
 
-python3 - "$doc_dir/source-build.json" "$source_dir" "$USERNET_SOURCE_COMMIT" "$USERNET_DEB_VERSION" "$cargo_lock_sha_after" <<'PY'
+python3 - "$doc_dir/source-build.json" "$source_dir" "$USERNET_SOURCE_COMMIT" "$USERNET_DEB_VERSION" "$cargo_lock_sha_after" "$USERNET_UPSTREAM_DEB_VERSION" "$go_mod_sha" "$go_sum_sha" "$source_patch_sha" <<'PY'
 import hashlib, json, subprocess, sys
 from pathlib import Path
-target, source, commit, version, cargo_sha = sys.argv[1:]
+target, source, commit, version, cargo_sha, upstream_version, go_mod_sha, go_sum_sha, patch_sha = sys.argv[1:]
 def sha(path):
     h=hashlib.sha256()
     with open(path,'rb') as f:
@@ -145,8 +185,18 @@ data = {
   "repository": "https://github.com/localzet/UserNet",
   "source_commit": commit,
   "source_version": "0.5.12+2026110805",
+  "upstream_debian_package_version": upstream_version,
   "debian_package_version": version,
   "build_command": "dart setup.dart linux --env stable --targets deb --arch amd64",
+  "security_patches": [
+    {"id": "GO-2026-6940", "module": "github.com/gobwas/ws", "from": "v1.4.0", "to": "v1.5.0"},
+    {"id": "GO-2026-6859", "component": "Go standard library", "from": "go1.27.3", "to": "go1.27.4"}
+  ],
+  "patched_manifests": {
+    "core/go.mod_sha256": go_mod_sha,
+    "core/go.sum_sha256": go_sum_sha,
+    "source-patches.patch_sha256": patch_sha
+  },
   "toolchain": {
     "flutter": run("flutter","--version").splitlines()[0],
     "dart": run("dart","--version"),
@@ -156,8 +206,10 @@ data = {
   },
   "lockfiles": {
     "pubspec.lock_sha256": sha(str(Path(source)/"pubspec.lock")),
-    "core/go.sum_sha256": sha(str(Path(source)/"core/go.sum")),
-    "services/helper/Cargo.lock_sha256": cargo_sha
+    "core/go.mod_sha256": go_mod_sha,
+    "core/go.sum_sha256": go_sum_sha,
+    "services/helper/Cargo.lock_sha256": cargo_sha,
+    "source-patches.patch_sha256": patch_sha
   },
   "go_licenses": "github.com/google/go-licenses@v1.6.0",
   "license_review": "pending-manual-review",
@@ -204,11 +256,17 @@ fi
 stage="$out_dir/source/UserNet-$USERNET_SOURCE_COMMIT"
 mkdir -p "$stage"
 git -C "$source_dir" archive --format=tar HEAD | tar -xf - -C "$stage"
+# git archive contains the pristine upstream Go manifests; replace them with
+# the exact security-patched manifests used by the tested binary.
+cp "$source_dir/core/go.mod" "$stage/core/go.mod"
+cp "$source_dir/core/go.sum" "$stage/core/go.sum"
 mkdir -p "$stage/services/helper"
 cp "$source_dir/services/helper/Cargo.lock" "$stage/services/helper/Cargo.lock"
 mkdir -p "$stage/localzet-os-build"
 cp "$(dirname "$0")/build-usernet-source-package.sh" "$stage/localzet-os-build/"
 cp "$(dirname "$0")/audit-usernet-licenses.py" "$stage/localzet-os-build/"
+cp "$out_dir/source-patches.patch" "$stage/localzet-os-build/"
+cp "$doc_dir/source-build.json" "$stage/localzet-os-build/"
 cp "$out_dir/licenses/THIRD-PARTY-NOTICES.md" "$stage/localzet-os-build/"
 cp "$out_dir/licenses/license-review.json" "$stage/localzet-os-build/"
 cp "$out_dir/flutter-licenses.txt" "$stage/localzet-os-build/"
@@ -229,9 +287,13 @@ cat > "$out_dir/usernet-build-manifest.json" <<EOF
   "source_commit": "$USERNET_SOURCE_COMMIT",
   "package": "UserNet-linux-amd64.deb",
   "package_name": "$package_name",
+  "upstream_package_version": "$USERNET_UPSTREAM_DEB_VERSION",
   "package_version": "$package_version",
   "architecture": "$package_arch",
   "package_sha256": "$package_sha",
+  "go_toolchain": "go1.27.4",
+  "gobwas_ws": "v1.5.0",
+  "security_patches_sha256": "$source_patch_sha",
   "source_bundle": "UserNet-source-$USERNET_SOURCE_COMMIT.tar.zst",
   "source_bundle_sha256": "$source_sha",
   "cargo_lock_sha256": "$cargo_lock_sha_after",

@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: usernet-source-package-\${{ github.workflow }}-\${{ github.ref }}
+  group: usernet-source-package-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -25,10 +25,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
-      USERNET_SOURCE_DIR: \${{ github.workspace }}/UserNet
-      OUT_DIR: \${{ github.workspace }}/out/usernet-source
+      USERNET_SOURCE_DIR: ${{ github.workspace }}/UserNet
+      OUT_DIR: ${{ github.workspace }}/out/usernet-source
       USERNET_SOURCE_COMMIT: "7f3e199846bffdfac58434640d009493fcc4c566"
-      USERNET_DEB_VERSION: "0.5.12.2026110805"
+      USERNET_UPSTREAM_DEB_VERSION: "0.5.12.2026110805"
+      USERNET_DEB_VERSION: "0.5.12.2026110805+localzet1"
     steps:
       - name: Checkout Localzet OS build recipe
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -59,10 +60,10 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Set up Go 1.27.3
+      - name: Set up Go 1.27.4
         uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
-          go-version: "1.27.3"
+          go-version: "1.27.4"
           cache: true
           cache-dependency-path: UserNet/core/go.sum
 
@@ -70,7 +71,7 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@46268bd060767258de96ed93c1251119784f2ab6 # v1.16.1
         with:
           toolchain: "1.99.1"
-          rust-src-dir: UserNet
+          rust-src-dir: UserNet/services/helper
           cache: true
           cache-directories: UserNet/services/helper/target
 
@@ -90,6 +91,13 @@ jobs:
             (cd services/helper && cargo generate-lockfile)
           fi
           (cd services/helper && cargo metadata --locked --format-version 1 > ../cargo-metadata.json)
+          # Patch the two vulnerabilities reported by govulncheck on the pinned upstream tree.
+          # The exact go.mod/go.sum diff is retained in the source offer and package notices.
+          (cd core && go mod edit -toolchain=go1.27.4 -require=github.com/gobwas/ws@v1.5.0)
+          (cd core && go mod download github.com/gobwas/ws@v1.5.0)
+          (cd core && go mod verify)
+          grep -Fqx 'toolchain go1.27.4' core/go.mod
+          grep -Eq '^github.com/gobwas/ws v1\.5\.0([[:space:]]|$)' core/go.mod
           (cd core && go test ./...)
           (cd core && go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...)
           flutter pub get --enforce-lockfile
