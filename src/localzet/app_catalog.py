@@ -45,7 +45,7 @@ APPS = {
     "vscode": App("Visual Studio Code", "Разработка и браузеры", "Официальный пакет Microsoft", "localzet-catalog-vscode", native="/usr/bin/code", website="https://code.visualstudio.com/download"),
     "chrome": App("Google Chrome", "Разработка и браузеры", "Официальный пакет Google", "localzet-catalog-chrome", native="/usr/bin/google-chrome-stable", website="https://www.google.com/chrome/"),
     "edge": App("Microsoft Edge", "Разработка и браузеры", "Официальный пакет Microsoft", "localzet-catalog-edge", native="/usr/bin/microsoft-edge-stable", website="https://www.microsoft.com/edge"),
-    "office": App("ONLYOFFICE", "Офис", "Desktop Editors · AGPL-3.0 · Flathub; upstream requests full file and network access", "localzet-catalog-office", native="/usr/bin/onlyoffice-desktopeditors", flatpak_id="org.onlyoffice.desktopeditors", website="https://www.onlyoffice.com/download-desktop"),
+    "office": App("ONLYOFFICE", "Офис", "Flathub · AGPL-3.0 · upstream requests host filesystem + network access", "localzet-catalog-office", native="/usr/bin/onlyoffice-desktopeditors", flatpak_id="org.onlyoffice.desktopeditors", website="https://www.onlyoffice.com/download-desktop"),
     "microsoft365": App("Microsoft 365", "Офис", "Веб-версия; настольная версия требует лицензии и Windows", "com.localzet.Microsoft365Web", website="https://www.microsoft365.com/"),
 }
 FLATPAK = "/usr/bin/flatpak"
