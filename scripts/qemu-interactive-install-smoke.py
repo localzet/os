@@ -309,11 +309,21 @@ class Guest:
                     width, height = base_image.size
                 if width < 600 or height < 400:
                     raise RuntimeError("Installed-session glass baseline is too small")
-                # The installed 1280x800 panel places the Localzet launcher
-                # button at this stable, visible point; scale to QMP absolute
-                # coordinates instead of assuming a fixed guest resolution.
-                self.click(round(124 / (width - 1) * 32767),
-                           round(16 / (height - 1) * 32767))
+                button_lines = [line for line in lines
+                                if line.startswith(b"LOCALZET_CANDIDATE_GLASS_BUTTON ")]
+                if len(button_lines) != 1:
+                    raise RuntimeError("Missing or duplicate measured Localzet launcher button")
+                button = list(map(int, button_lines[0].split()[1:]))
+                if len(button) != 4:
+                    raise RuntimeError("Invalid measured Localzet launcher button")
+                bx, by, bw, bh = button
+                if (bx < 0 or by < 0 or bw < 16 or bh < 16 or
+                        bx + bw > width or by + bh > height):
+                    raise RuntimeError("Measured Localzet launcher button is outside the installed screen")
+                # Click the actual Shell-reported dock button, not a guessed
+                # panel coordinate. Scale its center to QMP's absolute range.
+                self.click(round((bx + bw / 2) / (width - 1) * 32767),
+                           round((by + bh / 2) / (height - 1) * 32767))
                 self._glass_base_captured = True
             if GLASS_READY in lines and not getattr(self, "_glass_qmp_captured", False):
                 self.wake_display()
@@ -1398,7 +1408,7 @@ restore_glass_wallpaper() {
     gsettings_user set org.gnome.desktop.background picture-uri-dark "file://$wallpaper"
 }
 trap restore_glass_wallpaper EXIT
-for app in nautilus localzet-containers localzet-settings localzet-windows localzet-connect ptyxis gnome-control-center; do
+for app in nautilus localzet-containers localzet-settings localzet-windows localzet-connect ptyxis gnome-control-center localzet-apps localzet-ai-workspace vlc qbittorrent; do
     runuser -u localzet-test -- pkill -u "$uid" -x "$app" 2>/dev/null || true
 done
 runuser -u localzet-test -- pkill -u "$uid" -f 'onlyoffice-desktopeditors|DesktopEditors' 2>/dev/null || true
@@ -1417,7 +1427,10 @@ printf '\\nLOCALZET_CANDIDATE_GLASS_BASE_READY\\n'
 sleep 12
 journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
 bounds="$(sed -n 's/.*Localzet Launcher: bounds=\\([0-9,]*\\).*/\\1/p' <<< "$journal" | tail -n 1)"
+button_bounds="$(sed -n 's/.*Localzet Launcher: button=\\([0-9,]*\\).*/\\1/p' <<< "$journal" | tail -n 1)"
 test -n "$bounds"
+test -n "$button_bounds"
+printf 'LOCALZET_CANDIDATE_GLASS_BUTTON %s\\n' "$button_bounds"
 grep -F "Localzet Glass: wallpaper compositor effect active launcher mode=1" <<< "$journal"
 printf 'LOCALZET_CANDIDATE_GLASS_GEOMETRY %s\\n' "$bounds"
 printf '\\nLOCALZET_CANDIDATE_GLASS_CAPTURE_READY\\n'
