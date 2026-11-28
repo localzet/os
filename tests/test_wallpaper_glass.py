@@ -241,8 +241,9 @@ class WallpaperGlassTests(unittest.TestCase):
 
     def test_installed_glass_qmp_click_uses_the_measured_launcher_button(self):
         qemu = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
-        button = qemu.index('LOCALZET_CANDIDATE_GLASS_BUTTON')
-        baseline = qemu.index('LOCALZET_CANDIDATE_GLASS_BASE_READY')
+        guest = qemu[qemu.index("def installed_script("):]
+        button = guest.index('LOCALZET_CANDIDATE_GLASS_BUTTON')
+        baseline = guest.index('LOCALZET_CANDIDATE_GLASS_BASE_READY')
         self.assertLess(button, baseline)
         self.assertIn('button_lines = [line for line in lines', qemu)
         self.assertIn('self.click(round((bx + bw / 2) / (width - 1) * 32767)', qemu)
