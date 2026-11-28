@@ -300,6 +300,8 @@ class WallpaperGlassTests(unittest.TestCase):
         self.assertIn("const bounds = [x, y, width, height].map(Math.round).join(',');", glass)
         self.assertIn("' bounds=' + bounds", glass)
         self.assertIn("Localzet Glass: wallpaper compositor effect active launcher .* bounds=", qemu)
+        self.assertIn("bounds=\\([0-9,]*\\).*/\\1/p", qemu)
+        self.assertNotIn("bounds=\\\\([0-9,]*\\\\)", qemu)
         self.assertNotIn("Localzet Launcher: bounds=", qemu)
 
     def test_installed_glass_qmp_click_uses_the_measured_launcher_button(self):
