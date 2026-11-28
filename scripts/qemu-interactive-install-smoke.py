@@ -463,6 +463,7 @@ def installation_script(password, boot_media, expect_foreign=False):
     return """#!/bin/bash
 set -Eeuo pipefail
 exec >/dev/ttyS0 2>&1
+# Preserve the failing command in CI so installed-session failures are actionable.
 trap 'status=$?; command=$BASH_COMMAND; printf "\nLOCALZET_CANDIDATE_FAILED line=%s status=%s command=%q\n" "$LINENO" "$status" "$command"' ERR
 printf '\\nLOCALZET_CANDIDATE_INSTALL_STARTED\\n'
 pgrep -u localzet -f /usr/bin/localzet-installer >/dev/null
