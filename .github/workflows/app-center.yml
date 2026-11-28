@@ -67,7 +67,8 @@ jobs:
             sleep 1
             xdotool getwindowname "$window" | grep -F "Игры"
             import -window "$window" out/app-center/gaming.png
-            xdotool windowfocus "$window" key ctrl+f
+            xdotool windowfocus "$window" key ctrl+6
+            xdotool key ctrl+f
             xdotool type ONLYOFFICE
             sleep 1
             import -window "$window" out/app-center/office.png
@@ -142,7 +143,7 @@ jobs:
       - name: Install Flatpak and disposable desktop test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak openbox xvfb xauth xdotool dbus-x11 imagemagick python3-pil
+          sudo apt-get install -y --no-install-recommends flatpak openbox xvfb xauth xdotool dbus-x11 imagemagick python3-pil python3-docx tesseract-ocr
       - name: Install ONLYOFFICE from the signed Flathub remote and record permissions
         env:
           XDG_DATA_HOME: ${{ runner.temp }}/onlyoffice-data
@@ -175,6 +176,18 @@ jobs:
           )
           print("PASS: App Center detects the installed ONLYOFFICE Flatpak")
           PY
+      - name: Create a local editable DOCX fixture
+        run: |
+          mkdir -p out/office
+          python3 - <<'PY'
+          from docx import Document
+          path = "out/office/Localzet Aurora Office Fixture.docx"
+          document = Document()
+          document.add_heading("Localzet Aurora Office Fixture", level=1)
+          document.add_paragraph("This local document is stored on disk for offline editing.")
+          document.save(path)
+          print("Created local DOCX fixture:", path)
+          PY
       - name: Launch the actual ONLYOFFICE Flatpak window
         env:
           XDG_DATA_HOME: ${{ runner.temp }}/onlyoffice-data
@@ -188,14 +201,15 @@ jobs:
           xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -euo pipefail -c '
             openbox --sm-disable > out/office/openbox.log 2>&1 &
             wm=$!
-            flatpak run --user --verbose --env=GDK_BACKEND=x11 --env=QT_QPA_PLATFORM=xcb --env=LIBGL_ALWAYS_SOFTWARE=1 org.onlyoffice.desktopeditors > out/office/office.log 2>&1 &
+            document="$PWD/out/office/Localzet Aurora Office Fixture.docx"
+            flatpak run --user --verbose --env=GDK_BACKEND=x11 --env=QT_QPA_PLATFORM=xcb --env=LIBGL_ALWAYS_SOFTWARE=1 org.onlyoffice.desktopeditors "$document" > out/office/office.log 2>&1 &
             pid=$!
             trap "flatpak kill org.onlyoffice.desktopeditors >/dev/null 2>&1 || true; kill $pid $wm 2>/dev/null || true" EXIT
             window=""
             for attempt in $(seq 1 100); do
               while read -r candidate; do
                 title="$(xdotool getwindowname "$candidate" 2>/dev/null || true)"
-                if grep -qi "ONLYOFFICE" <<< "$title"; then
+                if grep -qi "Localzet Aurora Office Fixture" <<< "$title"; then
                   window="$candidate"
                   break
                 fi
@@ -204,7 +218,7 @@ jobs:
               sleep 1
             done
             if [[ -z "$window" ]]; then
-              echo "No visible ONLYOFFICE X11 window after 100 seconds" >&2
+              echo "ONLYOFFICE did not open the local DOCX fixture" >&2
               ps -ef >&2 || true
               flatpak ps --columns=application,instance,pid >&2 || true
               xprop -root _NET_CLIENT_LIST _NET_ACTIVE_WINDOW >&2 || true
@@ -217,8 +231,13 @@ jobs:
               exit 1
             fi
             xdotool windowactivate --sync "$window"
-            sleep 5
+            sleep 4
             import -window "$window" out/office/office.png
+            xdotool mousemove --sync 600 260 click 1
+            xdotool key ctrl+end
+            xdotool type --clearmodifiers --delay 1 " Localzet offline round-trip edit"
+            xdotool key ctrl+s
+            sleep 5
             flatpak ps --columns=application | grep -Fx org.onlyoffice.desktopeditors
           '
           python3 - <<'PY'
@@ -226,7 +245,20 @@ jobs:
           image = Image.open("out/office/office.png").convert("RGB")
           assert image.width >= 900 and image.height >= 600, image.size
           assert len(set(image.resize((80, 50)).getdata())) >= 32, "Blank ONLYOFFICE window"
-          print("PASS: real ONLYOFFICE Flatpak window", image.size)
+          print("PASS: real ONLYOFFICE Flatpak document window", image.size)
+          from docx import Document
+          document = Document("out/office/Localzet Aurora Office Fixture.docx")
+          text = "\n".join(paragraph.text for paragraph in document.paragraphs)
+          assert "Localzet offline round-trip edit" in text, text
+          print("PASS: ONLYOFFICE saved the edited DOCX back to disk")
+          import subprocess
+          ocr = subprocess.run(
+              ["tesseract", "out/office/office.png", "stdout", "-l", "eng"],
+              check=True, capture_output=True, text=True, timeout=30,
+          ).stdout.casefold()
+          assert "localzet aurora office fixture" in ocr, ocr
+          assert "offline editing" in ocr, ocr
+          print("PASS: OCR confirms the actual populated ONLYOFFICE document")
           PY
           if grep -E 'Traceback|Segmentation fault|FATAL' out/office/office.log; then
             cat out/office/office.log
