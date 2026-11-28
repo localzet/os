@@ -294,6 +294,14 @@ class WallpaperGlassTests(unittest.TestCase):
         self.assertNotIn('localzet-glass-menu-home', workflow)
         self.assertNotIn('out/gnome-glass-menu/', workflow)
 
+    def test_installed_glass_uses_effect_backdrop_geometry_for_optical_crop(self):
+        glass = (ROOT / "extensions/localzet-shell@localzet.com/wallpaper-glass.js").read_text()
+        qemu = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
+        self.assertIn("const bounds = [x, y, width, height].map(Math.round).join(',');", glass)
+        self.assertIn("' bounds=' + bounds", glass)
+        self.assertIn("Localzet Glass: wallpaper compositor effect active launcher .* bounds=", qemu)
+        self.assertNotIn("Localzet Launcher: bounds=", qemu)
+
     def test_installed_glass_qmp_click_uses_the_measured_launcher_button(self):
         qemu = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
         guest = qemu[qemu.index("def installed_script("):]
