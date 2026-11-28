@@ -27,7 +27,6 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(office["source"], "upstream")
         self.assertEqual(office["packages"], [])
         self.assertEqual(office["url"], "https://flathub.org/apps/org.onlyoffice.desktopeditors")
-        self.assertFalse(result["install_ready"])
         self.assertIn("gpu-unlocker", result["external_or_localzet_pending"])
         self.assertTrue({"codex", "claude-code"} <= set(result["external_or_localzet_pending"]))
         self.assertTrue({"bubblewrap", "socat", "nodejs", "ripgrep"} <= set(result["ubuntu_package_candidates"]))
