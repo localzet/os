@@ -147,13 +147,24 @@ jobs:
           XDG_DATA_HOME: ${{ runner.temp }}/onlyoffice-data
           XDG_CONFIG_HOME: ${{ runner.temp }}/onlyoffice-config
           XDG_CACHE_HOME: ${{ runner.temp }}/onlyoffice-cache
+          XDG_RUNTIME_DIR: ${{ runner.temp }}/onlyoffice-runtime
         run: |
-          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
           flatpak install --user --noninteractive --assumeyes --from https://dl.flathub.org/repo/appstream/org.onlyoffice.desktopeditors.flatpakref
           flatpak info --user org.onlyoffice.desktopeditors
           flatpak info --user --show-permissions org.onlyoffice.desktopeditors > office-permissions.txt
-          grep -F 'filesystems=host;' office-permissions.txt
-          grep -F 'shared=network;' office-permissions.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          permissions = {}
+          for line in Path("office-permissions.txt").read_text().splitlines():
+              if "=" in line and not line.startswith("["):
+                  key, value = line.split("=", 1)
+                  permissions[key] = set(filter(None, value.split(";")))
+          assert "host" in permissions.get("filesystems", set()), permissions
+          assert "network" in permissions.get("shared", set()), permissions
+          print("Reviewed ONLYOFFICE upstream permissions:", permissions)
+          PY
           PYTHONPATH=src python3 - <<'PY'
           from localzet.app_catalog import action, flatpak_installed
           installed = flatpak_installed()
@@ -168,8 +179,10 @@ jobs:
           XDG_DATA_HOME: ${{ runner.temp }}/onlyoffice-data
           XDG_CONFIG_HOME: ${{ runner.temp }}/onlyoffice-config
           XDG_CACHE_HOME: ${{ runner.temp }}/onlyoffice-cache
+          XDG_RUNTIME_DIR: ${{ runner.temp }}/onlyoffice-runtime
         run: |
-          mkdir -p out/office
+          mkdir -p out/office "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
           export GDK_BACKEND=x11 GTK_A11Y=none QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1
           xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -euo pipefail -c '
             flatpak run --user org.onlyoffice.desktopeditors > out/office/office.log 2>&1 &
