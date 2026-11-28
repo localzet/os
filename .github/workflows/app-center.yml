@@ -46,7 +46,7 @@ jobs:
           export GDK_BACKEND=x11 GSK_RENDERER=cairo
           export GTK_A11Y=none
           xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash -euo pipefail -c '
-            gsettings set org.gnome.desktop.interface color-scheme prefer-dark
+            export ADW_DEBUG_COLOR_SCHEME=prefer-dark
             python3 -c "from localzet.app_center import main; raise SystemExit(main())" > out/app-center/gui.log 2>&1 &
             pid=$!
             trap "kill $pid 2>/dev/null || true" EXIT
@@ -71,9 +71,15 @@ jobs:
             xdotool type Steam
             sleep 1
             import -window "$window" out/app-center/search.png
-            gsettings set org.gnome.desktop.interface color-scheme prefer-light
-            sleep 2
-            import -window "$window" out/app-center/light.png
+            kill "$pid"
+            wait "$pid" || true
+            export ADW_DEBUG_COLOR_SCHEME=prefer-light
+            python3 -c "from localzet.app_center import main; raise SystemExit(main())" > out/app-center/gui-light.log 2>&1 &
+            pid=$!
+            window_light="$(timeout 40 xdotool search --sync --onlyvisible --name "Localzet" | head -n 1)"
+            test -n "$window_light"
+            sleep 3
+            import -window "$window_light" out/app-center/light.png
             kill -0 "$pid"
           '
           python3 - <<'PY'
@@ -87,8 +93,13 @@ jobs:
               start = rgb.getpixel((20, y))
               end = next((x for x in range(30, rgb.width - 20)
                           if sum(abs(a-b) for a,b in zip(rgb.getpixel((x,y)), start)) > 12), rgb.width)
-              print("Sidebar boundary at", end, "of", rgb.width)
-              assert 120 <= end <= rgb.width * .31, "Sidebar consumes too much width"
+              print("Dark sidebar boundary at", end, "of", rgb.width)
+              assert 120 <= end <= rgb.width * .31, "Dark sidebar consumes too much width"
+          with Image.open("out/app-center/system.png") as dark, Image.open("out/app-center/light.png") as light:
+              dark_sample = sum(dark.convert("RGB").getpixel((700, 500)))
+              light_sample = sum(light.convert("RGB").getpixel((700, 500)))
+              print("Dark/light background samples:", dark_sample, light_sample)
+              assert light_sample > dark_sample + 300, "Libadwaita light fallback did not activate"
           for path in Path('out/app-center').glob('*.png'):
               with Image.open(path) as image:
                   assert image.width >= 500 and image.height >= 400, image.size
