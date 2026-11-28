@@ -613,3 +613,20 @@ actions. It remains limited to dark mode with normal contrast; light and
 high-contrast modes retain upstream styling. The package must be rebuilt from
 the signed Ubuntu source and actual grid/list screenshots rechecked before
 this correction is considered accepted.
+
+
+## Implementation notes — 2026-11-28
+
+- The native ONLYOFFICE DEB remains an engineering-only test artifact. The
+  supported profile path is a user-confirmed App Center install from the
+  signed Flathub remote; the ISO does not redistribute the Flatpak payload.
+  The current Flathub manifest grants host-filesystem and network access, and
+  the catalog discloses that scope rather than claiming a strict sandbox.
+- The compositor-glass devkit test measured high-frequency detail ratio
+  \`0.027\` and low-frequency color retention \`0.238\` on the launcher surface.
+  This verifies the devkit blur probe only; an installed ISO screenshot and
+  installed-session performance test are still required.
+- The original \`aurora-professional.png\` reference is not present in the
+  repository or available file library. Its expected SHA-256 remains
+  \`0352fc93154997b1bb7e3510a797f2fc74a257477957b9a023ab6fe1261622af\`.
+  Do not replace it with a new illustration, mockup or development screenshot.
