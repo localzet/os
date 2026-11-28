@@ -67,6 +67,10 @@ jobs:
             xdotool getwindowname "$window" | grep -F "Игры"
             import -window "$window" out/app-center/gaming.png
             xdotool windowfocus "$window" key ctrl+f
+            xdotool type ONLYOFFICE
+            sleep 1
+            import -window "$window" out/app-center/office.png
+            xdotool key ctrl+a
             xdotool type Steam
             sleep 1
             import -window "$window" out/app-center/search.png
@@ -128,3 +132,71 @@ jobs:
   preloaded-telegram:
     if: github.head_ref == 'feat/telegram-preloaded' || github.head_ref == 'design/apps-compact-catalog'
     uses: ./.github/workflows/telegram-preloaded.yml
+
+  office:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Flatpak and disposable desktop test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak xvfb xauth xdotool dbus-x11 imagemagick python3-pil
+      - name: Install ONLYOFFICE from the signed Flathub remote and record permissions
+        env:
+          XDG_DATA_HOME: ${{ runner.temp }}/onlyoffice-data
+          XDG_CONFIG_HOME: ${{ runner.temp }}/onlyoffice-config
+          XDG_CACHE_HOME: ${{ runner.temp }}/onlyoffice-cache
+        run: |
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+          flatpak install --user --noninteractive --assumeyes --from https://dl.flathub.org/repo/appstream/org.onlyoffice.desktopeditors.flatpakref
+          flatpak info --user org.onlyoffice.desktopeditors
+          flatpak info --user --show-permissions org.onlyoffice.desktopeditors > office-permissions.txt
+          grep -F 'filesystems=host;' office-permissions.txt
+          grep -F 'shared=network;' office-permissions.txt
+          PYTHONPATH=src python3 - <<'PY'
+          from localzet.app_catalog import action, flatpak_installed
+          installed = flatpak_installed()
+          assert "org.onlyoffice.desktopeditors" in installed
+          assert action("office", installed) == (
+              "launch", ("/usr/bin/flatpak", "run", "org.onlyoffice.desktopeditors")
+          )
+          print("PASS: App Center detects the installed ONLYOFFICE Flatpak")
+          PY
+      - name: Launch the actual ONLYOFFICE Flatpak window
+        env:
+          XDG_DATA_HOME: ${{ runner.temp }}/onlyoffice-data
+          XDG_CONFIG_HOME: ${{ runner.temp }}/onlyoffice-config
+          XDG_CACHE_HOME: ${{ runner.temp }}/onlyoffice-cache
+        run: |
+          mkdir -p out/office
+          export GDK_BACKEND=x11 GTK_A11Y=none QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1
+          xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -euo pipefail -c '
+            flatpak run --user org.onlyoffice.desktopeditors > out/office/office.log 2>&1 &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true" EXIT
+            window="$(timeout 100 xdotool search --sync --onlyvisible --name "ONLYOFFICE" | head -n 1)"
+            test -n "$window"
+            sleep 5
+            import -window "$window" out/office/office.png
+            kill -0 "$pid"
+          '
+          python3 - <<'PY'
+          from PIL import Image
+          image = Image.open("out/office/office.png").convert("RGB")
+          assert image.width >= 900 and image.height >= 600, image.size
+          assert len(set(image.resize((80, 50)).getdata())) >= 32, "Blank ONLYOFFICE window"
+          print("PASS: real ONLYOFFICE Flatpak window", image.size)
+          PY
+          if grep -E 'Traceback|Segmentation fault|FATAL' out/office/office.log; then
+            cat out/office/office.log
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: onlyoffice-flathub-window-evidence
+          path: |
+            out/office/
+            office-permissions.txt
+          retention-days: 7
