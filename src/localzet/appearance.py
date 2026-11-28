@@ -101,9 +101,10 @@ def apply_professional(window):
     """Use Violet × Ember only for system dark mode; respect light and high contrast."""
     from gi.repository import Adw, Gtk
 
-    # libadwaita follows the desktop's color-scheme portal. Never pin a
-    # per-process scheme: doing so would override the user's live choice.
+    # Prefer the Professional dark surface by default. PREFER_DARK still
+    # honors an explicit light preference and native high-contrast mode.
     style = Adw.StyleManager.get_default()
+    style.set_color_scheme(Adw.ColorScheme.PREFER_DARK)
     provider = Gtk.CssProvider()
     provider.load_from_data(PROFESSIONAL_CSS)
     display = window.get_display()
