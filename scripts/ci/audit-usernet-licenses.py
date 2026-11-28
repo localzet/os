@@ -21,7 +21,7 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 def main() -> None:
-    if len(sys.argv) != 8:
+    if len(sys.argv) != 9:
         fail("usage: audit-usernet-licenses.py CARGO_METADATA GO_REPORT FLUTTER_LICENSES PUBSPEC_LOCK CARGO_ROOT OUT_DIR SOURCE_LICENSE FLUTTER_REVIEW_JSON")
 
     cargo_metadata = Path(sys.argv[1])
