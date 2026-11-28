@@ -68,7 +68,14 @@ cp services/helper/Cargo.lock "$out_dir/Cargo.lock"
 
 flutter pub get --enforce-lockfile
 flutter pub deps --json > "$out_dir/flutter-deps.json"
-flutter pub licenses > "$out_dir/flutter-licenses.txt"
+flutter_root="$(cd "$(dirname "$(readlink -f "$(command -v flutter)")")/.." && pwd)"
+python3 "$(dirname "$0")/flutter-license-report.py" \
+  --lockfile "$source_dir/pubspec.lock" \
+  --package-config "$source_dir/.dart_tool/package_config.json" \
+  --project-root "$source_dir" \
+  --flutter-root "$flutter_root" \
+  --output "$out_dir/flutter-licenses.txt" \
+  --review-output "$out_dir/flutter-license-review.json"
 
 go install github.com/google/go-licenses@v1.6.0
 (
@@ -84,7 +91,8 @@ python3 "$(dirname "$0")/audit-usernet-licenses.py" \
   "$source_dir/pubspec.lock" \
   "$source_dir/services/helper" \
   "$out_dir/licenses" \
-  "$source_dir/LICENSE"
+  "$source_dir/LICENSE" \
+  "$out_dir/flutter-license-review.json"
 
 # This invokes the pinned Go and Rust build hooks and the upstream Linux DEB packager.
 dart setup.dart linux --env stable --targets deb --arch amd64
@@ -126,6 +134,7 @@ cp "$source_dir/LICENSE" "$doc_dir/LICENSE"
 cp "$out_dir/licenses/THIRD-PARTY-NOTICES.md" "$doc_dir/THIRD-PARTY-NOTICES.md"
 cp "$out_dir/licenses/license-review.json" "$doc_dir/third-party/license-review.json"
 cp "$out_dir/flutter-licenses.txt" "$doc_dir/third-party/flutter-licenses.txt"
+cp "$out_dir/flutter-license-review.json" "$doc_dir/third-party/flutter-license-review.json"
 cp "$out_dir/go-licenses.csv" "$doc_dir/third-party/go-licenses.csv"
 cp "$out_dir/cargo-metadata.json" "$doc_dir/third-party/cargo-metadata.json"
 cp "$out_dir/flutter-deps.json" "$doc_dir/third-party/flutter-deps.json"
@@ -173,10 +182,11 @@ cargo_lock_sha_after="$(sha256sum "$source_dir/services/helper/Cargo.lock" | awk
   exit 1
 }
 
-python3 - "$doc_dir/source-build.json" "$source_dir" "$USERNET_SOURCE_COMMIT" "$USERNET_DEB_VERSION" "$cargo_lock_sha_after" "$USERNET_UPSTREAM_DEB_VERSION" "$go_mod_sha" "$go_sum_sha" "$source_patch_sha" <<'PY'
+flutter_license_review_sha="$(sha256sum "$out_dir/flutter-license-review.json" | awk '{print $1}')"
+python3 - "$doc_dir/source-build.json" "$source_dir" "$USERNET_SOURCE_COMMIT" "$USERNET_DEB_VERSION" "$cargo_lock_sha_after" "$USERNET_UPSTREAM_DEB_VERSION" "$go_mod_sha" "$go_sum_sha" "$source_patch_sha" "$flutter_license_review_sha" <<'PY'
 import hashlib, json, subprocess, sys
 from pathlib import Path
-target, source, commit, version, cargo_sha, upstream_version, go_mod_sha, go_sum_sha, patch_sha = sys.argv[1:]
+target, source, commit, version, cargo_sha, upstream_version, go_mod_sha, go_sum_sha, patch_sha, flutter_license_review_sha = sys.argv[1:]
 def sha(path):
     h=hashlib.sha256()
     with open(path,'rb') as f:
@@ -201,6 +211,7 @@ data = {
     "core/go.sum_sha256": go_sum_sha,
     "source-patches.patch_sha256": patch_sha
   },
+  "flutter_license_review_sha256": flutter_license_review_sha,
   "toolchain": {
     "flutter": run("flutter","--version").splitlines()[0],
     "dart": run("dart","--version"),
@@ -274,6 +285,7 @@ cp "$doc_dir/source-build.json" "$stage/localzet-os-build/"
 cp "$out_dir/licenses/THIRD-PARTY-NOTICES.md" "$stage/localzet-os-build/"
 cp "$out_dir/licenses/license-review.json" "$stage/localzet-os-build/"
 cp "$out_dir/flutter-licenses.txt" "$stage/localzet-os-build/"
+cp "$out_dir/flutter-license-review.json" "$stage/localzet-os-build/"
 cp "$out_dir/go-licenses.csv" "$stage/localzet-os-build/"
 cp "$out_dir/cargo-metadata.json" "$stage/localzet-os-build/"
 cp "$out_dir/flutter-deps.json" "$stage/localzet-os-build/"
@@ -298,6 +310,7 @@ cat > "$out_dir/usernet-build-manifest.json" <<EOF
   "go_toolchain": "go1.27.4",
   "gobwas_ws": "v1.5.0",
   "security_patches_sha256": "$source_patch_sha",
+  "flutter_license_review_sha256": "$flutter_license_review_sha",
   "source_bundle": "UserNet-source-$USERNET_SOURCE_COMMIT.tar.zst",
   "source_bundle_sha256": "$source_sha",
   "cargo_lock_sha256": "$cargo_lock_sha_after",

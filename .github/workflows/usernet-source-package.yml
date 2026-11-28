@@ -51,7 +51,7 @@ jobs:
             build-essential clang cmake ninja-build pkg-config dpkg-dev fakeroot \
             libgtk-3-dev libayatana-appindicator3-dev libsecret-1-dev \
             libnotify-dev libxkbcommon-dev libglib2.0-dev libssl-dev \
-            libgl1-mesa-dev libegl1-mesa-dev zstd file
+            libgl1-mesa-dev libegl1-mesa-dev zstd file python3-yaml
 
       - name: Set up Flutter 3.47.6
         uses: subosito/flutter-action@e938fdf56512cc96ef2f93601a5a40bde3801046 # v2.19.0
@@ -87,10 +87,11 @@ jobs:
       - name: Generate the missing Rust lockfile and run upstream checks
         working-directory: UserNet
         run: |
+          mkdir -p "$OUT_DIR"
           if [ ! -s services/helper/Cargo.lock ]; then
             (cd services/helper && cargo generate-lockfile)
           fi
-          (cd services/helper && cargo metadata --locked --format-version 1 > ../cargo-metadata.json)
+          (cd services/helper && cargo metadata --locked --format-version 1 > "$OUT_DIR/cargo-metadata.json")
           # Patch the two vulnerabilities reported by govulncheck on the pinned upstream tree.
           # The exact go.mod/go.sum diff is retained in the source offer and package notices.
           (cd core && go mod edit -toolchain=go1.27.4 -require=github.com/gobwas/ws@v1.5.0)
@@ -102,8 +103,6 @@ jobs:
           (cd core && go test ./...)
           (cd core && go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...)
           flutter pub get --enforce-lockfile
-          flutter pub deps --json > flutter-deps.json
-          flutter pub licenses > flutter-licenses.txt
           flutter analyze --no-fatal-infos
           bash tool/check_plugins.sh
           bash tool/hooks/test.sh
@@ -111,10 +110,6 @@ jobs:
 
       - name: Build, package, and audit the source-built DEB
         run: |
-          mkdir -p "$OUT_DIR"
-          cp UserNet/cargo-metadata.json "$OUT_DIR/cargo-metadata.json"
-          cp UserNet/flutter-deps.json "$OUT_DIR/flutter-deps.json"
-          cp UserNet/flutter-licenses.txt "$OUT_DIR/flutter-licenses.txt"
           bash scripts/ci/build-usernet-source-package.sh
 
       - name: Upload source, package, provenance, and license evidence

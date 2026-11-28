@@ -7,6 +7,7 @@ import json
 import shutil
 import sys
 from pathlib import Path
+import yaml
 
 def fail(message: str) -> None:
     print(f"ERROR: {message}", file=sys.stderr)
@@ -21,7 +22,7 @@ def sha256(path: Path) -> str:
 
 def main() -> None:
     if len(sys.argv) != 8:
-        fail("usage: audit-usernet-licenses.py CARGO_METADATA GO_REPORT FLUTTER_LICENSES PUBSPEC_LOCK CARGO_ROOT OUT_DIR SOURCE_LICENSE")
+        fail("usage: audit-usernet-licenses.py CARGO_METADATA GO_REPORT FLUTTER_LICENSES PUBSPEC_LOCK CARGO_ROOT OUT_DIR SOURCE_LICENSE FLUTTER_REVIEW_JSON")
 
     cargo_metadata = Path(sys.argv[1])
     go_report = Path(sys.argv[2])
@@ -30,8 +31,9 @@ def main() -> None:
     cargo_root = Path(sys.argv[5])
     out_dir = Path(sys.argv[6])
     source_license = Path(sys.argv[7])
+    flutter_review_path = Path(sys.argv[8])
 
-    for path in (cargo_metadata, go_report, flutter_licenses, pubspec_lock, source_license):
+    for path in (cargo_metadata, go_report, flutter_licenses, pubspec_lock, source_license, flutter_review_path):
         if not path.is_file() or path.stat().st_size == 0:
             fail(f"required license evidence is missing or empty: {path}")
 
@@ -104,12 +106,16 @@ def main() -> None:
     shutil.copyfile(flutter_licenses, out_dir / "flutter-licenses.txt")
     shutil.copyfile(source_license, out_dir / "UserNet-GPL-3.0-only.txt")
 
-    lock_text = pubspec_lock.read_text(encoding="utf-8")
-    flutter_packages = sum(
-        1 for line in lock_text.splitlines()
-        if line.startswith("  ") and line.endswith(":")
-        and line.strip() not in {"sdks:", "packages:"}
-    )
+    lock_data = yaml.safe_load(pubspec_lock.read_text(encoding="utf-8")) or {}
+    flutter_packages = len(lock_data.get("packages", {}))
+    flutter_review = json.loads(flutter_review_path.read_text(encoding="utf-8"))
+    if flutter_review.get("status") != "generated-pending-manual-review":
+        fail("Flutter license inventory did not complete successfully")
+    if flutter_review.get("package_count") != flutter_packages:
+        fail("Flutter license inventory package count does not match pubspec.lock")
+    if flutter_review.get("missing_license_packages"):
+        fail("Flutter packages are missing license texts: " + ", ".join(flutter_review["missing_license_packages"]))
+    shutil.copyfile(flutter_review_path, out_dir / "flutter-license-review.json")
 
     report = {
         "status": "pending-manual-license-review",
@@ -118,6 +124,8 @@ def main() -> None:
         "rust_missing_license_text": missing_rust_text,
         "go_dependencies": go_rows,
         "flutter_lock_package_count": flutter_packages,
+        "flutter_license_review_sha256": sha256(flutter_review_path),
+        "flutter_license_text_count": flutter_review.get("unique_license_text_count"),
         "flutter_pub_licenses_sha256": sha256(flutter_licenses),
         "pubspec_lock_sha256": sha256(pubspec_lock),
         "go_licenses_sha256": sha256(go_report),
@@ -137,7 +145,7 @@ def main() -> None:
         "## Project license",
         "",
         "- UserNet source: GPL-3.0-only (UserNet-GPL-3.0-only.txt).",
-        f"- Flutter/Dart lockfile packages: {flutter_packages}; full flutter pub licenses output is in flutter-licenses.txt.",
+        f"- Flutter/Dart lockfile packages: {flutter_packages}; full license texts and package mapping are in flutter-licenses.txt and flutter-license-review.json.",
         f"- Go modules: {len(go_rows)}; license files are in go/ and the machine-readable report is go-licenses.csv.",
         f"- Rust crates: {len(rust_rows)}; license files found for {len(rust_rows) - len(missing_rust_text)} crates; machine-readable metadata is license-review.json.",
         "",
