@@ -49,7 +49,7 @@ class AppCatalogTests(unittest.TestCase):
     def test_office_has_a_confirmed_flathub_install_and_launch_path(self):
         app = c.APPS["office"]
         self.assertEqual(app.flatpak_id, "org.onlyoffice.desktopeditors")
-        self.assertIn("full file and network access", app.note)
+        self.assertIn("host filesystem + network access", app.note)
         self.assertEqual(
             c.install_command("office"),
             ("/usr/bin/flatpak", "install", "--user", "--from",
