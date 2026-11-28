@@ -22,5 +22,20 @@
     "license_review_status": "unverified",
     "redistribution_status": "unverified",
     "reason": "The release workflow downloads the Linux DEB from the update endpoint instead of building it in the tagged source workflow; bundled dependency notices and the exact binary-to-source build mapping still require review."
-  }
+  },
+  "license": "GPL-3.0-only",
+  "source_build": {
+    "repository": "https://github.com/localzet/UserNet",
+    "commit": "7f3e199846bffdfac58434640d009493fcc4c566",
+    "command": "dart setup.dart linux --env stable --targets deb --arch amd64",
+    "toolchain": {
+      "flutter": "3.47.6",
+      "go": "1.27.3",
+      "rust": "1.99.1"
+    },
+    "rust_lockfile": "generated from pinned source and included in source bundle because upstream tag has no Cargo.lock",
+    "status": "pending-source-build-ci"
+  },
+  "license_review_status": "pending-manual-review",
+  "redistribution_status": "not-approved-pending-license-review"
 }
