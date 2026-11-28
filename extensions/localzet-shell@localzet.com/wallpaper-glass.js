@@ -231,8 +231,10 @@ export class WallpaperGlass {
             this._effect = effect;
             this._menu.actor.add_style_class_name('localzet-wallpaper-glass');
             this._menu.box.add_style_class_name('localzet-wallpaper-glass');
+            const bounds = [x, y, width, height].map(Math.round).join(',');
             console.log('Localzet Glass: wallpaper compositor effect active ' + this._surface +
                 ' mode=' + effect.get_mode() + ' radius=' + effect.get_radius() +
+                ' bounds=' + bounds +
                 ' allocated=' + Math.round(effectActor.get_width()) + 'x' +
                 Math.round(effectActor.get_height()) + ' enabled=' + effect.get_enabled());
         } catch (error) {
