@@ -502,6 +502,8 @@ for attempt in $(seq 1 20); do
 done
 [[ "$(loginctl show-session "$session" -p Active --value)" == yes ]]
 uid="$(id -u localzet-test)"
+home="$(getent passwd localzet-test | cut -d: -f6)"
+[[ -n "$home" && -d "$home" ]]
 # The installed smoke runs from a serial TTY, not the graphical session.
 # Export the authenticated session's actual XWayland display into transient
 # user units instead of assuming systemd --user imported DISPLAY/XAUTHORITY.
@@ -572,7 +574,6 @@ launch_app_x11() {
         journalctl --user -u "$unit.service" --no-pager -n 80 -o cat >&2 || true
     return 1
 }
-home="$(getent passwd localzet-test | cut -d: -f6)"
 test -s "$home/.local/share/org.gnome.Ptyxis/palettes/aurora.palette"
 test "$(runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" gsettings get org.gnome.Ptyxis default-profile-uuid)" = "'4e6f25d9af1244aa896f5b028bf7a020'"
 test "$(runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" gsettings get org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/4e6f25d9af1244aa896f5b028bf7a020/ palette)" = "'xterm'"
