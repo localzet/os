@@ -1339,9 +1339,12 @@ for attempt in $(seq 1 45); do
         title="$(xdotool getwindowname "$candidate" 2>/dev/null)" || continue
         grep -Fq 'Localzet Visual Fixture' <<< "$title" || continue
         geometry="$(xdotool getwindowgeometry --shell "$candidate" 2>/dev/null)" || continue
+        x="$(sed -n 's/^X=//p' <<< "$geometry")"
+        y="$(sed -n 's/^Y=//p' <<< "$geometry")"
         width="$(sed -n 's/^WIDTH=//p' <<< "$geometry")"
         height="$(sed -n 's/^HEIGHT=//p' <<< "$geometry")"
-        [[ "$width" =~ ^[0-9]+$ && "$height" =~ ^[0-9]+$ ]] || continue
+        [[ "$x" =~ ^-?[0-9]+$ && "$y" =~ ^-?[0-9]+$ &&
+           "$width" =~ ^[0-9]+$ && "$height" =~ ^[0-9]+$ ]] || continue
         (( width >= 600 && height >= 400 )) || continue
         # Raise Files before moving the pointer into its own client area.
         # This is important in Mutter sessions using focus-follows-mouse: the
