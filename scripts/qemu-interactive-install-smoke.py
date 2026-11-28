@@ -502,6 +502,20 @@ for attempt in $(seq 1 20); do
 done
 [[ "$(loginctl show-session "$session" -p Active --value)" == yes ]]
 uid="$(id -u localzet-test)"
+# The installed smoke runs from a serial TTY, not the graphical session.
+# Export the authenticated session's actual XWayland display into transient
+# user units instead of assuming systemd --user imported DISPLAY/XAUTHORITY.
+gnome_shell_pid="$(pgrep -u "$uid" -x gnome-shell | head -n 1)"
+[[ -n "$gnome_shell_pid" ]]
+gnome_shell_env="$(tr '\\0' '\\n' < "/proc/$gnome_shell_pid/environ")"
+x11_display="$(sed -n 's/^DISPLAY=//p' <<< "$gnome_shell_env" | head -n 1)"
+x11_authority="$(sed -n 's/^XAUTHORITY=//p' <<< "$gnome_shell_env" | head -n 1)"
+[[ -n "$x11_display" ]] || { echo "Authenticated GNOME session has no XWayland DISPLAY" >&2; exit 1; }
+x11_env=(--setenv=GDK_BACKEND=x11 --setenv=GSK_RENDERER=cairo --setenv=GTK_A11Y=none --setenv=WAYLAND_DISPLAY= --setenv="DISPLAY=$x11_display")
+if [[ -n "$x11_authority" ]]; then
+    x11_env+=(--setenv="XAUTHORITY=$x11_authority")
+fi
+printf 'PASS: captured authenticated XWayland environment DISPLAY=%s\\n' "$x11_display"
 # Launch from the real authenticated GNOME user manager, not a burst of
 # Alt+F2 keystrokes that can race the compositor and TTY switch.
 launch_app() {
@@ -517,17 +531,22 @@ launch_app() {
     return 1
 }
 launch_app_x11() {
-    local unit="$1" pattern="$2"
+    local unit="$1" process_name="$2"
     shift 2
     runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
         DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
-        systemd-run --user --collect --unit="$unit" \
-            --setenv=GDK_BACKEND=x11 --setenv=GSK_RENDERER=cairo --setenv=GTK_A11Y=none --setenv=WAYLAND_DISPLAY= --setenv=DISPLAY=:0 "$@"
+        systemd-run --user --collect --unit="$unit" "${x11_env[@]}" "$@"
     for attempt in $(seq 1 45); do
-        if pgrep -u localzet-test -f "$pattern" >/dev/null; then return 0; fi
+        if pgrep -u localzet-test -x "$process_name" >/dev/null; then return 0; fi
         sleep 1
     done
-    echo "X11 application did not launch: $unit"
+    echo "X11 application did not launch: $unit" >&2
+    runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+        systemctl --user status "$unit.service" --no-pager -l >&2 || true
+    runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+        journalctl --user -u "$unit.service" --no-pager -n 80 -o cat >&2 || true
     return 1
 }
 home="$(getent passwd localzet-test | cut -d: -f6)"
@@ -1262,7 +1281,7 @@ install -d -o localzet-test -g localzet-test "$files_fixture"
 printf 'Aurora Professional installed Files visual fixture\n' > "$files_fixture/README.md"
 printf 'metric,value\ncpu,17\nmemory,42\n' > "$files_fixture/metrics.csv"
 runuser -u localzet-test -- pkill -x nautilus >/dev/null 2>&1 || true
-launch_app_x11 localzet-candidate-nautilus /usr/bin/nautilus \
+launch_app_x11 localzet-candidate-nautilus nautilus \
     /usr/bin/nautilus --new-window "$files_fixture"
 nautilus_bus=0
 for attempt in $(seq 1 45); do
@@ -1335,7 +1354,7 @@ FILESWINDOW
 chmod 0755 /run/localzet-candidate-check/files-window.sh
 runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
-    systemd-run --user --wait --pipe --collect /bin/bash /run/localzet-candidate-check/files-window.sh
+    systemd-run --user --wait --pipe --collect "${x11_env[@]}" /bin/bash /run/localzet-candidate-check/files-window.sh
 runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" nautilus --quit || true
 printf 'PASS: installed Executive Files window was active over a populated user fixture\n'
