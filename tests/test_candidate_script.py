@@ -26,6 +26,7 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertIn("/usr/bin/nautilus --new-window", script)
         self.assertIn('gnome_shell_env="$(tr \'\\0\' \'\\n\' < "/proc/$gnome_shell_pid/environ")', script)
         self.assertIn('DISPLAY=$x11_display', script)
+        self.assertIn('--setenv=XDG_CURRENT_DESKTOP=GNOME', script)
         self.assertIn('x11_env+=(--setenv="XAUTHORITY=$x11_authority")', script)
         self.assertIn('systemd-run --user --wait --pipe --collect "${x11_env[@]}"', script)
         self.assertIn('busctl --user list --no-pager', script)
