@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+: "\${USERNET_SOURCE_DIR:?USERNET_SOURCE_DIR must point to the checked-out UserNet source}"
+: "\${OUT_DIR:?OUT_DIR must point to the evidence output directory}"
+: "\${USERNET_SOURCE_COMMIT:?USERNET_SOURCE_COMMIT must be pinned}"
+: "\${USERNET_DEB_VERSION:?USERNET_DEB_VERSION must be pinned}"
+
+source_dir="$(realpath -e "$USERNET_SOURCE_DIR")"
+out_dir="$(mkdir -p "$OUT_DIR" && realpath "$OUT_DIR")"
+actual_commit="$(git -C "$source_dir" rev-parse HEAD)"
+[[ "$actual_commit" == "$USERNET_SOURCE_COMMIT" ]] || {
+  echo "UserNet source commit mismatch: expected $USERNET_SOURCE_COMMIT, got $actual_commit" >&2
+  exit 1
+}
+[[ -z "$(git -C "$source_dir" status --porcelain)" ]] || {
+  echo "UserNet checkout is not clean before lock generation" >&2
+  exit 1
+}
+
+export TZ=UTC
+export LC_ALL=C.UTF-8
+export SOURCE_DATE_EPOCH="$(git -C "$source_dir" show -s --format=%ct HEAD)"
+mkdir -p "$out_dir/licenses/go" "$out_dir/package-root" "$out_dir/control" "$out_dir/source"
+
+cd "$source_dir"
+
+test -s LICENSE
+test -s pubspec.yaml
+test -s pubspec.lock
+test -s core/go.mod
+test -s core/go.sum
+test -s services/helper/Cargo.toml
+
+# The pinned upstream tag has no Cargo.lock. Generate it once, use it for the
+# build, and ship that exact lockfile with the corresponding source bundle.
+if [[ ! -s services/helper/Cargo.lock ]]; then
+  (cd services/helper && cargo generate-lockfile)
+fi
+cargo_lock_sha_before="$(sha256sum services/helper/Cargo.lock | awk '{print $1}')"
+cp services/helper/Cargo.lock "$out_dir/Cargo.lock"
+
+flutter pub get --enforce-lockfile
+flutter pub deps --json > "$out_dir/flutter-deps.json"
+flutter pub licenses > "$out_dir/flutter-licenses.txt"
+
+go install github.com/google/go-licenses@v1.6.0
+(
+  cd core
+  go-licenses report ./... > "$out_dir/go-licenses.csv"
+  go-licenses save ./... --save_path "$out_dir/licenses/go"
+)
+
+python3 "$(dirname "$0")/audit-usernet-licenses.py" \
+  "$out_dir/cargo-metadata.json" \
+  "$out_dir/go-licenses.csv" \
+  "$out_dir/flutter-licenses.txt" \
+  "$source_dir/pubspec.lock" \
+  "$source_dir/services/helper" \
+  "$out_dir/licenses" \
+  "$source_dir/LICENSE"
+
+# This invokes the pinned Go and Rust build hooks and the upstream Linux DEB packager.
+dart setup.dart linux --env stable --targets deb --arch amd64
+
+deb="$source_dir/dist/UserNet-linux-amd64.deb"
+test -s "$deb" || {
+  echo "Expected upstream source-built DEB not found: $deb" >&2
+  find "$source_dir/dist" -maxdepth 2 -type f -print >&2 || true
+  exit 1
+}
+
+package_name="$(dpkg-deb -f "$deb" Package)"
+package_version="$(dpkg-deb -f "$deb" Version)"
+package_arch="$(dpkg-deb -f "$deb" Architecture)"
+[[ "$package_name" == "usernet" ]] || { echo "Unexpected package name: $package_name" >&2; exit 1; }
+[[ "$package_version" == "$USERNET_DEB_VERSION" ]] || { echo "Unexpected UserNet DEB version: $package_version" >&2; exit 1; }
+[[ "$package_arch" == "amd64" ]] || { echo "Unexpected UserNet architecture: $package_arch" >&2; exit 1; }
+
+pkg_root="$out_dir/package-root"
+dpkg-deb -R "$deb" "$pkg_root"
+doc_dir="$pkg_root/usr/share/doc/usernet"
+mkdir -p "$doc_dir/third-party"
+cp "$source_dir/LICENSE" "$doc_dir/LICENSE"
+cp "$out_dir/licenses/THIRD-PARTY-NOTICES.md" "$doc_dir/THIRD-PARTY-NOTICES.md"
+cp "$out_dir/licenses/license-review.json" "$doc_dir/third-party/license-review.json"
+cp "$out_dir/flutter-licenses.txt" "$doc_dir/third-party/flutter-licenses.txt"
+cp "$out_dir/go-licenses.csv" "$doc_dir/third-party/go-licenses.csv"
+cp -a "$out_dir/licenses/go/." "$doc_dir/third-party/go/"
+cp -a "$out_dir/licenses/rust/." "$doc_dir/third-party/rust/"
+
+# Correct the upstream package's descriptive SPDX claim: the checked-in
+# UserNet LICENSE is GPL-3.0-only, not GPL-3.0-or-later.
+python3 - "$pkg_root/DEBIAN/control" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+text = p.read_text(encoding="utf-8")
+text = text.replace("Project license: GPL-3.0-or-later.", "Project license: GPL-3.0-only.")
+p.write_text(text, encoding="utf-8")
+PY
+
+cat > "$doc_dir/copyright" <<EOF
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: UserNet
+Source: https://github.com/localzet/UserNet/tree/$USERNET_SOURCE_COMMIT
+
+Files: *
+Copyright: 2026 UserNet contributors
+License: GPL-3.0-only
+ The UserNet source is distributed under the GNU General Public License
+ version 3 only. The complete license text is in /usr/share/doc/usernet/LICENSE.
+
+Files: /opt/UserNet/*
+Copyright: Various copyright holders
+License: mixed
+ The bundled Flutter, Go and Rust dependencies are individually licensed.
+ Their inventory is in /usr/share/doc/usernet/THIRD-PARTY-NOTICES.md and
+ full license evidence is included in /usr/share/doc/usernet/third-party/.
+EOF
+
+cargo_lock_sha_after="$(sha256sum "$source_dir/services/helper/Cargo.lock" | awk '{print $1}')"
+[[ "$cargo_lock_sha_before" == "$cargo_lock_sha_after" ]] || {
+  echo "Cargo.lock changed during the build; the source mapping is not stable" >&2
+  exit 1
+}
+
+python3 - "$doc_dir/source-build.json" "$source_dir" "$USERNET_SOURCE_COMMIT" "$USERNET_DEB_VERSION" "$cargo_lock_sha_after" <<'PY'
+import hashlib, json, subprocess, sys
+from pathlib import Path
+target, source, commit, version, cargo_sha = sys.argv[1:]
+def sha(path):
+    h=hashlib.sha256()
+    with open(path,'rb') as f:
+        for chunk in iter(lambda:f.read(1024*1024),b''):
+            h.update(chunk)
+    return h.hexdigest()
+def run(*args):
+    return subprocess.check_output(args, text=True).strip()
+data = {
+  "repository": "https://github.com/localzet/UserNet",
+  "source_commit": commit,
+  "source_version": "0.5.12+2026110805",
+  "debian_package_version": version,
+  "build_command": "dart setup.dart linux --env stable --targets deb --arch amd64",
+  "toolchain": {
+    "flutter": run("flutter","--version").splitlines()[0],
+    "dart": run("dart","--version"),
+    "go": run("go","version"),
+    "rustc": run("rustc","--version"),
+    "cargo": run("cargo","--version")
+  },
+  "lockfiles": {
+    "pubspec.lock_sha256": sha(str(Path(source)/"pubspec.lock")),
+    "core/go.sum_sha256": sha(str(Path(source)/"core/go.sum")),
+    "services/helper/Cargo.lock_sha256": cargo_sha
+  },
+  "license_review": "pending-manual-review",
+  "redistribution": "not-approved-pending-license-review"
+}
+Path(target).write_text(json.dumps(data,indent=2)+"\n",encoding="utf-8")
+PY
+
+# Rebuild with the license and provenance documents included.
+rebuilt="$out_dir/UserNet-linux-amd64.deb"
+dpkg-deb --build --root-owner-group "$pkg_root" "$rebuilt"
+
+# Inspect package metadata and control scripts without executing maintainer scripts.
+dpkg-deb --info "$rebuilt" > "$out_dir/dpkg-info.txt"
+dpkg-deb --contents "$rebuilt" > "$out_dir/dpkg-contents.txt"
+dpkg-deb --control "$rebuilt" "$out_dir/control"
+for script in preinst postinst prerm config triggers; do
+  if [[ -e "$out_dir/control/$script" ]]; then
+    echo "Unexpected maintainer script: $script" >&2
+    exit 1
+  fi
+done
+if [[ -f "$out_dir/control/postrm" ]] && grep -Eiq 'rm[[:space:]]+-rf[[:space:]]+.*(/home/|/root/|\.config/|\.local/share)' "$out_dir/control/postrm"; then
+  echo "UserNet postrm contains a user-data deletion pattern; manual review required" >&2
+  exit 1
+fi
+
+# Check all ELF objects for unresolved shared libraries and unsafe permissions.
+while IFS= read -r -d '' file; do
+  if file -b "$file" | grep -q '^ELF '; then
+    ldd "$file" > "$out_dir/ldd-$(basename "$file").txt" 2>&1 || true
+    if grep -q 'not found' "$out_dir/ldd-$(basename "$file").txt"; then
+      cat "$out_dir/ldd-$(basename "$file").txt" >&2
+      exit 1
+    fi
+  fi
+done < <(find "$pkg_root" -type f -print0)
+if find "$pkg_root" -type f \( -perm -4000 -o -perm -2000 -o -perm -0002 \) -print -quit | grep -q .; then
+  echo "UserNet package contains setuid/setgid or world-writable files" >&2
+  exit 1
+fi
+
+# Include the exact generated Cargo.lock and build recipe in the source offer.
+stage="$out_dir/source/UserNet-$USERNET_SOURCE_COMMIT"
+mkdir -p "$stage"
+git -C "$source_dir" archive --format=tar HEAD | tar -xf - -C "$stage"
+mkdir -p "$stage/services/helper"
+cp "$source_dir/services/helper/Cargo.lock" "$stage/services/helper/Cargo.lock"
+mkdir -p "$stage/localzet-os-build"
+cp "$(dirname "$0")/build-usernet-source-package.sh" "$stage/localzet-os-build/"
+cp "$(dirname "$0")/audit-usernet-licenses.py" "$stage/localzet-os-build/"
+cp "$out_dir/licenses/THIRD-PARTY-NOTICES.md" "$stage/localzet-os-build/"
+cp "$out_dir/licenses/license-review.json" "$stage/localzet-os-build/"
+cp "$(dirname "$0")/../../config/upstream/usernet.json" "$stage/localzet-os-build/usernet.json"
+tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
+  -I 'zstd -19 -T0' -cf "$out_dir/UserNet-source-$USERNET_SOURCE_COMMIT.tar.zst" -C "$out_dir/source" "UserNet-$USERNET_SOURCE_COMMIT"
+
+package_sha="$(sha256sum "$rebuilt" | awk '{print $1}')"
+source_sha="$(sha256sum "$out_dir/UserNet-source-$USERNET_SOURCE_COMMIT.tar.zst" | awk '{print $1}')"
+cat > "$out_dir/usernet-build-manifest.json" <<EOF
+{
+  "repository": "https://github.com/localzet/UserNet",
+  "source_commit": "$USERNET_SOURCE_COMMIT",
+  "package": "UserNet-linux-amd64.deb",
+  "package_name": "$package_name",
+  "package_version": "$package_version",
+  "architecture": "$package_arch",
+  "package_sha256": "$package_sha",
+  "source_bundle": "UserNet-source-$USERNET_SOURCE_COMMIT.tar.zst",
+  "source_bundle_sha256": "$source_sha",
+  "cargo_lock_sha256": "$cargo_lock_sha_after",
+  "redistribution_status": "pending-manual-license-review"
+}
+EOF
+(
+  cd "$out_dir"
+  sha256sum UserNet-linux-amd64.deb "UserNet-source-$USERNET_SOURCE_COMMIT.tar.zst" usernet-build-manifest.json > SHA256SUMS
+)
+echo "UserNet source package built and audited: $out_dir/UserNet-linux-amd64.deb"
