@@ -275,7 +275,7 @@ export class LocalzetDock {
     }
 
     _logAnchorBounds() {
-        if (this._destroyed || !this._anchor || this._actorDestroyed || GLib.getenv('LOCALZET_EXPERIMENTAL_GLASS') !== '1' ||
+        if (this._destroyed || !this._anchor || this._actorDestroyed ||
             this._anchorGeometrySource)
             return;
         // The dock can grow after favorites resolve. Re-log the anchor after

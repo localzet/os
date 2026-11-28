@@ -186,6 +186,12 @@ class WallpaperGlassTests(unittest.TestCase):
         self.assertIn("this._actor.connect('notify::allocation'", dock)
         self.assertIn("this._logAnchorBounds()", dock)
 
+    def test_installed_glass_geometry_is_logged_without_experimental_environment(self):
+        dock = (ROOT / "extensions/localzet-shell@localzet.com/dock.js").read_text()
+        anchor = dock[dock.index("    _logAnchorBounds() {"):dock.index("    _clearMaterial() {")]
+        self.assertIn("console.log('Localzet Launcher: button='", anchor)
+        self.assertNotIn("LOCALZET_EXPERIMENTAL_GLASS", anchor)
+
     def test_popup_disposal_guards_against_actor_use_after_free(self):
         source = (ROOT / "extensions/localzet-shell@localzet.com/wallpaper-glass.js").read_text()
         self.assertIn("menu.actor.connect('destroy'", source)
