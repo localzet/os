@@ -263,6 +263,10 @@ class Guest:
                     raise RuntimeError("Invalid installed Files PNG evidence")
                 path = self.screen.with_name(f"{self.screen.stem}-files.png")
                 path.write_bytes(image)
+                title_lines = [line for line in lines
+                               if line.startswith(b"LOCALZET_CANDIDATE_FILES_TITLE ")]
+                if len(title_lines) != 1 or b"Localzet Visual Fixture" not in title_lines[0]:
+                    raise RuntimeError("Missing or incorrect GNOME Files fixture title receipt")
                 geometry_lines = [line for line in lines
                                   if line.startswith(b"LOCALZET_CANDIDATE_FILES_GEOMETRY ")]
                 if len(geometry_lines) != 1:
@@ -1652,7 +1656,7 @@ def main():
                             installed.screen.with_name("candidate-installed-office-failed.png").write_bytes(image)
                 raise
             if args.expect_native_files:
-                files_screen = installed.screen.with_name(f"{installed.screen.stem}-files.ppm")
+                files_screen = installed.screen.with_name(f"{installed.screen.stem}-files.png")
                 if not files_screen.is_file() or files_screen.stat().st_size == 0:
                     raise RuntimeError("Missing installed GNOME Files screenshot")
                 geometry_lines = [line for line in installed.serial.read_bytes().splitlines()
@@ -1670,7 +1674,7 @@ def main():
                     installed.office_document()
                 installed.capture("post-install-window")
                 if args.expect_native_files:
-                    files_screen = installed.screen.with_name(f"{installed.screen.stem}-files.ppm")
+                    files_screen = installed.screen.with_name(f"{installed.screen.stem}-files.png")
                     office_screen = installed.screen.with_name(f"{installed.screen.stem}-post-install-window.ppm")
                     if not files_screen.is_file() or not office_screen.is_file():
                         raise RuntimeError("Missing distinct GNOME Files or ONLYOFFICE installed desktop screenshot")

@@ -39,8 +39,9 @@ class CandidateScriptTests(unittest.TestCase):
         source = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
         self.assertIn("--setenv=GSK_RENDERER=cairo", source)
         self.assertIn("--setenv=GTK_A11Y=none", source)
-        self.assertIn('self.capture("files")', source)
-        self.assertIn('files_screen = installed.screen.with_name(f"{installed.screen.stem}-files.ppm")', source)
+        self.assertIn("LOCALZET_CANDIDATE_FILES_PNG", source)
+        self.assertIn('path = self.screen.with_name(f"{self.screen.stem}-files.png")', source)
+        self.assertIn('files_screen = installed.screen.with_name(f"{installed.screen.stem}-files.png")', source)
         self.assertIn("Installed Files window evidence", source)
 
     def test_minimal_candidate_is_unchanged(self):
@@ -247,8 +248,8 @@ class CandidateScriptTests(unittest.TestCase):
 
     def test_installed_files_capture_preserves_active_window_identity(self):
         source = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
-        self.assertIn("Do not move the pointer", source)
-        self.assertIn('self.capture("files")', source)
+        self.assertIn("LOCALZET_CANDIDATE_FILES_PNG", source)
+        self.assertNotIn('self.capture("files")', source)
         self.assertIn("xdotool windowraise", source)
         self.assertIn("xdotool mousemove --sync", source)
         self.assertIn("xdotool windowfocus --sync", source)
@@ -258,7 +259,7 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertIn('"localzet visual fixture"', source)
         self.assertIn('"metrics.csv"', source)
         self.assertIn('"readme.md"', source)
-        self.assertIn("Installed Files screenshot is not the active populated Nautilus window", source)
+        self.assertIn("Installed Files drawable is not the populated Nautilus window", source)
 
     def test_installed_containers_has_a_distinct_live_window_capture(self):
         script = module.installed_script("complete", True)
