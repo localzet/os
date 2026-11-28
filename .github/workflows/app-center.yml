@@ -46,6 +46,7 @@ jobs:
           export GDK_BACKEND=x11 GSK_RENDERER=cairo
           export GTK_A11Y=none
           xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash -euo pipefail -c '
+            gsettings set org.gnome.desktop.interface color-scheme prefer-dark
             python3 -c "from localzet.app_center import main; raise SystemExit(main())" > out/app-center/gui.log 2>&1 &
             pid=$!
             trap "kill $pid 2>/dev/null || true" EXIT
