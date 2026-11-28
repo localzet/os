@@ -1,6 +1,6 @@
 id = "office"
 title = "ONLYOFFICE"
-description = "ONLYOFFICE Desktop Editors — офисный пакет по умолчанию; официальный источник и лицензия требуют проверки"
-status = "planned"
-packages = ["onlyoffice-desktopeditors"]
+description = "Обязательное предложение Standard/Complete: установка ONLYOFFICE Desktop Editors из Flathub после подтверждения; не входит в ISO, после установки работает локально без сети"
+status = "supported"
+packages = []
 depends_on = []

@@ -119,12 +119,10 @@
       "review": "pending"
     },
     "office": {
-      "title": "ONLYOFFICE Desktop Editors",
+      "title": "ONLYOFFICE Desktop Editors (Flathub offer)",
       "source": "upstream",
-      "packages": [
-        "onlyoffice-desktopeditors"
-      ],
-      "url": "https://www.onlyoffice.com/download-desktop",
+      "packages": [],
+      "url": "https://flathub.org/apps/org.onlyoffice.desktopeditors",
       "review": "pending"
     },
     "telegram": {

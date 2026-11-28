@@ -27,8 +27,8 @@ class SettingsCoreTests(unittest.TestCase):
         ai = next(module for module in modules if module.id == "ai-development")
         self.assertEqual(ai.status, "prototype")
         office = next(module for module in modules if module.id == 'office')
-        self.assertEqual(office.packages, ('onlyoffice-desktopeditors',))
-        self.assertEqual(office.status, 'planned')
+        self.assertEqual(office.packages, ())
+        self.assertEqual(office.status, 'supported')
         self.assertIn('phone', {module.id for module in modules})
         self.assertTrue(all(m.status in ("planned", "prototype", "supported") for m in modules))
 
