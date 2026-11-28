@@ -48,14 +48,17 @@ jobs:
           python3 scripts/fetch-nectarlink-deb.py --output out/nectarlink
           python3 scripts/check-nectarlink-control.py out/nectarlink/nectarlink_0.1.5_amd64.deb
           sudo apt-get install -y --no-install-recommends "$PWD/out/nectarlink/nectarlink_0.1.5_amd64.deb"
-      - name: Launch GNOME 50 and capture actual screen
-        timeout-minutes: 7
+      - name: Launch GNOME 50 and capture actual screens
+        timeout-minutes: 12
+        env:
+          LOCALZET_TEST_DATE_MENU: "1"
         run: bash scripts/ci/gnome50-visual-smoke.sh
       - name: Upload screenshot and runtime logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: gnome50-devkit-screenshot-and-logs
-          path: out/gnome-smoke/
+          path: |
+            out/gnome-smoke/
           if-no-files-found: ignore
           retention-days: 7
