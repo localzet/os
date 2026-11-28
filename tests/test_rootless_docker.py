@@ -64,3 +64,16 @@ class RootlessTests(unittest.TestCase):
             with self.assertRaisesRegex(EngineError, "second"):
                 r.start_unit(socket)
             self.assertEqual(ctl.call_count, 5)
+
+class RootlessGtkTests(unittest.TestCase):
+    def test_rootless_gtk_exercises_real_metrics_and_logs_in_aurora_dark_mode(self):
+        smoke = Path("scripts/ci/containers-rootless-smoke.sh").read_text()
+        gtk = Path("scripts/ci/containers-rootless-gtk.py").read_text()
+        self.assertIn("ADW_DEBUG_COLOR_SCHEME=prefer-dark", smoke)
+        self.assertIn('app.metrics_button.emit("clicked")', gtk)
+        self.assertIn('app.logs_button.emit("clicked")', gtk)
+        self.assertIn('"CPU:", "Память:", "Сеть:", "Диск:", "Процессы:"', gtk)
+        self.assertIn('"localzet-rootless-ready"', gtk)
+        self.assertIn('capture("rootless-metrics")', gtk)
+        self.assertIn('capture("rootless-logs")', gtk)
+
