@@ -358,7 +358,7 @@ PY
   gsettings set org.gnome.desktop.a11y.interface high-contrast true || exit 1
   sleep 2
   grep -F "Localzet Glass: launcher opaque fallback" "$OUT/gnome-shell.log" || exit 1
-  grep -F "Localzet Glass: panel opaque fallback high-contrast" "$OUT/gnome-shell.log" || exit 1
+  grep -F "Localzet Glass: panel opaque fallback reason=high-contrast" "$OUT/gnome-shell.log" || exit 1
   grep -F "Localzet Dock: material=opaque" "$OUT/gnome-shell.log" || exit 1
   import -window root "$OUT/aurora-panel-high-contrast.png" || exit 1
   gsettings set org.gnome.desktop.a11y.interface high-contrast false || exit 1
