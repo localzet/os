@@ -1421,19 +1421,20 @@ gsettings_user set org.gnome.desktop.background picture-uri-dark "file://$wallpa
 test "$(gsettings_user get org.gnome.desktop.background picture-uri-dark)" = "'file://$wallpaper'"
 test "$(gsettings_user get org.gnome.desktop.background picture-options)" = "'zoom'"
 sleep 3
-printf '\\nLOCALZET_CANDIDATE_GLASS_BASE_READY\\n'
-# The QMP host captures the untouched checkerboard and clicks the real panel
-# navigation item. The launcher then must report a mapped Mutter blur effect.
+journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
+button_bounds="$(sed -n 's/.*Localzet Launcher: button=\([0-9,]*\).*/\1/p' <<< "$journal" | tail -n 1)"
+test -n "$button_bounds"
+printf 'LOCALZET_CANDIDATE_GLASS_BUTTON %s\n' "$button_bounds"
+printf '\nLOCALZET_CANDIDATE_GLASS_BASE_READY\n'
+# The QMP host captures the untouched checkerboard and clicks the measured
+# dock button. The launcher must then report a mapped Mutter blur effect.
 sleep 12
 journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
-bounds="$(sed -n 's/.*Localzet Launcher: bounds=\\([0-9,]*\\).*/\\1/p' <<< "$journal" | tail -n 1)"
-button_bounds="$(sed -n 's/.*Localzet Launcher: button=\\([0-9,]*\\).*/\\1/p' <<< "$journal" | tail -n 1)"
+bounds="$(sed -n 's/.*Localzet Launcher: bounds=\([0-9,]*\).*/\1/p' <<< "$journal" | tail -n 1)"
 test -n "$bounds"
-test -n "$button_bounds"
-printf 'LOCALZET_CANDIDATE_GLASS_BUTTON %s\\n' "$button_bounds"
 grep -F "Localzet Glass: wallpaper compositor effect active launcher mode=1" <<< "$journal"
-printf 'LOCALZET_CANDIDATE_GLASS_GEOMETRY %s\\n' "$bounds"
-printf '\\nLOCALZET_CANDIDATE_GLASS_CAPTURE_READY\\n'
+printf 'LOCALZET_CANDIDATE_GLASS_GEOMETRY %s\n' "$bounds"
+printf '\nLOCALZET_CANDIDATE_GLASS_CAPTURE_READY\n'
 sleep 10
 restore_glass_wallpaper
 trap - EXIT
