@@ -511,7 +511,7 @@ gnome_shell_env="$(tr '\0' '\n' < "/proc/$gnome_shell_pid/environ")"
 x11_display="$(sed -n 's/^DISPLAY=//p' <<< "$gnome_shell_env" | head -n 1)"
 x11_authority="$(sed -n 's/^XAUTHORITY=//p' <<< "$gnome_shell_env" | head -n 1)"
 [[ -n "$x11_display" ]] || { echo "Authenticated GNOME session has no XWayland DISPLAY" >&2; exit 1; }
-x11_env=(--setenv=GDK_BACKEND=x11 --setenv=GSK_RENDERER=cairo --setenv=GTK_A11Y=none --setenv=WAYLAND_DISPLAY= --setenv="DISPLAY=$x11_display")
+x11_env=(--setenv=GDK_BACKEND=x11 --setenv=GSK_RENDERER=cairo --setenv=GTK_A11Y=none --setenv=WAYLAND_DISPLAY= --setenv=XDG_CURRENT_DESKTOP=GNOME --setenv="DISPLAY=$x11_display")
 if [[ -n "$x11_authority" ]]; then
     x11_env+=(--setenv="XAUTHORITY=$x11_authority")
 fi
