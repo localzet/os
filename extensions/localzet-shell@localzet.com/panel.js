@@ -6,16 +6,20 @@ import Clutter from 'gi://Clutter';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {ExecutiveQuickActions} from './quick-actions.js';
-import {hasStageAllocation, WallpaperGlass} from './wallpaper-glass.js';
+import {
+    hasStageAllocation,
+    wallpaperGlassUnavailableReason,
+    wallpaperPath,
+    WallpaperGlass,
+} from './wallpaper-glass.js';
 
 const BASE = 'localzet-panel';
 const GLASS = 'localzet-panel-glass';
 const EFFECT = 'localzet-panel-background-blur';
 const SURFACE = 'localzet-system-surface';
 
-// Real compositor blur is enabled by default on supported GNOME sessions.
-// High contrast and LOCALZET_DISABLE_GLASS=1 use the opaque accessible fallback.
-// Rounded surfaces use wallpaper-only material only on an empty desktop.
+// Real compositor blur is wallpaper-only. Any visible application window,
+// unsupported desktop state or accessibility preference restores opacity.
 export class AuroraPanel {
     constructor(dock, path) {
         this._dock = dock;
@@ -26,11 +30,35 @@ export class AuroraPanel {
         this._surfaces = [];
         this._quickActions = null;
         this._settings = new Gio.Settings({schema_id: 'org.gnome.desktop.a11y.interface'});
+        this._background = new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
+        this._interface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
+        this._wallpaper = wallpaperPath();
+        this._panelBlurIdle = 0;
+        this._lastPanelFallbackReason = null;
         this._contrastId = this._settings.connect('changed::high-contrast', () => this._refresh());
         this._glassEnabled = GLib.getenv('LOCALZET_DISABLE_GLASS') !== '1';
+        this._connections = [];
+        const watch = (object, signal, delay = 180) => {
+            try {
+                this._connections.push([object, object.connect(signal,
+                    () => this._schedulePanelBlurRefresh(delay))]);
+            } catch (_) {
+                // Older/alternate GNOME sessions may not expose an optional signal.
+            }
+        };
+        watch(this._background, 'changed');
+        watch(this._interface, 'changed::color-scheme');
+        watch(global.display, 'window-created');
+        watch(global.display, 'window-closed');
+        watch(global.display, 'notify::focus-window');
+        watch(global.workspace_manager, 'active-workspace-changed');
+        watch(Main.layoutManager, 'monitors-changed');
+        watch(Main.overview, 'showing', 0);
+        watch(Main.overview, 'hidden');
+        watch(Main.sessionMode, 'updated');
         this._allocationId = this._panel.connect('notify::allocation', () => {
-            if (!this._effect && this._glassEnabled && !this._settings.get_boolean('high-contrast'))
-                this._installPanelBlur();
+            if (!this._effect && this._glassEnabled)
+                this._schedulePanelBlurRefresh(0);
         });
         try {
             this._refresh();
@@ -38,6 +66,49 @@ export class AuroraPanel {
             this.destroy();
             throw error;
         }
+    }
+
+    _clearPanelBlur(reason = null) {
+        if (this._effect) {
+            try {
+                this._panel.remove_effect(this._effect);
+            } catch (_) {
+                // Mutter may already be disposing the panel actor.
+            }
+            this._effect = null;
+        }
+        this._panel.remove_style_class_name(GLASS);
+        if (reason && reason !== this._lastPanelFallbackReason)
+            console.log('Localzet Glass: panel opaque fallback reason=' + reason);
+        this._lastPanelFallbackReason = reason;
+    }
+
+    _schedulePanelBlurRefresh(delay = 180) {
+        if (!this._panel || !this._glassEnabled)
+            return;
+        if (this._panelBlurIdle)
+            GLib.source_remove(this._panelBlurIdle);
+        this._panelBlurIdle = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
+            this._panelBlurIdle = 0;
+            if (this._panel)
+                this._refreshPanelBlur();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _refreshPanelBlur() {
+        if (!this._panel || !this._glassEnabled) {
+            this._clearPanelBlur();
+            return;
+        }
+        const reason = wallpaperGlassUnavailableReason(
+            this._background, this._interface, this._settings, this._wallpaper);
+        if (reason) {
+            this._clearPanelBlur(reason);
+            return;
+        }
+        this._lastPanelFallbackReason = null;
+        this._installPanelBlur();
     }
 
     _clear() {
@@ -52,11 +123,7 @@ export class AuroraPanel {
             actor.remove_style_class_name(SURFACE);
         }
         this._surfaces = [];
-        if (this._effect) {
-            this._panel.remove_effect(this._effect);
-            this._effect = null;
-        }
-        this._panel.remove_style_class_name(GLASS);
+        this._clearPanelBlur();
         this._panel.remove_style_class_name(BASE);
     }
 
@@ -67,7 +134,7 @@ export class AuroraPanel {
             this._quickActions = new ExecutiveQuickActions(quickSettings);
         if (this._settings.get_boolean('high-contrast')) {
             if (this._glassEnabled)
-                console.log('Localzet Glass: panel opaque fallback high-contrast');
+                console.log('Localzet Glass: panel opaque fallback reason=high-contrast');
             return; // Respect native GNOME high-contrast styling.
         }
         this._panel.add_style_class_name(BASE);
@@ -88,9 +155,7 @@ export class AuroraPanel {
         }
         if (this._glassEnabled)
             console.log('Localzet Surfaces: native menus=' + this._surfaces.length);
-        if (!this._glassEnabled)
-            return;
-        this._installPanelBlur();
+        this._refreshPanelBlur();
     }
 
     _installPanelBlur() {
@@ -98,6 +163,15 @@ export class AuroraPanel {
             this._settings.get_boolean('high-contrast') ||
             !hasStageAllocation(this._panel))
             return;
+
+        // Revalidate immediately before attaching the effect. In particular,
+        // never sample a maximized/visible application window behind the panel.
+        const reason = wallpaperGlassUnavailableReason(
+            this._background, this._interface, this._settings, this._wallpaper);
+        if (reason) {
+            this._clearPanelBlur(reason);
+            return;
+        }
 
         try {
             const effect = new Shell.BlurEffect({
@@ -113,11 +187,7 @@ export class AuroraPanel {
                 Math.round(this._panel.get_width()) + 'x' +
                 Math.round(this._panel.get_height()) + ' enabled=' + effect.get_enabled());
         } catch (error) {
-            if (this._effect) {
-                this._panel.remove_effect(this._effect);
-                this._effect = null;
-            }
-            this._panel.remove_style_class_name(GLASS);
+            this._clearPanelBlur();
             console.warn('Localzet Glass: opaque fallback: ' + error);
         }
     }
@@ -161,10 +231,19 @@ export class AuroraPanel {
     }
 
     destroy() {
+        if (this._panelBlurIdle)
+            GLib.source_remove(this._panelBlurIdle);
+        this._panelBlurIdle = 0;
+        for (const [object, id] of this._connections) {
+            try { object.disconnect(id); } catch (_) {}
+        }
+        this._connections = [];
         this._settings.disconnect(this._contrastId);
         this._panel.disconnect(this._allocationId);
         this._clear();
         this._panel = null;
         this._settings = null;
+        this._background = null;
+        this._interface = null;
     }
 }
