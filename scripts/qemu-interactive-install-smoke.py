@@ -254,10 +254,19 @@ class Guest:
         while time.monotonic() < deadline:
             lines = self.serial.read_bytes().splitlines() if self.serial.exists() else []
             if b"LOCALZET_CANDIDATE_FILES_CAPTURE_READY" in lines and not getattr(self, "_files_qmp_captured", False):
-                self.wake_display()
-                time.sleep(2)
-                self.capture("files")
-                path = self.screen.with_name(f"{self.screen.stem}-files.ppm")
+                prefix = b"LOCALZET_CANDIDATE_FILES_PNG "
+                matches = [line[len(prefix):] for line in lines if line.startswith(prefix)]
+                if len(matches) != 1 or len(matches[0]) > 2 * 1024**2:
+                    raise RuntimeError("Missing, duplicate or oversized installed Files drawable")
+                image = base64.b64decode(matches[0], validate=True)
+                if not image.startswith(b"\x89PNG\r\n\x1a\n"):
+                    raise RuntimeError("Invalid installed Files PNG evidence")
+                path = self.screen.with_name(f"{self.screen.stem}-files.png")
+                path.write_bytes(image)
+                title_lines = [line for line in lines
+                               if line.startswith(b"LOCALZET_CANDIDATE_FILES_TITLE ")]
+                if len(title_lines) != 1 or b"Localzet Visual Fixture" not in title_lines[0]:
+                    raise RuntimeError("Missing or incorrect GNOME Files fixture title receipt")
                 geometry_lines = [line for line in lines
                                   if line.startswith(b"LOCALZET_CANDIDATE_FILES_GEOMETRY ")]
                 if len(geometry_lines) != 1:
@@ -265,16 +274,54 @@ class Guest:
                 values = geometry_lines[0].split()
                 if len(values) != 5:
                     raise RuntimeError("Invalid GNOME Files window geometry")
-                x, y, width, height = map(int, values[1:])
+                _, _, width, height = map(int, values[1:])
                 if width < 600 or height < 400:
                     raise RuntimeError("GNOME Files window is too small for visual acceptance")
-                if not path.is_file() or path.stat().st_size == 0:
-                    raise RuntimeError("Missing GNOME Files compositor capture")
-                metrics = evidence_module().visual_metrics(path, (x, y, width, height))
-                print("GNOME Files window visual evidence:", metrics, flush=True)
+                from PIL import Image
+                with Image.open(path) as screenshot:
+                    if screenshot.width < 600 or screenshot.height < 400:
+                        raise RuntimeError(f"GNOME Files drawable is too small: {screenshot.size}")
+                metrics = evidence_module().visual_metrics(path)
+                print("GNOME Files drawable visual evidence:", metrics, flush=True)
                 if not evidence_module().meaningful(metrics):
-                    raise RuntimeError("GNOME Files window capture is blank or visually insufficient")
+                    raise RuntimeError("GNOME Files drawable is blank or visually insufficient")
+                ocr = subprocess.run(
+                    ["tesseract", str(path), "stdout", "-l", "eng"],
+                    check=True, capture_output=True, text=True, timeout=30,
+                ).stdout.casefold()
+                required = ("localzet visual fixture", "metrics.csv", "readme.md")
+                missing = [token for token in required if token not in ocr]
+                if missing or "localzet-test@" in ocr:
+                    raise RuntimeError(
+                        f"Installed Files drawable is not the populated Nautilus window; "
+                        f"missing={missing}, OCR={ocr[:1000]}"
+                    )
+                print("PASS: OCR confirms the actual populated GNOME Files drawable", flush=True)
                 self._files_qmp_captured = True
+            if b"LOCALZET_CANDIDATE_CONTAINERS_CAPTURE_READY" in lines and not getattr(self, "_containers_qmp_captured", False):
+                self.wake_display()
+                time.sleep(2)
+                self.capture("containers-installed")
+                path = self.screen.with_name(f"{self.screen.stem}-containers-installed.ppm")
+                metrics = evidence_module().visual_metrics(path, (0, 0, 1280, 800))
+                print("Installed Containers full-screen evidence:", metrics, flush=True)
+                if not evidence_module().meaningful(metrics):
+                    raise RuntimeError("Installed Containers compositor capture is blank or visually insufficient")
+                ocr = subprocess.run(
+                    ["tesseract", str(path), "stdout", "-l", "eng"],
+                    check=True, capture_output=True, text=True, timeout=30,
+                ).stdout.casefold()
+                required = (
+                    "localzet-candidate-visual-fixture",
+                    "localzet-installed-rootless-fixture:ci",
+                    "running",
+                    "compose",
+                )
+                missing = [token for token in required if token not in ocr]
+                if missing:
+                    raise RuntimeError(f"Installed Containers screenshot OCR is missing {missing}: {ocr[:1200]}")
+                print("PASS: OCR confirms the actual populated rootless Containers window", flush=True)
+                self._containers_qmp_captured = True
             if b"LOCALZET_CANDIDATE_OFFICE_CAPTURE_READY" in lines and not getattr(self, "_office_qmp_captured", False):
                 self.wake_display()
                 time.sleep(2)
@@ -464,6 +511,45 @@ for attempt in $(seq 1 20); do
 done
 [[ "$(loginctl show-session "$session" -p Active --value)" == yes ]]
 uid="$(id -u localzet-test)"
+home="$(getent passwd localzet-test | cut -d: -f6)"
+[[ -n "$home" && -d "$home" ]]
+# The installed smoke runs from a serial TTY, not the graphical session.
+# Export the authenticated session's actual XWayland display into transient
+# user units instead of assuming systemd --user imported DISPLAY/XAUTHORITY.
+gnome_shell_pid="$(pgrep -u "$uid" -x gnome-shell | head -n 1)"
+[[ -n "$gnome_shell_pid" ]]
+gnome_shell_env="$(tr '\0' '\n' < "/proc/$gnome_shell_pid/environ")"
+x11_display="$(sed -n 's/^DISPLAY=//p' <<< "$gnome_shell_env" | head -n 1)"
+x11_authority="$(sed -n 's/^XAUTHORITY=//p' <<< "$gnome_shell_env" | head -n 1)"
+if [[ -z "$x11_display" ]]; then
+    # Mutter may expose an XWayland socket without importing DISPLAY into the
+    # compositor environment. Use only a socket that already exists.
+    for socket in /tmp/.X11-unix/X*; do
+        [[ -S "$socket" ]] || continue
+        x11_display=":${socket##*X}"
+        break
+    done
+fi
+if [[ -z "$x11_display" ]]; then
+    echo "Authenticated GNOME session has no XWayland display/socket" >&2
+    printf 'Session type: %s\\n' "$(loginctl show-session "$session" -p Type --value)" >&2
+    pgrep -a Xwayland >&2 || true
+    find /tmp/.X11-unix -maxdepth 1 -type s -printf '%f\\n' >&2 || true
+    journalctl -b --no-pager -o cat | grep -i Xwayland | tail -n 40 >&2 || true
+    exit 1
+fi
+if [[ -z "$x11_authority" ]]; then
+    for candidate in "$home/.Xauthority" /run/user/"$uid"/.mutter-Xwaylandauth.*; do
+        [[ -f "$candidate" ]] || continue
+        x11_authority="$candidate"
+        break
+    done
+fi
+x11_env=(--setenv=GDK_BACKEND=x11 --setenv=GSK_RENDERER=cairo --setenv=GTK_A11Y=none --setenv=WAYLAND_DISPLAY= --setenv=XDG_CURRENT_DESKTOP=GNOME --setenv="DISPLAY=$x11_display")
+if [[ -n "$x11_authority" ]]; then
+    x11_env+=(--setenv="XAUTHORITY=$x11_authority")
+fi
+printf 'PASS: captured authenticated XWayland environment DISPLAY=%s\n' "$x11_display"
 # Launch from the real authenticated GNOME user manager, not a burst of
 # Alt+F2 keystrokes that can race the compositor and TTY switch.
 launch_app() {
@@ -479,19 +565,24 @@ launch_app() {
     return 1
 }
 launch_app_x11() {
-    local unit="$1" pattern="$2"
+    local unit="$1" process_name="$2"
     shift 2
     runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
         DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
-        systemd-run --user --collect --unit="$unit" --setenv=GDK_BACKEND=x11 "$@"
+        systemd-run --user --collect --unit="$unit" "${x11_env[@]}" "$@"
     for attempt in $(seq 1 45); do
-        if pgrep -u localzet-test -f "$pattern" >/dev/null; then return 0; fi
+        if pgrep -u localzet-test -x "$process_name" >/dev/null; then return 0; fi
         sleep 1
     done
-    echo "X11 application did not launch: $unit"
+    echo "X11 application did not launch: $unit" >&2
+    runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+        systemctl --user status "$unit.service" --no-pager -l >&2 || true
+    runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+        journalctl --user -u "$unit.service" --no-pager -n 80 -o cat >&2 || true
     return 1
 }
-home="$(getent passwd localzet-test | cut -d: -f6)"
 test -s "$home/.local/share/org.gnome.Ptyxis/palettes/aurora.palette"
 test "$(runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" gsettings get org.gnome.Ptyxis default-profile-uuid)" = "'4e6f25d9af1244aa896f5b028bf7a020'"
 test "$(runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" gsettings get org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/4e6f25d9af1244aa896f5b028bf7a020/ palette)" = "'xterm'"
@@ -789,8 +880,6 @@ for glyph in launcher browser files terminal settings; do
 done
 launch_app localzet-hardware-manager /usr/bin/localzet-hardware-manager
 test -x /usr/bin/localzet-containers
-launch_app localzet-containers /usr/bin/localzet-containers
-pgrep -u localzet-test -f /usr/bin/localzet-containers >/dev/null
 dpkg-query -W docker.io docker-compose-v2 gir1.2-vte-3.91
 /usr/bin/docker compose version
 for unit in docker.service docker.socket containerd.service; do
@@ -805,14 +894,17 @@ test -f /usr/lib/systemd/user/localzet-rootless-docker.service
 test -s /usr/share/localzet/docker-rootless.json
 # Earlier GUI checks have already verified these test-owned processes.
 # Close only their explicit transient units, not arbitrary user processes.
-# Leave GNOME and the Containers UI running during the engine test.
-for app in ptyxis localzet-settings localzet-windows localzet-connect localzet-apps localzet-ai-workspace vlc qbittorrent localzet-hardware-manager nautilus gnome-control-center localzet-network; do
+# Keep GNOME alive; start Containers after the rootless engine fixture is ready.
+for app in ptyxis localzet-settings localzet-windows localzet-connect localzet-apps localzet-ai-workspace vlc qbittorrent localzet-hardware-manager nautilus gnome-control-center localzet-network localzet-containers; do
     unit="localzet-candidate-$app.service"
     if runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" systemctl --user is-active --quiet "$unit"; then
         runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" systemctl --user stop "$unit"
     fi
 done
-pgrep -u localzet-test -f /usr/bin/localzet-containers >/dev/null
+if pgrep -u localzet-test -f /usr/bin/localzet-containers >/dev/null; then
+    echo "Unexpected stale Localzet Containers process before rootless fixture" >&2
+    exit 2
+fi
 echo "Rootless guest prerequisites:"
 uname -r
 free -m
@@ -836,6 +928,8 @@ from localzet.rootless_docker import change
 from localzet.containers import Engine
 docker = ["/usr/bin/docker", "--host", "unix:///run/user/" + str(os.getuid()) + "/docker.sock"]
 tag = "localzet-installed-rootless-fixture:ci"
+fixture_name = "localzet-candidate-visual-fixture"
+success = False
 def run(*args):
     return subprocess.check_output(docker + list(args), text=True, timeout=150).strip()
 try:
@@ -853,11 +947,14 @@ try:
     assert change("start") == "rootless подтверждён"
     run("image", "inspect", tag)
     assert run("run", "--rm", "--network", "none", tag, "/bin/busybox", "echo", "PERSISTENCE_OK") == "PERSISTENCE_OK"
-    run("image", "rm", tag)
-    assert Engine().inventory() == ()
-    print("PASS: installed rootless image persisted across restart", flush=True)
+    run("run", "-d", "--name", fixture_name, "--network", "none", tag, "/bin/busybox", "sleep", "600")
+    assert fixture_name in run("ps", "--format", "{{.Names}}").splitlines()
+    assert any(fixture_name in row.name for row in Engine().inventory())
+    print("PASS: installed rootless fixture is visible for the Containers UI", flush=True)
+    success = True
 finally:
-    change("stop")
+    if not success:
+        change("stop")
 '; then
     echo "Installed rootless Docker failure diagnostics:"
     runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
@@ -871,10 +968,56 @@ for unit in docker.service docker.socket containerd.service; do
         echo "Rootless test changed system Docker: $unit"; exit 2
     fi
 done
-printf 'PASS: installed Containers launched unprivileged; system daemon disabled\n'
+launch_app localzet-containers /usr/bin/localzet-containers
+cat > /run/localzet-candidate-check/containers-window.sh <<'CONTAINERSWINDOW'
+#!/bin/bash
+set -Eeuo pipefail
+[[ $EUID != 0 ]]
+# GTK4 uses the authenticated GNOME Wayland session. Do not force XWayland:
+# native Wayland surfaces are intentionally absent from the X11 window tree.
+owner_pid=""
+unit_pid=""
+for attempt in $(seq 1 45); do
+    owner_pid="$(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
+        org.freedesktop.DBus GetConnectionUnixProcessID s com.localzet.Containers 2>/dev/null | awk '{print $2}' || true)"
+    unit_pid="$(systemctl --user show -p MainPID --value localzet-candidate-localzet-containers.service)"
+    if [[ "$owner_pid" =~ ^[1-9][0-9]*$ && "$unit_pid" == "$owner_pid" ]]; then break; fi
+    sleep 1
+done
+[[ "$owner_pid" =~ ^[1-9][0-9]*$ && "$unit_pid" == "$owner_pid" ]]
+ps -p "$owner_pid" -o args= | grep -Fq '/usr/bin/localzet-containers'
+gdbus introspect --session --dest com.localzet.Containers --object-path /com/localzet/Containers |
+    grep -Fq 'org.freedesktop.Application'
+gdbus call --session --dest com.localzet.Containers --object-path /com/localzet/Containers \
+    --method org.freedesktop.Application.Activate '{}' >/dev/null
+sleep 5
+systemctl --user is-active --quiet localzet-candidate-localzet-containers.service
+[[ "$(systemctl --user show -p MainPID --value localzet-candidate-localzet-containers.service)" == "$owner_pid" ]]
+printf 'LOCALZET_CANDIDATE_CONTAINERS_GEOMETRY 0 0 1280 800\nLOCALZET_CANDIDATE_CONTAINERS_CAPTURE_READY\n'
+sleep 10
+CONTAINERSWINDOW
+chmod 0755 /run/localzet-candidate-check/containers-window.sh
+sleep 5
+runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+    systemd-run --user --wait --pipe --collect /bin/bash /run/localzet-candidate-check/containers-window.sh
+runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+    systemctl --user stop localzet-candidate-localzet-containers.service || true
+runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+    systemd-run --user --wait --pipe --collect --setenv=PYTHONPATH=/opt/localzet-os/src /usr/bin/python3 -c '
+import os
+import subprocess
+from localzet.rootless_docker import change
+docker = ["/usr/bin/docker", "--host", "unix:///run/user/" + str(os.getuid()) + "/docker.sock"]
+for args in (["rm", "-f", "localzet-candidate-visual-fixture"],
+             ["image", "rm", "localzet-installed-rootless-fixture:ci"]):
+    subprocess.run(docker + list(args), check=False, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=60)
+change("stop")
+'
+printf 'PASS: installed native Wayland Containers window OCR-verified with a live rootless fixture; system daemon disabled\\n'
 """
         script = script.replace("printf '\\nLOCALZET_CANDIDATE_DESKTOP\\n'", check + "printf '\\nLOCALZET_CANDIDATE_DESKTOP\\n'")
-        assert "installed Containers launched" in script
+        assert "installed native Wayland Containers window OCR-verified" in script
     if office:
         check = r"""
 test "$(dpkg-query -W -f='${Version}' onlyoffice-desktopeditors)" = 10.0.0-169
@@ -1170,8 +1313,14 @@ files_fixture="$home/Localzet Visual Fixture"
 install -d -o localzet-test -g localzet-test "$files_fixture"
 printf 'Aurora Professional installed Files visual fixture\n' > "$files_fixture/README.md"
 printf 'metric,value\ncpu,17\nmemory,42\n' > "$files_fixture/metrics.csv"
+# Close the terminal used by the earlier launch smoke. All processes under
+# localzet-test belong to this disposable guest test, never the host user.
+runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+    systemctl --user stop localzet-candidate-ptyxis.service >/dev/null 2>&1 || true
+runuser -u localzet-test -- pkill -x ptyxis >/dev/null 2>&1 || true
 runuser -u localzet-test -- pkill -x nautilus >/dev/null 2>&1 || true
-launch_app_x11 localzet-candidate-nautilus /usr/bin/nautilus \
+launch_app_x11 localzet-candidate-nautilus nautilus \
     /usr/bin/nautilus --new-window "$files_fixture"
 nautilus_bus=0
 for attempt in $(seq 1 45); do
@@ -1199,12 +1348,23 @@ for attempt in $(seq 1 45); do
         title="$(xdotool getwindowname "$candidate" 2>/dev/null)" || continue
         grep -Fq 'Localzet Visual Fixture' <<< "$title" || continue
         geometry="$(xdotool getwindowgeometry --shell "$candidate" 2>/dev/null)" || continue
+        x="$(sed -n 's/^X=//p' <<< "$geometry")"
+        y="$(sed -n 's/^Y=//p' <<< "$geometry")"
         width="$(sed -n 's/^WIDTH=//p' <<< "$geometry")"
         height="$(sed -n 's/^HEIGHT=//p' <<< "$geometry")"
-        [[ "$width" =~ ^[0-9]+$ && "$height" =~ ^[0-9]+$ ]] || continue
+        [[ "$x" =~ ^-?[0-9]+$ && "$y" =~ ^-?[0-9]+$ &&
+           "$width" =~ ^[0-9]+$ && "$height" =~ ^[0-9]+$ ]] || continue
         (( width >= 600 && height >= 400 )) || continue
-        timeout 2 xdotool windowactivate "$candidate" || continue
-        for poll in $(seq 1 5); do
+        # Raise Files before moving the pointer into its own client area.
+        # This is important in Mutter sessions using focus-follows-mouse: the
+        # pointer must never remain over the earlier Ptyxis window.
+        center_x=$((x + width / 2))
+        center_y=$((y + height / 2))
+        timeout 2 xdotool windowraise "$candidate" || continue
+        timeout 2 xdotool mousemove --sync "$center_x" "$center_y" || continue
+        timeout 2 xdotool windowactivate --sync "$candidate" || continue
+        timeout 2 xdotool windowfocus --sync "$candidate" || continue
+        for poll in $(seq 1 10); do
             if [[ "$(xdotool getactivewindow 2>/dev/null || true)" == "$candidate" ]]; then
                 window="$candidate"
                 break
@@ -1236,15 +1396,47 @@ height="$(sed -n 's/^HEIGHT=//p' <<< "$geometry")"
 [[ "$x" =~ ^-?[0-9]+$ && "$y" =~ ^-?[0-9]+$ && "$width" =~ ^[0-9]+$ && "$height" =~ ^[0-9]+$ ]]
 (( width >= 600 && height >= 400 ))
 test "$(xdotool getactivewindow)" = "$window"
-printf 'LOCALZET_CANDIDATE_FILES_GEOMETRY %s %s %s %s\n' "$x" "$y" "$width" "$height"
-printf 'LOCALZET_CANDIDATE_FILES_TITLE %s\n' "$title"
-printf 'LOCALZET_CANDIDATE_FILES_CAPTURE_READY\n'
-sleep 12
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+captured=0
+for attempt in $(seq 1 12); do
+    timeout 3 xdotool windowactivate --sync "$window" || continue
+    timeout 3 xdotool windowfocus --sync "$window" || continue
+    [[ "$(xdotool getactivewindow 2>/dev/null || true)" == "$window" ]] || continue
+    import -window "$window" "$work/files.png" || continue
+    [[ -s "$work/files.png" ]] || continue
+    size="$(stat -c %s "$work/files.png")"
+    (( size > 0 && size <= 2097152 )) || continue
+    printf 'LOCALZET_CANDIDATE_FILES_GEOMETRY %s %s %s %s\n' "$x" "$y" "$width" "$height"
+    printf 'LOCALZET_CANDIDATE_FILES_TITLE %s\n' "$title"
+    printf 'LOCALZET_CANDIDATE_FILES_PNG '
+    base64 -w0 "$work/files.png"
+    printf '\nLOCALZET_CANDIDATE_FILES_CAPTURE_READY\n'
+    captured=1
+    break
+done
+if [[ "$captured" != 1 ]]; then
+    echo "Unable to capture the actual Nautilus client drawable" >&2
+    exit 3
+fi
+sleep 3
 FILESWINDOW
 chmod 0755 /run/localzet-candidate-check/files-window.sh
-runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+if ! runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
-    systemd-run --user --wait --pipe --collect /bin/bash /run/localzet-candidate-check/files-window.sh
+    systemd-run --user --unit=localzet-candidate-files-window --wait --pipe --collect \
+    "${x11_env[@]}" /bin/bash /run/localzet-candidate-check/files-window.sh; then
+    echo "Installed Files activation/capture failed; preserving user-unit diagnostics" >&2
+    runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+        journalctl --user -u localzet-candidate-files-window.service --no-pager -n 120 -o cat >&2 || true
+    runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+        systemctl --user status localzet-candidate-files-window.service --no-pager -l >&2 || true
+    xprop -root _NET_CLIENT_LIST _NET_ACTIVE_WINDOW >&2 || true
+    xwininfo -root -tree >&2 || true
+    exit 1
+fi
 runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" nautilus --quit || true
 printf 'PASS: installed Executive Files window was active over a populated user fixture\n'
@@ -1464,7 +1656,7 @@ def main():
                             installed.screen.with_name("candidate-installed-office-failed.png").write_bytes(image)
                 raise
             if args.expect_native_files:
-                files_screen = installed.screen.with_name(f"{installed.screen.stem}-files.ppm")
+                files_screen = installed.screen.with_name(f"{installed.screen.stem}-files.png")
                 if not files_screen.is_file() or files_screen.stat().st_size == 0:
                     raise RuntimeError("Missing installed GNOME Files screenshot")
                 geometry_lines = [line for line in installed.serial.read_bytes().splitlines()
@@ -1477,19 +1669,25 @@ def main():
                     raise RuntimeError("Installed GNOME Files window is blank or visually insufficient")
                 print("Installed Files window evidence:", metrics, flush=True)
             installed.capture("desktop-verified")
-            if args.expect_containers:
-                installed.capture("containers-installed")
             if args.expect_office:
                 if args.expect_executive_review:
                     installed.office_document()
                 installed.capture("post-install-window")
                 if args.expect_native_files:
-                    files_screen = installed.screen.with_name(f"{installed.screen.stem}-files.ppm")
+                    files_screen = installed.screen.with_name(f"{installed.screen.stem}-files.png")
                     office_screen = installed.screen.with_name(f"{installed.screen.stem}-post-install-window.ppm")
                     if not files_screen.is_file() or not office_screen.is_file():
                         raise RuntimeError("Missing distinct GNOME Files or ONLYOFFICE installed desktop screenshot")
                     if files_screen.read_bytes() == office_screen.read_bytes():
                         raise RuntimeError("GNOME Files and ONLYOFFICE screenshots are identical; refusing false visual evidence")
+                if args.expect_containers:
+                    containers_screen = installed.screen.with_name(f"{installed.screen.stem}-containers-installed.ppm")
+                    if not containers_screen.is_file() or containers_screen.stat().st_size == 0:
+                        raise RuntimeError("Missing actual Localzet Containers installed-image screenshot")
+                    if containers_screen.read_bytes() == office_screen.read_bytes():
+                        raise RuntimeError("Containers screenshot is the ONLYOFFICE window; refusing mislabeled evidence")
+                    if args.expect_native_files and containers_screen.read_bytes() == files_screen.read_bytes():
+                        raise RuntimeError("Containers screenshot is the GNOME Files window; refusing mislabeled evidence")
             installed.wait(WINE_READY, 900 if args.fixture32 is not None else 360)
             if args.expect_executive_review:
                 installed.wait(LOCK_READY, 45)
