@@ -48,15 +48,10 @@ jobs:
           python3 scripts/fetch-nectarlink-deb.py --output out/nectarlink
           python3 scripts/check-nectarlink-control.py out/nectarlink/nectarlink_0.1.5_amd64.deb
           sudo apt-get install -y --no-install-recommends "$PWD/out/nectarlink/nectarlink_0.1.5_amd64.deb"
-      - name: Launch GNOME 50 and capture actual screen
-        timeout-minutes: 7
-        run: bash scripts/ci/gnome50-visual-smoke.sh
-      - name: Verify native date-menu compositor glass in a fresh session
-        timeout-minutes: 7
+      - name: Launch GNOME 50 and capture actual screens
+        timeout-minutes: 12
         env:
-          HOME: ${{ runner.temp }}/localzet-glass-menu-home
-          LOCALZET_GLASS_MENU_ONLY: "1"
-          LOCALZET_GNOME_SMOKE_OUT: out/gnome-glass-menu
+          LOCALZET_TEST_DATE_MENU: "1"
         run: bash scripts/ci/gnome50-visual-smoke.sh
       - name: Upload screenshot and runtime logs
         if: always()
