@@ -8,7 +8,7 @@
     "size": 47156972,
     "sha256": "8d011407b418065d25520bdd2f4275effdb754e4217ce30474709d0d04e6e105"
   },
-  "deb_version": "0.5.12.2026110805+localzet1",
+  "deb_version": "0.5.12.2026110805",
   "source": {
     "repository": "https://github.com/localzet/UserNet",
     "tag": "v0.5.12",

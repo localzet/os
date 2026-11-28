@@ -96,8 +96,9 @@ jobs:
           (cd core && go mod edit -toolchain=go1.27.4 -require=github.com/gobwas/ws@v1.5.0)
           (cd core && go mod download github.com/gobwas/ws@v1.5.0)
           (cd core && go mod verify)
-          grep -Fqx 'toolchain go1.27.4' core/go.mod
-          grep -Eq '^github.com/gobwas/ws v1\.5\.0([[:space:]]|$)' core/go.mod
+          sed -n '1,40p' core/go.mod
+          awk '$1 == "toolchain" && $2 == "go1.27.4" { ok=1 } END { exit !ok }' core/go.mod
+          awk '$1 == "github.com/gobwas/ws" && $2 == "v1.5.0" { ok=1 } END { exit !ok }' core/go.mod
           (cd core && go test ./...)
           (cd core && go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...)
           flutter pub get --enforce-lockfile

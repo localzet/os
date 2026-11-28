@@ -15,12 +15,16 @@ actual_commit="$(git -C "$source_dir" rev-parse HEAD)"
   exit 1
 }
 status="$(git -C "$source_dir" status --porcelain --untracked-files=all)"
-expected_status="$(printf ' M core/go.mod\n M core/go.sum\n?? services/helper/Cargo.lock')"
-[[ "$status" == "$expected_status" ]] || {
-  echo "Unexpected UserNet source modifications; only the pinned Go security patch and generated Cargo.lock are allowed:" >&2
-  printf '%s\n' "$status" >&2
-  exit 1
-}
+python3 - "$status" <<'PY'
+import sys
+lines = sys.argv[1].splitlines()
+allowed = {" M core/go.mod", " M core/go.sum", "?? services/helper/Cargo.lock"}
+required = {" M core/go.mod", "?? services/helper/Cargo.lock"}
+if not required.issubset(lines) or not set(lines).issubset(allowed):
+    print("Unexpected UserNet source modifications; only the pinned Go security patch and generated Cargo.lock are allowed:", file=sys.stderr)
+    print("\\n".join(lines), file=sys.stderr)
+    raise SystemExit(1)
+PY
 
 export TZ=UTC
 export LC_ALL=C.UTF-8
@@ -38,12 +42,12 @@ test -s services/helper/Cargo.toml
 [[ "$(awk '$1 == "toolchain" { print $2 }' core/go.mod)" == "go1.27.4" ]] || {
   echo "Expected the patched Go 1.27.4 toolchain directive" >&2; exit 1;
 }
-grep -Eq '^github.com/gobwas/ws v1\.5\.0([[:space:]]|$)' core/go.mod || {
+awk '$1 == "github.com/gobwas/ws" && $2 == "v1.5.0" { ok=1 } END { exit !ok }' core/go.mod || {
   echo "Expected github.com/gobwas/ws v1.5.0 (GO-2026-6940)" >&2; exit 1;
 }
-! grep -Eq '^github.com/gobwas/ws v1\.4\.0([[:space:]]|$)' core/go.mod || {
+if awk '$1 == "github.com/gobwas/ws" && $2 == "v1.4.0" { found=1 } END { exit !found }' core/go.mod; then
   echo "Vulnerable github.com/gobwas/ws v1.4.0 remains in go.mod" >&2; exit 1;
-}
+fi
 (cd core && go mod verify)
 
 go_mod_sha="$(sha256sum core/go.mod | awk '{print $1}')"
