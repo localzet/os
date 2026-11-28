@@ -86,6 +86,8 @@ cp "$out_dir/licenses/THIRD-PARTY-NOTICES.md" "$doc_dir/THIRD-PARTY-NOTICES.md"
 cp "$out_dir/licenses/license-review.json" "$doc_dir/third-party/license-review.json"
 cp "$out_dir/flutter-licenses.txt" "$doc_dir/third-party/flutter-licenses.txt"
 cp "$out_dir/go-licenses.csv" "$doc_dir/third-party/go-licenses.csv"
+cp "$out_dir/cargo-metadata.json" "$doc_dir/third-party/cargo-metadata.json"
+cp "$out_dir/flutter-deps.json" "$doc_dir/third-party/flutter-deps.json"
 cp -a "$out_dir/licenses/go/." "$doc_dir/third-party/go/"
 cp -a "$out_dir/licenses/rust/." "$doc_dir/third-party/rust/"
 
@@ -109,7 +111,8 @@ Files: *
 Copyright: 2026 UserNet contributors
 License: GPL-3.0-only
  The UserNet source is distributed under the GNU General Public License
- version 3 only. The complete license text is in /usr/share/doc/usernet/LICENSE.
+ version 3 only. The complete license text follows.
+
 
 Files: /opt/UserNet/*
 Copyright: Various copyright holders
@@ -118,6 +121,7 @@ License: mixed
  Their inventory is in /usr/share/doc/usernet/THIRD-PARTY-NOTICES.md and
  full license evidence is included in /usr/share/doc/usernet/third-party/.
 EOF
+sed 's/^/ /' "$source_dir/LICENSE" >> "$doc_dir/copyright"
 
 cargo_lock_sha_after="$(sha256sum "$source_dir/services/helper/Cargo.lock" | awk '{print $1}')"
 [[ "$cargo_lock_sha_before" == "$cargo_lock_sha_after" ]] || {
@@ -155,6 +159,7 @@ data = {
     "core/go.sum_sha256": sha(str(Path(source)/"core/go.sum")),
     "services/helper/Cargo.lock_sha256": cargo_sha
   },
+  "go_licenses": "github.com/google/go-licenses@v1.6.0",
   "license_review": "pending-manual-review",
   "redistribution": "not-approved-pending-license-review"
 }
@@ -183,7 +188,7 @@ fi
 # Check all ELF objects for unresolved shared libraries and unsafe permissions.
 while IFS= read -r -d '' file; do
   if file -b "$file" | grep -q '^ELF '; then
-    ldd "$file" > "$out_dir/ldd-$(basename "$file").txt" 2>&1 || true
+    ldd "$file" > "$out_dir/ldd-$(basename "$file").txt" 2>&1 || true 2>&1 || true
     if grep -q 'not found' "$out_dir/ldd-$(basename "$file").txt"; then
       cat "$out_dir/ldd-$(basename "$file").txt" >&2
       exit 1
@@ -206,6 +211,12 @@ cp "$(dirname "$0")/build-usernet-source-package.sh" "$stage/localzet-os-build/"
 cp "$(dirname "$0")/audit-usernet-licenses.py" "$stage/localzet-os-build/"
 cp "$out_dir/licenses/THIRD-PARTY-NOTICES.md" "$stage/localzet-os-build/"
 cp "$out_dir/licenses/license-review.json" "$stage/localzet-os-build/"
+cp "$out_dir/flutter-licenses.txt" "$stage/localzet-os-build/"
+cp "$out_dir/go-licenses.csv" "$stage/localzet-os-build/"
+cp "$out_dir/cargo-metadata.json" "$stage/localzet-os-build/"
+cp "$out_dir/flutter-deps.json" "$stage/localzet-os-build/"
+mkdir -p "$stage/localzet-os-build/licenses"
+cp -a "$out_dir/licenses/." "$stage/localzet-os-build/licenses/"
 cp "$(dirname "$0")/../../config/upstream/usernet.json" "$stage/localzet-os-build/usernet.json"
 tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
   -I 'zstd -19 -T0' -cf "$out_dir/UserNet-source-$USERNET_SOURCE_COMMIT.tar.zst" -C "$out_dir/source" "UserNet-$USERNET_SOURCE_COMMIT"
