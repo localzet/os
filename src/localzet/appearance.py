@@ -101,10 +101,9 @@ def apply_professional(window):
     """Use Violet × Ember only for system dark mode; respect light and high contrast."""
     from gi.repository import Adw, Gtk
 
-    # Prefer the Professional dark surface by default. PREFER_DARK still
-    # honors an explicit light preference and native high-contrast mode.
+    # Follow the desktop's color-scheme portal. Do not pin a per-process
+    # scheme: the OS owns the default and users can switch live to light mode.
     style = Adw.StyleManager.get_default()
-    style.set_color_scheme(Adw.ColorScheme.PREFER_DARK)
     provider = Gtk.CssProvider()
     provider.load_from_data(PROFESSIONAL_CSS)
     display = window.get_display()
