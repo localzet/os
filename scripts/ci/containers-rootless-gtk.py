@@ -96,16 +96,28 @@ def advance():
             select_fixture()
             assert app.stop_button.get_sensitive()
             capture("rootless-running")
-            app.stop_button.emit("clicked")
+            app.metrics_button.emit("clicked")
         elif phase == 6:
+            buffer = app.detail_text.get_buffer()
+            metrics = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True)
+            assert all(label in metrics for label in ("CPU:", "Память:", "Сеть:", "Диск:", "Процессы:")), metrics
+            capture("rootless-metrics")
+            app.logs_button.emit("clicked")
+        elif phase == 7:
+            buffer = app.detail_text.get_buffer()
+            logs = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True)
+            assert "localzet-rootless-ready" in logs, logs
+            capture("rootless-logs")
+            app.stop_button.emit("clicked")
+        elif phase == 8:
             dialog = app.window.get_visible_dialog()
             if dialog is None or not click_response(dialog, "Остановить"):
                 return GLib.SOURCE_CONTINUE
-        elif phase == 7:
+        elif phase == 9:
             assert not app.last_error and state() == "exited"
             select_fixture()
             capture("rootless-stopped")
-            print("PASS: rootless GTK cancel, confirmed start and stop", flush=True)
+            print("PASS: rootless GTK cancel, confirmed start/stop, real metrics and logs", flush=True)
             phase += 1
             app.quit()
             return GLib.SOURCE_REMOVE
@@ -121,5 +133,5 @@ app.connect("activate", lambda *_: GLib.timeout_add(700, advance))
 rc = app.run([sys.argv[0]])
 if errors:
     raise SystemExit(errors[0])
-if rc or phase != 8:
+if rc or phase != 10:
     raise SystemExit("Incomplete rootless GTK test")

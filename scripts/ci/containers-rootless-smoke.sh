@@ -54,6 +54,8 @@ for name in ("busybox", "Dockerfile"):
     (context / name).rename(fixture / name)
 rows = engine.build_image(tag, (fixture / "Dockerfile").read_text(), fixture)
 image = next(row["ID"] for row in rows if row["Repository"] + ":" + row["Tag"] == tag)
+engine.create_resource("volumes", "localzet-rootless-ci")
+engine.create_resource("networks", "localzet-rootless-ci")
 row = next(row for row in engine.create_container("localzet-rootless-ci", image) if row.name == "localzet-rootless-ci")
 cid = row.id
 def state(rows):
@@ -69,6 +71,7 @@ PY
 
 # Keep the stopped fixture for the real GTK lifecycle test. Preserve the
 # user bus and runtime directory used by the rootless daemon.
-GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none xvfb-run -a -s '-screen 0 1440x900x24' \
+ADW_DEBUG_COLOR_SCHEME=prefer-dark GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none \
+    xvfb-run -a -s '-screen 0 1440x900x24' \
     /usr/bin/python3 scripts/ci/containers-rootless-gtk.py "$out"
 /usr/bin/docker --host "unix://$socket" container rm localzet-rootless-ci
