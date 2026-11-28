@@ -254,12 +254,15 @@ class Guest:
         while time.monotonic() < deadline:
             lines = self.serial.read_bytes().splitlines() if self.serial.exists() else []
             if b"LOCALZET_CANDIDATE_FILES_CAPTURE_READY" in lines and not getattr(self, "_files_qmp_captured", False):
-                # The guest already verified the real Nautilus window is active.
-                # Do not move the pointer: focus-follows-mouse could raise a
-                # terminal or another window over Files before the QMP capture.
-                time.sleep(1)
-                self.capture("files")
-                path = self.screen.with_name(f"{self.screen.stem}-files.ppm")
+                prefix = b"LOCALZET_CANDIDATE_FILES_PNG "
+                matches = [line[len(prefix):] for line in lines if line.startswith(prefix)]
+                if len(matches) != 1 or len(matches[0]) > 2 * 1024**2:
+                    raise RuntimeError("Missing, duplicate or oversized installed Files drawable")
+                image = base64.b64decode(matches[0], validate=True)
+                if not image.startswith(b"\x89PNG\r\n\x1a\n"):
+                    raise RuntimeError("Invalid installed Files PNG evidence")
+                path = self.screen.with_name(f"{self.screen.stem}-files.png")
+                path.write_bytes(image)
                 geometry_lines = [line for line in lines
                                   if line.startswith(b"LOCALZET_CANDIDATE_FILES_GEOMETRY ")]
                 if len(geometry_lines) != 1:
@@ -267,15 +270,17 @@ class Guest:
                 values = geometry_lines[0].split()
                 if len(values) != 5:
                     raise RuntimeError("Invalid GNOME Files window geometry")
-                x, y, width, height = map(int, values[1:])
+                _, _, width, height = map(int, values[1:])
                 if width < 600 or height < 400:
                     raise RuntimeError("GNOME Files window is too small for visual acceptance")
-                if not path.is_file() or path.stat().st_size == 0:
-                    raise RuntimeError("Missing GNOME Files compositor capture")
-                metrics = evidence_module().visual_metrics(path, (x, y, width, height))
-                print("GNOME Files window visual evidence:", metrics, flush=True)
+                from PIL import Image
+                with Image.open(path) as screenshot:
+                    if screenshot.width < 600 or screenshot.height < 400:
+                        raise RuntimeError(f"GNOME Files drawable is too small: {screenshot.size}")
+                metrics = evidence_module().visual_metrics(path)
+                print("GNOME Files drawable visual evidence:", metrics, flush=True)
                 if not evidence_module().meaningful(metrics):
-                    raise RuntimeError("GNOME Files window capture is blank or visually insufficient")
+                    raise RuntimeError("GNOME Files drawable is blank or visually insufficient")
                 ocr = subprocess.run(
                     ["tesseract", str(path), "stdout", "-l", "eng"],
                     check=True, capture_output=True, text=True, timeout=30,
@@ -284,10 +289,10 @@ class Guest:
                 missing = [token for token in required if token not in ocr]
                 if missing or "localzet-test@" in ocr:
                     raise RuntimeError(
-                        f"Installed Files screenshot is not the active populated Nautilus window; "
+                        f"Installed Files drawable is not the populated Nautilus window; "
                         f"missing={missing}, OCR={ocr[:1000]}"
                     )
-                print("PASS: OCR confirms the actual populated GNOME Files window", flush=True)
+                print("PASS: OCR confirms the actual populated GNOME Files drawable", flush=True)
                 self._files_qmp_captured = True
             if b"LOCALZET_CANDIDATE_CONTAINERS_CAPTURE_READY" in lines and not getattr(self, "_containers_qmp_captured", False):
                 self.wake_display()
@@ -1387,10 +1392,30 @@ height="$(sed -n 's/^HEIGHT=//p' <<< "$geometry")"
 [[ "$x" =~ ^-?[0-9]+$ && "$y" =~ ^-?[0-9]+$ && "$width" =~ ^[0-9]+$ && "$height" =~ ^[0-9]+$ ]]
 (( width >= 600 && height >= 400 ))
 test "$(xdotool getactivewindow)" = "$window"
-printf 'LOCALZET_CANDIDATE_FILES_GEOMETRY %s %s %s %s\n' "$x" "$y" "$width" "$height"
-printf 'LOCALZET_CANDIDATE_FILES_TITLE %s\n' "$title"
-printf 'LOCALZET_CANDIDATE_FILES_CAPTURE_READY\n'
-sleep 12
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+captured=0
+for attempt in $(seq 1 12); do
+    timeout 3 xdotool windowactivate --sync "$window" || continue
+    timeout 3 xdotool windowfocus --sync "$window" || continue
+    [[ "$(xdotool getactivewindow 2>/dev/null || true)" == "$window" ]] || continue
+    import -window "$window" "$work/files.png" || continue
+    [[ -s "$work/files.png" ]] || continue
+    size="$(stat -c %s "$work/files.png")"
+    (( size > 0 && size <= 2097152 )) || continue
+    printf 'LOCALZET_CANDIDATE_FILES_GEOMETRY %s %s %s %s\n' "$x" "$y" "$width" "$height"
+    printf 'LOCALZET_CANDIDATE_FILES_TITLE %s\n' "$title"
+    printf 'LOCALZET_CANDIDATE_FILES_PNG '
+    base64 -w0 "$work/files.png"
+    printf '\nLOCALZET_CANDIDATE_FILES_CAPTURE_READY\n'
+    captured=1
+    break
+done
+if [[ "$captured" != 1 ]]; then
+    echo "Unable to capture the actual Nautilus client drawable" >&2
+    exit 3
+fi
+sleep 3
 FILESWINDOW
 chmod 0755 /run/localzet-candidate-check/files-window.sh
 if ! runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
