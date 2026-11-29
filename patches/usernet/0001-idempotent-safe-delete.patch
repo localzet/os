@@ -18,7 +18,7 @@ diff --git a/lib/common/file.dart b/lib/common/file.dart
 diff --git a/test/common/file_test.dart b/test/common/file_test.dart
 --- a/test/common/file_test.dart
 +++ b/test/common/file_test.dart
-@@ -31,5 +31,17 @@ void main() {
+@@ -42,4 +42,16 @@ void main() {
      test('accepts a path that is already gone', () async {
        await expectLater(safeDeletePath(join(root.path, 'missing')), completes);
      });
