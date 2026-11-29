@@ -7,7 +7,8 @@ root="$(realpath -e -- "$1")"
 # keep canonical Ubuntu archive and security endpoints with the distro key.
 install -d -m 0755 "$root/etc/apt/sources.list.d"
 rm -f "$root/etc/apt/sources.list"
-find "$root/etc/apt/sources.list.d" -maxdepth 1 -type f \\( -name '*.list' -o -name '*.sources' \\) -delete
+find "$root/etc/apt/sources.list.d" -maxdepth 1 -type f -name '*.list' -delete
+find "$root/etc/apt/sources.list.d" -maxdepth 1 -type f -name '*.sources' -delete
 cat > "$root/etc/apt/sources.list.d/ubuntu.sources" <<'APT_SOURCES'
 Types: deb
 URIs: https://archive.ubuntu.com/ubuntu
