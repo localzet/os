@@ -22,10 +22,16 @@ readiness. See [physical-test rework](../PHYSICAL-TEST-REWORK.md).
 
 ## Current distribution boundary
 
-- The native ONLYOFFICE DEB \`10.0.0-169\` and UserNet Linux DEB are
-  engineering-only. Do not bundle either in a redistributable ISO until the
-  exact corresponding-source/build mapping, license/copyright notices and
+- The native ONLYOFFICE DEB \`10.0.0-169\` remains engineering-only until
+  its exact corresponding-source/build mapping, license/copyright notices and
   supported update channel are independently reviewed.
+- The UserNet Linux DEB remains engineering-only. Its pinned source build and
+  disposable installed-client smoke are verified, but the built \`FlClashCore\`
+  links \`github.com/rasky/go-lzo\` under GPL-2.0-only while UserNet is
+  GPL-3.0-only. Do not redistribute the combined binary without an explicit
+  upstream exception or a GPL-3.0-compatible replacement. The remaining
+  Flutter/Dart notices also require manual review; see
+  [the UserNet source/license audit](https://github.com/localzet/os/pull/171).
 - ONLYOFFICE is offered separately through the signed Flathub remote after
   explicit user consent. The ISO contains the catalog entry, not the Flatpak
   payload. The current upstream manifest grants host-filesystem and network
