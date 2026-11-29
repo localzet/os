@@ -30,6 +30,20 @@ class CandidateScriptTests(unittest.TestCase):
             with self.subTest(receipt=malformed), self.assertRaises(ValueError):
                 module.parse_serial_geometry(malformed, marker)
 
+    def test_installed_glass_optical_region_samples_blank_launcher_strip(self):
+        self.assertEqual(
+            module.installed_glass_optical_region(340, 240, 600, 496),
+            (635, 665, 695, 725),
+        )
+        with self.assertRaises(RuntimeError):
+            module.installed_glass_optical_region(0, 0, 400, 300)
+
+    def test_live_rootfs_retries_transient_archive_transport_failures_without_relaxing_auth(self):
+        source = (ROOT / "scripts/build-live-rootfs.sh").read_text()
+        self.assertIn("--aptopt=Acquire::Retries=5", source)
+        self.assertIn('--keyring="$keyring"', source)
+        self.assertNotIn("--allow-unauthenticated", source)
+
     def test_log_fixture_ocr_normalizes_only_separators(self):
         self.assertEqual(
             module.compact_ocr_alnum("localzet log fixture"),
@@ -344,7 +358,7 @@ class CandidateScriptTests(unittest.TestCase):
 
 
 
-    def test_rootless_gtk_pointer_uses_the_mapped_fixture_cell(self):
+    def test_rootless_gtk_pointer_uses_the_mapped_fixture_cell_without_search_debounce(self):
         gtk = (ROOT / "scripts/ci/containers-rootless-gtk.py").read_text()
         for marker in (
             "fixture_name = fixture.name",
@@ -353,8 +367,11 @@ class CandidateScriptTests(unittest.TestCase):
             "app.table.queue_allocate()",
             "GTK fixture-cell pointer click=",
             "xdotool",
+            'assert app.search.get_text() == ""',
+            "app.store.get_n_items() == 1",
         ):
             self.assertIn(marker, gtk)
+        self.assertNotIn('app.search.set_text("localzet-rootless-ci")', gtk)
 
     def test_visual_evidence_branch_runs_the_unified_complete_candidate(self):
         workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text()

@@ -90,6 +90,19 @@ def parse_serial_geometry(line: bytes, marker: bytes) -> tuple[int, int, int, in
     except ValueError as error:
         raise ValueError("Geometry receipt contains a non-integer coordinate") from error
 
+def installed_glass_optical_region(x: int, y: int, width: int, height: int) -> tuple[int, int, int, int]:
+    """Sample a quiet launcher strip, excluding app icons and text from the blur metric."""
+    size = min(60, width // 10, height // 8)
+    if size < 48:
+        raise RuntimeError("Installed launcher is too small for the glass optical patch")
+    left = x + round(width * 0.492)
+    top = y + round(height * 0.857)
+    right, bottom = left + size, top + size
+    if left < x or top < y or right > x + width or bottom > y + height:
+        raise RuntimeError("Installed glass optical patch falls outside launcher bounds")
+    return left, top, right, bottom
+
+
 
 def compact_ocr_alnum(text: str) -> str:
     """Normalize OCR separator loss without relaxing the required fixture token."""
@@ -528,8 +541,7 @@ class Guest:
                 if not path.is_file() or not base_path.is_file():
                     raise RuntimeError("Missing installed compositor glass screenshots")
                 from PIL import Image, ImageChops, ImageFilter, ImageStat
-                region = (x + int(width * .30), y + int(height * .48),
-                          x + int(width * .75), y + int(height * .77))
+                region = installed_glass_optical_region(x, y, width, height)
                 self._glass_region = region
                 with Image.open(base_path) as base_source:
                     base = base_source.convert("L").crop(region)

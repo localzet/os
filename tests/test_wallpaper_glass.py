@@ -143,8 +143,9 @@ class WallpaperGlassTests(unittest.TestCase):
         qemu = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
         self.assertIn("ImageChops.difference(base, base_low)", qemu)
         self.assertIn("ImageChops.difference(glass, glass_low)", qemu)
-        self.assertIn("int(width * .30)", qemu)
-        self.assertIn("int(width * .75)", qemu)
+        self.assertIn("installed_glass_optical_region(x, y, width, height)", qemu)
+        self.assertNotIn("int(width * .30)", qemu)
+        self.assertNotIn("int(width * .75)", qemu)
         self.assertIn("high_ratio >= .15", qemu)
         self.assertIn("low_ratio <= .15", qemu)
         # The compact 360x225 probe scales to the same ~3.56 px checkerboard

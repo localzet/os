@@ -85,7 +85,7 @@ if [[ "${LOCALZET_WINDOWS:-0}" == 1 ]]; then
     packages+=",wine,wine64,fonts-wine"
 fi
 mmdebstrap --mode=root --variant=apt --format=directory --architectures=amd64 \
-    --keyring="$keyring" --include="$packages" \
+    --keyring="$keyring" --aptopt=Acquire::Retries=5 --include="$packages" \
     --customize-hook='bash "$LOCALZET_REPO/packaging/live/customize-rootfs.sh" "$1"' \
     resolute "$root" \
     "deb https://archive.ubuntu.com/ubuntu resolute main restricted universe multiverse" \

@@ -150,8 +150,11 @@ def advance():
             global pointer_click_sent
             assert not app.rootful and not app.last_error
             if not pointer_click_sent:
-                app.search.set_text("localzet-rootless-ci")
-                app.render()
+                # This disposable rootless daemon contains only the fixture.
+                # Keep the filter empty: Gtk.SearchEntry's debounced search-changed
+                # signal can re-render after the pointer click and clear selection.
+                assert app.search.get_text() == ""
+                assert app.store.get_n_items() == 1, app.store.get_n_items()
                 click_first_container_row()
                 pointer_click_sent = True
                 return GLib.SOURCE_CONTINUE
