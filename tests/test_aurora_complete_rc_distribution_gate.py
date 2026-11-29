@@ -36,7 +36,7 @@ class AuroraCompleteRcDistributionGateTests(unittest.TestCase):
         self.assertIn('licensing.get("redistribution_status") == "verified"', GATE)
         self.assertIn("copyright_review_required", GATE)
         self.assertIn("Installed packages missing a Debian copyright notice", GATE)
-        self.assertIn("UserNet Linux DEB has a pinned GPL-3.0 source tag", GATE)
+        self.assertIn("UserNet Linux DEB redistribution is blocked", GATE)
 
 
     def test_usernet_blocker_reports_actual_gpl_incompatibility(self):
