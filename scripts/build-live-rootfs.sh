@@ -100,4 +100,13 @@ mmdebstrap --mode=root --variant=apt --format=directory --architectures=amd64 \
     "deb $ubuntu_mirror resolute main restricted universe multiverse" \
     "deb $ubuntu_mirror resolute-updates main restricted universe multiverse" \
     "deb $ubuntu_mirror resolute-security main restricted universe multiverse"
+# The customize hook restores canonical Ubuntu sources before the image can
+# be assembled. Assert that no build-only mirror is shipped to the guest.
+test -s "$root/etc/apt/sources.list.d/ubuntu.sources"
+grep -Fq 'https://archive.ubuntu.com/ubuntu' "$root/etc/apt/sources.list.d/ubuntu.sources"
+grep -Fq 'https://security.ubuntu.com/ubuntu' "$root/etc/apt/sources.list.d/ubuntu.sources"
+if grep -R -n -F 'azure.archive.ubuntu.com' "$root/etc/apt"; then
+    echo "Build-only Azure mirror leaked into installed APT sources" >&2
+    exit 2
+fi
 echo "Prepared Live rootfs: $root"
