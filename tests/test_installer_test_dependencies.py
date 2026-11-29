@@ -25,7 +25,7 @@ class InstallerTestDependencyTests(unittest.TestCase):
 
     def test_complete_candidate_explicitly_requests_test_tools(self):
         workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text(encoding="utf-8")
-        self.assertIn("LOCALZET_CI_GUI_TEST=1", workflow)
+        self.assertRegex(workflow, r"sudo env .*LOCALZET_CI_GUI_TEST=1 .*bash scripts/build-live-rootfs\\.sh")
 
 
 if __name__ == "__main__":
