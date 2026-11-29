@@ -126,8 +126,8 @@ go install github.com/google/go-licenses@v1.6.0
   # The first-party module is covered by the pinned UserNet GPL-3.0-only LICENSE.
   # MetaCubeX/chacha v0.1.5 has supplemental post-tag MIT evidence in the manifest.
   # --ignore excludes only those packages; dependencies imported by them remain checked.
-  go-licenses --ignore=core --ignore=github.com/metacubex/chacha report ./... > "$out_dir/go-licenses.csv"
-  go-licenses --ignore=core --ignore=github.com/metacubex/chacha save ./... --save_path "$out_dir/licenses/go"
+  go-licenses report --ignore=core --ignore=github.com/metacubex/chacha ./... > "$out_dir/go-licenses.csv"
+  go-licenses save --ignore=core --ignore=github.com/metacubex/chacha --save_path "$out_dir/licenses/go" ./...
 )
 
 python3 "$repo_root/scripts/ci/audit-usernet-licenses.py" \
