@@ -53,7 +53,7 @@
     "localzet_patches": [
       {
         "file": "patches/usernet/0001-localzet-runtime-race-fixes.patch",
-        "sha256": "3b42d03b846672788a7386a8110dc5f8469b0bd97ae10237a0758d7e6f66982e",
+        "sha256": "222f5c9d5a98c4f37d23f06b26c2380ef9d55d3ccd1a81fa9e9a545cb96205a1",
         "purpose": "Make cache deletion idempotent and discard a remote rule-set download when its source URL changes while the download is in flight; includes upstream regression coverage."
       }
     ],

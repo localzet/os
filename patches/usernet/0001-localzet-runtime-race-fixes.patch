@@ -39,7 +39,7 @@ diff --git a/test/common/file_test.dart b/test/common/file_test.dart
 diff --git a/lib/providers/actions/clash_providers.dart b/lib/providers/actions/clash_providers.dart
 --- a/lib/providers/actions/clash_providers.dart
 +++ b/lib/providers/actions/clash_providers.dart
-@@ -26,9 +26,11 @@ class ClashProvidersAction extends _$ClashProvidersAction {
+@@ -26,9 +26,12 @@ class ClashProvidersAction extends _$ClashProvidersAction {
      };
      final latest = before == null ? null : await _stored(provider.id);
      if (before != null &&
@@ -53,3 +53,4 @@ diff --git a/lib/providers/actions/clash_providers.dart b/lib/providers/actions/
          unawaited(_clearCache(compiled));
        }
        return latest ?? compiled;
+    }
