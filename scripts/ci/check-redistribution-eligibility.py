@@ -125,7 +125,15 @@ def netbird_state(root: Path, manifest: dict, packages: list) -> tuple[bool, boo
     allowed = bundled and exact and digests_match and installed_match and reviewed
     return installed, bundled, allowed, sorted(actual_names | set(installed_names))
 
-def telegram_state(directory: Path) -> bool:
+def safe_root_file(root: Path, path: Path) -> bool:
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return False
+    return resolved.is_relative_to(root) and resolved.is_file()
+
+
+def telegram_state(root: Path, directory: Path) -> bool:
     info_path = directory / "app-info.txt"
     refs_path = directory / "refs.tsv"
     fields = {}
@@ -138,12 +146,12 @@ def telegram_state(directory: Path) -> bool:
     refs = []
     if refs_path.is_file():
         refs = [
-            row.split("\t")
+            row.split("\\t")
             for row in refs_path.read_text(encoding="utf-8").splitlines()
             if row.startswith("app/org.telegram.desktop/")
         ]
     import re
-    return (
+    identity_ok = (
         fields.get("ID") == "org.telegram.desktop"
         and fields.get("Ref") == "app/org.telegram.desktop/x86_64/stable"
         and fields.get("License") == "GPL-3.0"
@@ -154,10 +162,24 @@ def telegram_state(directory: Path) -> bool:
         and refs[0][1] == commit
         and refs[0][2] == "flathub"
     )
+    if not identity_ok:
+        return False
 
+    installed_review = root / "usr/share/localzet/telegram-review"
+    installed_commit = installed_review / "app-commit"
+    installed_refs = installed_review / "refs.tsv"
+    desktop = root / "var/lib/flatpak/exports/share/applications/org.telegram.desktop.desktop"
+    return (
+        safe_root_file(root, installed_commit)
+        and safe_root_file(root, installed_refs)
+        and safe_root_file(root, desktop)
+        and installed_commit.read_text(encoding="utf-8").strip() == commit
+        and installed_refs.read_text(encoding="utf-8") == refs_path.read_text(encoding="utf-8")
+    )
 
 def evaluate(root: Path, inventory: dict, office: dict, usernet: dict,
              netbird: dict, telegram_review: Path) -> dict:
+    root = root.resolve(strict=True)
     packages = inventory.get("packages")
     missing_copyright = inventory.get("copyright_review_required")
     if not isinstance(packages, list) or not isinstance(missing_copyright, list):
@@ -167,7 +189,7 @@ def evaluate(root: Path, inventory: dict, office: dict, usernet: dict,
     usernet_installed, usernet_allowed = usernet_state(packages, usernet)
     netbird_installed, netbird_bundled, netbird_allowed, netbird_files = netbird_state(root, netbird, packages)
     netbird_present = netbird_installed or netbird_bundled
-    telegram_allowed = telegram_state(telegram_review)
+    telegram_allowed = telegram_state(root, telegram_review)
 
     blockers = []
     if office_installed and not office_allowed:
