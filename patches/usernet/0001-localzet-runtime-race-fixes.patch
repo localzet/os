@@ -1,0 +1,56 @@
+diff --git a/lib/common/file.dart b/lib/common/file.dart
+--- a/lib/common/file.dart
++++ b/lib/common/file.dart
+@@ -68,7 +68,12 @@ extension FileSystemEntityExt on FileSystemEntity {
+   Future<void> safeDelete({bool recursive = false}) async {
+     if (!await exists()) {
+       return;
+     }
+-    await delete(recursive: recursive);
++    try {
++      await delete(recursive: recursive);
++    } on FileSystemException catch (error) {
++      // Another cleanup may have removed this cache entry after exists().
++      if (error.osError?.errorCode != 2 || await exists()) rethrow;
++    }
+   }
+ }
+diff --git a/test/common/file_test.dart b/test/common/file_test.dart
+--- a/test/common/file_test.dart
++++ b/test/common/file_test.dart
+@@ -42,4 +42,16 @@ void main() {
+     test('accepts a path that is already gone', () async {
+       await expectLater(safeDeletePath(join(root.path, 'missing')), completes);
+     });
++
++    test('concurrent deletion of the same cache entry is idempotent', () async {
++      final path = join(root.path, 'shared-cache');
++      File(path).writeAsStringSync('downloaded');
++
++      await Future.wait([
++        File(path).safeDelete(),
++        File(path).safeDelete(),
++      ]);
++
++      expect(File(path).existsSync(), isFalse);
++    });
+   });
+ }
+diff --git a/lib/providers/actions/clash_providers.dart b/lib/providers/actions/clash_providers.dart
+--- a/lib/providers/actions/clash_providers.dart
++++ b/lib/providers/actions/clash_providers.dart
+@@ -26,9 +26,12 @@ class ClashProvidersAction extends _$ClashProvidersAction {
+     };
+     final latest = before == null ? null : await _stored(provider.id);
+     if (before != null &&
+-        (latest == null || latest.fileName != before.fileName)) {
+-      if (latest?.fileName != compiled.fileName) {
++        (latest == null ||
++            latest.fileName != before.fileName ||
++            latest.url != before.url)) {
++      if (latest?.fileName != compiled.fileName ||
++          latest?.url != before.url) {
+         unawaited(_clearCache(compiled));
+       }
+       return latest ?? compiled;
+     }

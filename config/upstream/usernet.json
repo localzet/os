@@ -14,13 +14,51 @@
     "tag": "v0.5.12",
     "tag_commit": "7f3e199846bffdfac58434640d009493fcc4c566",
     "pubspec_version": "0.5.12+2026110805",
-    "license": "GPL-3.0",
+    "license": "GPL-3.0-only",
     "license_file": "LICENSE",
-    "build_mapping_status": "unverified"
+    "build_mapping_status": "verified"
   },
   "licensing": {
-    "license_review_status": "unverified",
-    "redistribution_status": "unverified",
-    "reason": "The release workflow downloads the Linux DEB from the update endpoint instead of building it in the tagged source workflow; bundled dependency notices and the exact binary-to-source build mapping still require review."
-  }
+    "license_review_status": "blocked-license-compatibility",
+    "redistribution_status": "not-approved-license-incompatibility",
+    "reason": "The source-built FlClashCore binary includes github.com/rasky/go-lzo v0.0.0-20200203143853-96a758eda86e. Its pinned upstream README explicitly declares GPLv2 (GPL-2.0-only), while UserNet is GPL-3.0-only; the combined binary is blocked from redistribution absent an upstream exception or compatible replacement. Two Flutter packages (proxy and rust_api) still contain TODO placeholder LICENSE files, and the MetaCubeX/chacha MIT evidence is an unsigned post-tag commit requiring manual review."
+  },
+  "license": "GPL-3.0-only",
+  "source_build": {
+    "repository": "https://github.com/localzet/UserNet",
+    "commit": "7f3e199846bffdfac58434640d009493fcc4c566",
+    "command": "dart setup.dart linux --env stable --targets deb --arch amd64",
+    "toolchain": {
+      "flutter": "3.47.6",
+      "go": "1.27.4",
+      "rust": "1.99.1"
+    },
+    "upstream_deb_version": "0.5.12.2026110805",
+    "debian_package_version": "0.5.12.2026110805+localzet1",
+    "security_patches": [
+      {
+        "id": "GO-2026-6940",
+        "module": "github.com/gobwas/ws",
+        "from": "v1.4.0",
+        "to": "v1.5.0"
+      },
+      {
+        "id": "GO-2026-6859",
+        "component": "Go standard library",
+        "from": "go1.27.3",
+        "to": "go1.27.4"
+      }
+    ],
+    "rust_lockfile": "generated from pinned source and included in source bundle because upstream tag has no Cargo.lock",
+    "localzet_patches": [
+      {
+        "file": "patches/usernet/0001-localzet-runtime-race-fixes.patch",
+        "sha256": "222f5c9d5a98c4f37d23f06b26c2380ef9d55d3ccd1a81fa9e9a545cb96205a1",
+        "purpose": "Make cache deletion idempotent and discard a remote rule-set download when its source URL changes while the download is in flight; includes upstream regression coverage."
+      }
+    ],
+    "status": "source-build-and-installed-smoke-passed"
+  },
+  "license_review_status": "blocked-license-compatibility",
+  "redistribution_status": "not-approved-license-incompatibility"
 }
