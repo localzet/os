@@ -29,6 +29,16 @@ class CandidateScriptTests(unittest.TestCase):
             self.assertIn(marker, script)
         subprocess.run(["bash", "-n"], input=script, text=True, check=True)
 
+    def test_installed_glass_probe_backs_up_wallpaper_before_overwrite(self):
+        script = module.installed_script("complete", True, True, True, True)
+        backup = 'wallpaper_backup=/run/localzet-candidate-check/executive-dusk.original'
+        copy = 'cp -- "$wallpaper" "$wallpaper_backup"'
+        verify = 'test -s "$wallpaper_backup"'
+        self.assertIn(backup + "\\n" + copy + "\\n" + verify, script)
+        self.assertNotIn(backup + "cp --", script)
+        self.assertLess(script.index(copy), script.index("trap restore_glass_wallpaper EXIT"))
+        subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+
     def test_installed_files_has_a_separate_real_screen_capture(self):
         script = module.installed_script("complete", native_files=True)
         self.assertIn("launch_app_x11 localzet-candidate-nautilus nautilus", script)
