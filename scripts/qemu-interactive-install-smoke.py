@@ -312,14 +312,20 @@ class Guest:
                     check=True, capture_output=True, text=True, timeout=30,
                 ).stdout.casefold()
                 required = (
+                    "localzet containers",
                     "localzet-candidate-visual-fixture",
                     "localzet-installed-rootless-fixture:ci",
                     "running",
                     "compose",
                 )
+                forbidden = ("localzet hardware", "privacy and network access policy")
                 missing = [token for token in required if token not in ocr]
-                if missing:
-                    raise RuntimeError(f"Installed Containers screenshot OCR is missing {missing}: {ocr[:1200]}")
+                foreground_overlays = [token for token in forbidden if token in ocr]
+                if missing or foreground_overlays:
+                    raise RuntimeError(
+                        f"Installed Containers foreground OCR mismatch; missing={missing}, "
+                        f"unwanted_overlays={foreground_overlays}: {ocr[:1200]}"
+                    )
                 print("PASS: OCR confirms the actual populated rootless Containers window", flush=True)
                 self._containers_qmp_captured = True
             if b"LOCALZET_CANDIDATE_OFFICE_CAPTURE_READY" in lines and not getattr(self, "_office_qmp_captured", False):
@@ -968,6 +974,22 @@ for unit in docker.service docker.socket containerd.service; do
         echo "Rootless test changed system Docker: $unit"; exit 2
     fi
 done
+# Close only the transient GUI applications launched earlier in this disposable guest.
+# The privacy/onboarding and Hardware Manager windows must not obscure the real
+# Containers surface used by the installed-image visual assertion.
+runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+    systemctl --user stop \
+        localzet-candidate-ptyxis.service \
+        localzet-candidate-localzet-settings.service \
+        localzet-candidate-localzet-windows.service \
+        localzet-candidate-localzet-connect.service \
+        localzet-candidate-localzet-apps.service \
+        localzet-candidate-localzet-ai-workspace.service \
+        localzet-candidate-vlc.service \
+        localzet-candidate-qbittorrent.service \
+        localzet-candidate-localzet-network.service \
+        localzet-candidate-localzet-hardware-manager.service >/dev/null 2>&1 || true
+sleep 2
 launch_app localzet-containers /usr/bin/localzet-containers
 cat > /run/localzet-candidate-check/containers-window.sh <<'CONTAINERSWINDOW'
 #!/bin/bash

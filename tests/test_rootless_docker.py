@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch, MagicMock, call
 from pathlib import Path
 from localzet import rootless_docker as r
 from localzet.containers import EngineError
@@ -20,9 +20,18 @@ class RootlessTests(unittest.TestCase):
                 r.change("start")
 
     def test_stop_only_fixed_unit(self):
-        with patch.object(r, "_preflight"), patch.object(r, "_ctl") as ctl:
+        with patch.object(r, "_preflight"), patch.object(r, "_ctl", side_effect=["active", ""]) as ctl:
             self.assertEqual(r.change("stop"), "остановлен")
-            ctl.assert_called_once_with("stop", r.UNIT)
+            self.assertEqual(ctl.call_args_list, [
+                call("show", r.UNIT, "--property=ActiveState", "--value"),
+                call("stop", r.UNIT),
+            ])
+
+    def test_stop_is_idempotent_for_inactive_or_failed_unit(self):
+        for state in ("inactive", "failed"):
+            with self.subTest(state=state), patch.object(r, "_preflight"), patch.object(r, "_ctl", return_value=state) as ctl:
+                self.assertEqual(r.change("stop"), "остановлен")
+                ctl.assert_called_once_with("show", r.UNIT, "--property=ActiveState", "--value")
 
     def test_start_verifies_real_security_option(self):
         socket = MagicMock(spec=Path)
