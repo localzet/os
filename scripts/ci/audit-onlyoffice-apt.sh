@@ -4,6 +4,7 @@ set -Eeuo pipefail
 out="${1:?evidence output directory required}"
 mkdir -p "$out"
 work="$(mktemp -d)"
+chmod 0755 "$work"
 trap 'rm -rf -- "$work"' EXIT
 key="$work/GPG-KEY-ONLYOFFICE"
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
@@ -18,11 +19,19 @@ printf '%s\n' "$fingerprint" > "$out/key-fingerprint.txt"
 gpg --batch --dearmor --output "$work/onlyoffice.gpg" "$key"
 apt_root="$work/apt"
 mkdir -p "$apt_root/lists/partial" "$apt_root/cache/archives/partial"
+chmod 0755 "$apt_root" "$apt_root/lists" "$apt_root/cache" "$apt_root/cache/archives"
+if id _apt >/dev/null 2>&1; then
+  chown _apt:root "$apt_root/lists/partial" "$apt_root/cache/archives/partial"
+  chmod 0700 "$apt_root/lists/partial" "$apt_root/cache/archives/partial"
+else
+  chmod 1777 "$apt_root/lists/partial" "$apt_root/cache/archives/partial"
+fi
 source_list="$work/onlyoffice.list"
 cat > "$source_list" <<EOF
 deb [arch=amd64 signed-by=$work/onlyoffice.gpg] https://download.onlyoffice.com/repo/debian squeeze main
 deb-src [arch=amd64 signed-by=$work/onlyoffice.gpg] https://download.onlyoffice.com/repo/debian squeeze main
 EOF
+chmod 0644 "$work/onlyoffice.gpg" "$source_list"
 apt_options=(
   -o "Dir::Etc::sourcelist=$source_list"
   -o "Dir::Etc::sourceparts=-"
