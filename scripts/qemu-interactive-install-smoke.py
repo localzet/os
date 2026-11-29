@@ -1856,8 +1856,8 @@ sleep 3
 # log must not hide an unexpected application window.
 for attempt in $(seq 1 30); do
     journal_after_probe="$(journalctl -b "_UID=$uid" --since "$glass_started" --no-pager -o cat)"
-    dock_state="$(grep -E 'Localzet Dock: (material=compositor|opaque fallback)' <<< "$journal_after_probe" | tail -n 1)"
-    panel_state="$(grep -E 'Localzet Glass: panel (background effect active|opaque fallback)' <<< "$journal_after_probe" | tail -n 1)"
+    dock_state="$(grep -E 'Localzet Dock: (material=compositor|opaque fallback)' <<< "$journal_after_probe" | tail -n 1 || true)"
+    panel_state="$(grep -E 'Localzet Glass: panel (background effect active|opaque fallback)' <<< "$journal_after_probe" | tail -n 1 || true)"
     if [[ "$dock_state" == *'material=compositor'* && "$panel_state" == *'background effect active'* ]]; then break; fi
     sleep 1
 done
@@ -1930,8 +1930,8 @@ launch_app_x11 localzet-candidate-panel-window /usr/bin/nautilus \
     /usr/bin/nautilus --new-window "$home"
 for attempt in $(seq 1 20); do
     journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
-    dock_opaque_state="$(grep -F 'Localzet Dock: opaque fallback reason=visible-windows:' <<< "$journal" | tail -n 1)"
-    panel_opaque_state="$(grep -F 'Localzet Glass: panel opaque fallback reason=visible-windows:' <<< "$journal" | tail -n 1)"
+    dock_opaque_state="$(grep -F 'Localzet Dock: opaque fallback reason=visible-windows:' <<< "$journal" | tail -n 1 || true)"
+    panel_opaque_state="$(grep -F 'Localzet Glass: panel opaque fallback reason=visible-windows:' <<< "$journal" | tail -n 1 || true)"
     if [[ -n "$dock_opaque_state" && -n "$panel_opaque_state" ]]; then break; fi
     sleep 1
 done
@@ -1948,8 +1948,8 @@ runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" nautilus --quit || true
 for attempt in $(seq 1 20); do
     journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
-    dock_restored_state="$(grep -F 'Localzet Dock: material=compositor' <<< "$journal" | tail -n 1)"
-    panel_restored_state="$(grep -F 'Localzet Glass: panel background effect restored' <<< "$journal" | tail -n 1)"
+    dock_restored_state="$(grep -F 'Localzet Dock: material=compositor' <<< "$journal" | tail -n 1 || true)"
+    panel_restored_state="$(grep -F 'Localzet Glass: panel background effect restored' <<< "$journal" | tail -n 1 || true)"
     if [[ -n "$dock_restored_state" && -n "$panel_restored_state" ]]; then break; fi
     sleep 1
 done
