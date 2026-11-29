@@ -76,6 +76,21 @@ def evidence_module():
     return module
 
 
+def parse_serial_geometry(line: bytes, marker: bytes) -> tuple[int, int, int, int]:
+    """Parse a Shell geometry receipt in either legacy whitespace or CSV form."""
+    prefix = marker + b" "
+    if not line.startswith(prefix):
+        raise ValueError("Geometry receipt has an unexpected marker")
+    payload = line[len(prefix):].strip()
+    parts = [part.strip() for part in payload.split(b",")] if b"," in payload else payload.split()
+    if len(parts) != 4:
+        raise ValueError("Geometry receipt must contain exactly four coordinates")
+    try:
+        return tuple(int(part) for part in parts)
+    except ValueError as error:
+        raise ValueError("Geometry receipt contains a non-integer coordinate") from error
+
+
 def compact_ocr_alnum(text: str) -> str:
     """Normalize OCR separator loss without relaxing the required fixture token."""
     return "".join(character for character in text.casefold() if character.isalnum())
@@ -485,7 +500,7 @@ class Guest:
                                 if line.startswith(b"LOCALZET_CANDIDATE_GLASS_BUTTON ")]
                 if len(button_lines) != 1:
                     raise RuntimeError("Missing or duplicate measured Localzet launcher button")
-                button = list(map(int, button_lines[0].split()[1:]))
+                button = parse_serial_geometry(button_lines[0], b"LOCALZET_CANDIDATE_GLASS_BUTTON")
                 if len(button) != 4:
                     raise RuntimeError("Invalid measured Localzet launcher button")
                 bx, by, bw, bh = button
@@ -507,10 +522,7 @@ class Guest:
                                   if line.startswith(b"LOCALZET_CANDIDATE_GLASS_GEOMETRY ")]
                 if len(geometry_lines) != 1:
                     raise RuntimeError("Missing or duplicate installed glass geometry")
-                values = geometry_lines[0].split()
-                if len(values) != 5:
-                    raise RuntimeError("Invalid installed glass geometry")
-                x, y, width, height = map(int, values[1:])
+                x, y, width, height = parse_serial_geometry(geometry_lines[0], b"LOCALZET_CANDIDATE_GLASS_GEOMETRY")
                 if width < 400 or height < 300:
                     raise RuntimeError("Installed launcher is too small for optical acceptance")
                 if not path.is_file() or not base_path.is_file():
