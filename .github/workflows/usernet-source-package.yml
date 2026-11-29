@@ -88,6 +88,9 @@ jobs:
         working-directory: UserNet
         run: |
           mkdir -p "$OUT_DIR"
+          git -C "$USERNET_SOURCE_DIR" apply --check "$GITHUB_WORKSPACE/patches/usernet/0001-idempotent-safe-delete.patch"
+          git -C "$USERNET_SOURCE_DIR" apply "$GITHUB_WORKSPACE/patches/usernet/0001-idempotent-safe-delete.patch"
+          git -C "$USERNET_SOURCE_DIR" diff --check
           if [ ! -s services/helper/Cargo.lock ]; then
             (cd services/helper && cargo generate-lockfile)
           fi

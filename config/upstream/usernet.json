@@ -21,7 +21,7 @@
   "licensing": {
     "license_review_status": "unverified",
     "redistribution_status": "unverified",
-    "reason": "The pinned upstream source now has a proposed Go security patch and local package version; source-build CI, complete dependency notices, license compatibility and redistribution review must still pass before the package can enter a distributable image."
+    "reason": "The pinned upstream source receives the documented Go security patch and a local idempotent cache-deletion race fix; source-build CI, complete dependency notices, license compatibility and redistribution review must still pass before the package can enter a distributable image."
   },
   "license": "GPL-3.0-only",
   "source_build": {
@@ -50,6 +50,13 @@
       }
     ],
     "rust_lockfile": "generated from pinned source and included in source bundle because upstream tag has no Cargo.lock",
+    "localzet_patches": [
+      {
+        "file": "patches/usernet/0001-idempotent-safe-delete.patch",
+        "sha256": "e60bfcc7f892f6dac0212ac6573bb29f1419380ad759b940209cedcef934c3b6",
+        "purpose": "Make concurrent cache cleanup idempotent after the exists/delete race; adds a regression test."
+      }
+    ],
     "status": "pending-security-patched-source-build-ci"
   },
   "license_review_status": "pending-manual-review",

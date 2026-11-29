@@ -1,0 +1,38 @@
+diff --git a/lib/common/file.dart b/lib/common/file.dart
+--- a/lib/common/file.dart
++++ b/lib/common/file.dart
+@@ -68,10 +68,15 @@ extension FileSystemEntityExt on FileSystemEntity {
+   Future<void> safeDelete({bool recursive = false}) async {
+     if (!await exists()) {
+       return;
+     }
+-    await delete(recursive: recursive);
++    try {
++      await delete(recursive: recursive);
++    } on FileSystemException catch (error) {
++      // Another cleanup may have removed this cache entry after exists().
++      if (error.osError?.errorCode != 2 || await exists()) rethrow;
++    }
+   }
+ }
+diff --git a/test/common/file_test.dart b/test/common/file_test.dart
+--- a/test/common/file_test.dart
++++ b/test/common/file_test.dart
+@@ -31,6 +31,17 @@ void main() {
+     test('accepts a path that is already gone', () async {
+       await expectLater(safeDeletePath(join(root.path, 'missing')), completes);
+     });
++
++    test('concurrent deletion of the same cache entry is idempotent', () async {
++      final path = join(root.path, 'shared-cache');
++      File(path).writeAsStringSync('downloaded');
++
++      await Future.wait([
++        File(path).safeDelete(),
++        File(path).safeDelete(),
++      ]);
++
++      expect(File(path).existsSync(), isFalse);
++    });
+   });
+}

@@ -18,13 +18,33 @@ status="$(git -C "$source_dir" status --porcelain --untracked-files=all)"
 python3 - "$status" <<'PY'
 import sys
 lines = sys.argv[1].splitlines()
-allowed = {" M core/go.mod", " M core/go.sum", "?? services/helper/Cargo.lock"}
-required = {" M core/go.mod", "?? services/helper/Cargo.lock"}
+allowed = {
+    " M core/go.mod",
+    " M core/go.sum",
+    " M lib/common/file.dart",
+    " M test/common/file_test.dart",
+    "?? services/helper/Cargo.lock",
+}
+required = {
+    " M core/go.mod",
+    " M lib/common/file.dart",
+    " M test/common/file_test.dart",
+    "?? services/helper/Cargo.lock",
+}
 if not required.issubset(lines) or not set(lines).issubset(allowed):
     print("Unexpected UserNet source modifications; only the pinned Go security patch and generated Cargo.lock are allowed:", file=sys.stderr)
     print("\\n".join(lines), file=sys.stderr)
     raise SystemExit(1)
 PY
+
+localzet_patch_file="$(realpath -e "$(dirname "$0")/../../patches/usernet/0001-idempotent-safe-delete.patch")"
+localzet_patch_sha="$(sha256sum "$localzet_patch_file" | awk '{print $1}')"
+[[ "$localzet_patch_sha" == "e60bfcc7f892f6dac0212ac6573bb29f1419380ad759b940209cedcef934c3b6" ]] || {
+  echo "Unexpected Localzet UserNet source patch hash" >&2; exit 1;
+}
+git -C "$source_dir" apply --reverse --check "$localzet_patch_file"
+git -C "$source_dir" diff --check
+cp "$localzet_patch_file" "$out_dir/0001-idempotent-safe-delete.patch"
 
 export TZ=UTC
 export LC_ALL=C.UTF-8
@@ -52,7 +72,7 @@ fi
 
 go_mod_sha="$(sha256sum core/go.mod | awk '{print $1}')"
 go_sum_sha="$(sha256sum core/go.sum | awk '{print $1}')"
-git -C "$source_dir" diff -- core/go.mod core/go.sum > "$out_dir/source-patches.patch"
+git -C "$source_dir" diff -- core/go.mod core/go.sum lib/common/file.dart test/common/file_test.dart > "$out_dir/source-patches.patch"
 test -s "$out_dir/source-patches.patch"
 source_patch_sha="$(sha256sum "$out_dir/source-patches.patch" | awk '{print $1}')"
 cp core/go.mod "$out_dir/core-go.mod"
@@ -141,6 +161,7 @@ cp "$out_dir/flutter-deps.json" "$doc_dir/third-party/flutter-deps.json"
 cp "$out_dir/core-go.mod" "$doc_dir/third-party/core-go.mod"
 cp "$out_dir/core-go.sum" "$doc_dir/third-party/core-go.sum"
 cp "$out_dir/source-patches.patch" "$doc_dir/third-party/source-patches.patch"
+cp "$localzet_patch_file" "$doc_dir/third-party/0001-idempotent-safe-delete.patch"
 cp -a "$out_dir/licenses/go/." "$doc_dir/third-party/go/"
 cp -a "$out_dir/licenses/rust/." "$doc_dir/third-party/rust/"
 
@@ -183,10 +204,10 @@ cargo_lock_sha_after="$(sha256sum "$source_dir/services/helper/Cargo.lock" | awk
 }
 
 flutter_license_review_sha="$(sha256sum "$out_dir/flutter-license-review.json" | awk '{print $1}')"
-python3 - "$doc_dir/source-build.json" "$source_dir" "$USERNET_SOURCE_COMMIT" "$USERNET_DEB_VERSION" "$cargo_lock_sha_after" "$USERNET_UPSTREAM_DEB_VERSION" "$go_mod_sha" "$go_sum_sha" "$source_patch_sha" "$flutter_license_review_sha" <<'PY'
+python3 - "$doc_dir/source-build.json" "$source_dir" "$USERNET_SOURCE_COMMIT" "$USERNET_DEB_VERSION" "$cargo_lock_sha_after" "$USERNET_UPSTREAM_DEB_VERSION" "$go_mod_sha" "$go_sum_sha" "$source_patch_sha" "$flutter_license_review_sha" "$localzet_patch_sha" <<'PY'
 import hashlib, json, subprocess, sys
 from pathlib import Path
-target, source, commit, version, cargo_sha, upstream_version, go_mod_sha, go_sum_sha, patch_sha, flutter_license_review_sha = sys.argv[1:]
+target, source, commit, version, cargo_sha, upstream_version, go_mod_sha, go_sum_sha, patch_sha, flutter_license_review_sha, localzet_patch_sha = sys.argv[1:]
 def sha(path):
     h=hashlib.sha256()
     with open(path,'rb') as f:
@@ -206,6 +227,13 @@ data = {
     {"id": "GO-2026-6940", "module": "github.com/gobwas/ws", "from": "v1.4.0", "to": "v1.5.0"},
     {"id": "GO-2026-6859", "component": "Go standard library", "from": "go1.27.3", "to": "go1.27.4"}
   ],
+  "localzet_patches": [
+    {
+      "file": "0001-idempotent-safe-delete.patch",
+      "sha256": localzet_patch_sha,
+      "purpose": "Make concurrent cache cleanup idempotent after the exists/delete race; includes a regression test."
+    }
+  ],
   "patched_manifests": {
     "core/go.mod_sha256": go_mod_sha,
     "core/go.sum_sha256": go_sum_sha,
@@ -224,7 +252,8 @@ data = {
     "core/go.mod_sha256": go_mod_sha,
     "core/go.sum_sha256": go_sum_sha,
     "services/helper/Cargo.lock_sha256": cargo_sha,
-    "source-patches.patch_sha256": patch_sha
+    "source-patches.patch_sha256": patch_sha,
+    "localzet-patch.sha256": localzet_patch_sha
   },
   "go_licenses": "github.com/google/go-licenses@v1.6.0",
   "license_review": "pending-manual-review",
@@ -277,9 +306,14 @@ cp "$source_dir/core/go.mod" "$stage/core/go.mod"
 cp "$source_dir/core/go.sum" "$stage/core/go.sum"
 mkdir -p "$stage/services/helper"
 cp "$source_dir/services/helper/Cargo.lock" "$stage/services/helper/Cargo.lock"
+mkdir -p "$stage/lib/common" "$stage/test/common"
+cp "$source_dir/lib/common/file.dart" "$stage/lib/common/file.dart"
+cp "$source_dir/test/common/file_test.dart" "$stage/test/common/file_test.dart"
 mkdir -p "$stage/localzet-os-build"
 cp "$(dirname "$0")/build-usernet-source-package.sh" "$stage/localzet-os-build/"
 cp "$(dirname "$0")/audit-usernet-licenses.py" "$stage/localzet-os-build/"
+mkdir -p "$stage/localzet-os-build/patches/usernet"
+cp "$localzet_patch_file" "$stage/localzet-os-build/patches/usernet/"
 cp "$(dirname "$0")/flutter-license-report.py" "$stage/localzet-os-build/"
 cp "$out_dir/source-patches.patch" "$stage/localzet-os-build/"
 cp "$doc_dir/source-build.json" "$stage/localzet-os-build/"
@@ -311,6 +345,7 @@ cat > "$out_dir/usernet-build-manifest.json" <<EOF
   "go_toolchain": "go1.27.4",
   "gobwas_ws": "v1.5.0",
   "security_patches_sha256": "$source_patch_sha",
+  "localzet_patch_sha256": "$localzet_patch_sha",
   "flutter_license_review_sha256": "$flutter_license_review_sha",
   "source_bundle": "UserNet-source-$USERNET_SOURCE_COMMIT.tar.zst",
   "source_bundle_sha256": "$source_sha",
@@ -320,6 +355,6 @@ cat > "$out_dir/usernet-build-manifest.json" <<EOF
 EOF
 (
   cd "$out_dir"
-  sha256sum UserNet-linux-amd64.deb "UserNet-source-$USERNET_SOURCE_COMMIT.tar.zst" usernet-build-manifest.json > SHA256SUMS
+  sha256sum UserNet-linux-amd64.deb "UserNet-source-$USERNET_SOURCE_COMMIT.tar.zst" usernet-build-manifest.json source-patches.patch 0001-idempotent-safe-delete.patch > SHA256SUMS
 )
 echo "UserNet source package built and audited: $out_dir/UserNet-linux-amd64.deb"
