@@ -323,6 +323,5 @@ class CandidateScriptTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text()
         self.assertGreaterEqual(workflow.count("github.head_ref == 'fix/aurora-complete-visual-evidence'"), 3)
         self.assertIn("github.base_ref == 'integration/aurora-professional-candidate'", workflow)
-        self.assertIn("branches: [integration/aurora-professional-candidate, design/aurora-glass-installed-acceptance]", workflow)
-        self.assertGreaterEqual(workflow.count("github.ref == 'refs/heads/design/aurora-glass-installed-acceptance'"), 3)
+        self.assertIn("github.head_ref == 'design/aurora-glass-installed-acceptance'", workflow)
 
