@@ -279,7 +279,7 @@ class WallpaperGlassTests(unittest.TestCase):
 
     def test_compositor_branch_runs_the_unified_installed_candidate(self):
         workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text()
-        self.assertEqual(workflow.count("github.head_ref == 'design/aurora-compositor-glass-rc'"), 3)
+        self.assertEqual(workflow.count("github.head_ref == 'design/aurora-glass-installed-acceptance'"), 3)
         self.assertIn("github.base_ref == 'integration/aurora-professional-candidate'", workflow)
 
 

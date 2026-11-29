@@ -280,6 +280,8 @@ class Guest:
                 raise RuntimeError("Installed compositor glass diagnostic failed: " +
                                    glass_failures[-1].decode("utf-8", "replace"))
             if b"LOCALZET_CANDIDATE_FILES_CAPTURE_READY" in lines and not getattr(self, "_files_qmp_captured", False):
+                # The guest already verified the real Nautilus drawable is active.
+                # Do not move the pointer: that could change hover/focus state in the captured window.
                 prefix = b"LOCALZET_CANDIDATE_FILES_PNG "
                 matches = [line[len(prefix):] for line in lines if line.startswith(prefix)]
                 if len(matches) != 1 or len(matches[0]) > 2 * 1024**2:
