@@ -1977,17 +1977,23 @@ def main():
     args.logs.mkdir(parents=True, exist_ok=False)
     from PIL import Image
     args.glass_fixture = args.logs / "glass-probe.jpg"
-    probe = Image.new("RGB", (1440, 900))
+    # Preserve the same screen-space optical fixture while reducing firmware
+    # transfer cost. The 360x225 image zooms by 1280/360 = 3.56 on the
+    # installed 1280x800 desktop; its 1 px checkerboard therefore remains
+    # approximately 3.56 screen px, matching the old 4 px pattern at 0.89x.
+    # No optical threshold or screenshot ROI is relaxed.
+    probe = Image.new("RGB", (360, 225))
     pixels = probe.load()
-    for y in range(900):
-        for x in range(1440):
-            base = (46, 36, 112) if x < 756 else (230, 120, 35)
-            detail = ((x // 4) + (y // 4)) % 2
+    for y in range(225):
+        for x in range(360):
+            base = (46, 36, 112) if x < 189 else (230, 120, 35)
+            detail = (x + y) % 2
             pixels[x, y] = (255, 255, 255) if detail else base
-    probe.save(args.glass_fixture, format="JPEG", quality=85, subsampling=2)
-    if not 0 < args.glass_fixture.stat().st_size <= 1024 * 1024:
-        parser.error("glass probe must fit in the fw_cfg 1 MiB diagnostic budget")
-    print(f"Installed-session glass probe: {args.glass_fixture.stat().st_size} bytes", flush=True)
+    probe.save(args.glass_fixture, format="JPEG", quality=90, subsampling=0)
+    glass_probe_size = args.glass_fixture.stat().st_size
+    if not 0 < glass_probe_size <= 128 * 1024:
+        parser.error("glass probe must fit in the fw_cfg 128 KiB diagnostic budget")
+    print(f"Installed-session glass probe: {glass_probe_size} bytes", flush=True)
     args.fixture = args.fixture.resolve(strict=True)
     if not args.fixture.is_file():
         parser.error("fixture must be a regular file")
