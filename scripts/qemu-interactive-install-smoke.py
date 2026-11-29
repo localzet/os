@@ -1255,7 +1255,7 @@ sleep 5
 systemctl --user is-active --quiet localzet-candidate-localzet-containers.service
 [[ "$(systemctl --user show -p MainPID --value localzet-candidate-localzet-containers.service)" == "$owner_pid" ]]
 printf 'LOCALZET_CANDIDATE_CONTAINERS_GEOMETRY 0 0 1280 800\nLOCALZET_CANDIDATE_CONTAINERS_CAPTURE_READY\n'
-sleep 10
+sleep 60
 CONTAINERSWINDOW
 chmod 0755 /run/localzet-candidate-check/containers-window.sh
 sleep 5
