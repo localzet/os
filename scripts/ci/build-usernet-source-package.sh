@@ -139,7 +139,8 @@ python3 "$repo_root/scripts/ci/audit-usernet-licenses.py" \
   "$out_dir/licenses" \
   "$source_dir/LICENSE" \
   "$out_dir/flutter-license-review.json" \
-  "$repo_root/config/upstream/usernet-go-license-overrides.json"
+  "$repo_root/config/upstream/usernet-go-license-overrides.json" \
+  "$repo_root/config/upstream/usernet-go-license-compatibility.json"
 
 # This invokes the pinned Go and Rust build hooks and the upstream Linux DEB packager.
 dart setup.dart linux --env stable --targets deb --arch amd64
@@ -177,6 +178,25 @@ PY
 package_version="$USERNET_DEB_VERSION"
 doc_dir="$pkg_root/usr/share/doc/usernet"
 mkdir -p "$doc_dir/third-party"
+core_binary="$pkg_root/opt/UserNet/FlClashCore"
+test -x "$core_binary" || {
+  echo "Source-built FlClashCore binary is missing" >&2
+  exit 1
+}
+go version -m "$core_binary" > "$out_dir/FlClashCore-buildinfo.txt"
+go_lzo_module="github.com/rasky/go-lzo"
+go_lzo_version="v0.0.0-20200203143853-96a758eda86e"
+# `go version -m` emits tab-separated columns, not space-separated text.
+# Parse the module and version fields so the check works across Go toolchains.
+awk -v module="$go_lzo_module" -v version="$go_lzo_version" \
+  '$1 == "dep" && $2 == module && $3 == version { found=1 } END { exit !found }' \
+  "$out_dir/FlClashCore-buildinfo.txt" || {
+  echo "Expected GPL-2.0-only go-lzo dependency is not present in FlClashCore build info; review the license manifest" >&2
+  cat "$out_dir/FlClashCore-buildinfo.txt" >&2
+  exit 1
+}
+core_buildinfo_sha="$(sha256sum "$out_dir/FlClashCore-buildinfo.txt" | awk '{print $1}')"
+cp "$out_dir/FlClashCore-buildinfo.txt" "$doc_dir/third-party/FlClashCore-buildinfo.txt"
 cp "$source_dir/LICENSE" "$doc_dir/LICENSE"
 cp "$out_dir/licenses/THIRD-PARTY-NOTICES.md" "$doc_dir/THIRD-PARTY-NOTICES.md"
 cp "$out_dir/licenses/license-review.json" "$doc_dir/third-party/license-review.json"
@@ -184,6 +204,7 @@ cp "$out_dir/flutter-licenses.txt" "$doc_dir/third-party/flutter-licenses.txt"
 cp "$out_dir/flutter-license-review.json" "$doc_dir/third-party/flutter-license-review.json"
 cp "$out_dir/go-licenses.csv" "$doc_dir/third-party/go-licenses.csv"
 cp "$out_dir/licenses/go-license-overrides.json" "$doc_dir/third-party/go-license-overrides.json"
+cp "$out_dir/licenses/go-license-compatibility.json" "$doc_dir/third-party/go-license-compatibility.json"
 cp "$out_dir/cargo-metadata.json" "$doc_dir/third-party/cargo-metadata.json"
 cp "$out_dir/flutter-deps.json" "$doc_dir/third-party/flutter-deps.json"
 cp "$out_dir/core-go.mod" "$doc_dir/third-party/core-go.mod"
@@ -294,8 +315,9 @@ data = {
     "localzet-patch.sha256": localzet_patch_sha
   },
   "go_licenses": "github.com/google/go-licenses@v1.6.0",
-  "license_review": "pending-manual-review",
-  "redistribution": "not-approved-pending-license-review"
+  "license_review": "blocked-license-compatibility",
+  "redistribution": "not-approved-license-incompatibility",
+  "linked_go_module_evidence": "FlClashCore-buildinfo.txt"
 }
 Path(target).write_text(json.dumps(data,indent=2)+"\n",encoding="utf-8")
 PY
@@ -357,6 +379,8 @@ cp "$out_dir/source-patches.patch" "$stage/localzet-os-build/"
 cp "$doc_dir/source-build.json" "$stage/localzet-os-build/"
 cp "$out_dir/licenses/THIRD-PARTY-NOTICES.md" "$stage/localzet-os-build/"
 cp "$out_dir/licenses/license-review.json" "$stage/localzet-os-build/"
+cp "$out_dir/FlClashCore-buildinfo.txt" "$stage/localzet-os-build/"
+cp "$repo_root/config/upstream/usernet-go-license-compatibility.json" "$stage/localzet-os-build/"
 cp "$out_dir/flutter-licenses.txt" "$stage/localzet-os-build/"
 cp "$out_dir/flutter-license-review.json" "$stage/localzet-os-build/"
 cp "$out_dir/go-licenses.csv" "$stage/localzet-os-build/"
@@ -384,11 +408,12 @@ cat > "$out_dir/usernet-build-manifest.json" <<EOF
   "gobwas_ws": "v1.5.0",
   "security_patches_sha256": "$source_patch_sha",
   "localzet_patch_sha256": "$localzet_patch_sha",
+  "flclashcore_buildinfo_sha256": "$core_buildinfo_sha",
   "flutter_license_review_sha256": "$flutter_license_review_sha",
   "source_bundle": "UserNet-source-$USERNET_SOURCE_COMMIT.tar.zst",
   "source_bundle_sha256": "$source_sha",
   "cargo_lock_sha256": "$cargo_lock_sha_after",
-  "redistribution_status": "pending-manual-license-review"
+  "redistribution_status": "blocked-license-compatibility"
 }
 EOF
 (
