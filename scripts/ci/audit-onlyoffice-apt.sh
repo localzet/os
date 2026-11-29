@@ -37,7 +37,7 @@ apt-get "${apt_options[@]}" -o Acquire::https::Verify-Peer=true \
   -o APT::Get::AllowUnauthenticated=false update > "$out/apt-update.log" 2>&1
 apt-cache "${apt_options[@]}" policy onlyoffice-desktopeditors > "$out/apt-policy.txt"
 apt-cache "${apt_options[@]}" madison onlyoffice-desktopeditors > "$out/apt-madison.txt"
-candidate="$(apt-cache policy onlyoffice-desktopeditors | awk '/Candidate:/ && !seen { print $2; seen=1 }')"
+candidate="$(apt-cache "${apt_options[@]}" policy onlyoffice-desktopeditors | awk '/Candidate:/ && !seen { print $2; seen=1 }')"
 test -n "$candidate" && test "$candidate" != "(none)"
 grep -Fq 'download.onlyoffice.com' "$out/apt-policy.txt"
 (
