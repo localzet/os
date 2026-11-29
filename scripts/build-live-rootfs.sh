@@ -86,7 +86,14 @@ if [[ "${LOCALZET_INSTALL_TEST:-0}" == 1 && "${LOCALZET_INSTALLER:-0}" == 1 ]]; 
 fi
 if [[ "${LOCALZET_INSTALL_TEST:-0}" == 1 || "${LOCALZET_INSTALLER:-0}" == 1 ]]; then
     export LOCALZET_INSTALL_TEST LOCALZET_INSTALLER
-    packages+=",parted,dosfstools,e2fsprogs,squashfs-tools,grub-efi-amd64-bin,grub2-common,sudo,x11-utils"
+    packages+=",parted,dosfstools,e2fsprogs,squashfs-tools,grub-efi-amd64-bin,grub2-common,sudo"
+fi
+if [[ "${LOCALZET_CI_GUI_TEST:-0}" == 1 ]]; then
+    [[ "${LOCALZET_DISPOSABLE_VM:-0}" == 1 && ( "${LOCALZET_INSTALLER:-0}" == 1 || "${LOCALZET_INSTALL_TEST:-0}" == 1 ) ]] || {
+        echo "CI GUI inspection tools require a disposable installer test image" >&2
+        exit 2
+    }
+    packages+=",x11-utils,xdotool,imagemagick"
 fi
 if [[ "${LOCALZET_WINDOWS:-0}" == 1 ]]; then
     packages+=",wine,wine64,fonts-wine"
