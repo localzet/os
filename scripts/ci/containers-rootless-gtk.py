@@ -55,21 +55,38 @@ def click_first_container_row():
     geometry = subprocess.check_output(
         ["xdotool", "getwindowgeometry", "--shell", window], text=True)
     origin = dict(line.split("=", 1) for line in geometry.splitlines() if "=" in line)
-    bounds = app.table.compute_bounds(app.window)
+
+    def walk(widget):
+        yield widget
+        child = widget.get_first_child()
+        while child is not None:
+            yield from walk(child)
+            child = child.get_next_sibling()
+
+    rows = [widget for widget in walk(app.table)
+            if widget.get_css_name() == "row" and widget.get_mapped()]
+    assert rows, "Gtk.ColumnView exposes no mapped data row to the pointer test"
+    bounds = rows[0].compute_bounds(app.window)
     if isinstance(bounds, tuple):
         ok, bounds = bounds
-        assert ok, "Could not map the Container table to the application window"
+        assert ok, "Could not map the first container row to the application window"
     x0 = bounds.get_x() if hasattr(bounds, "get_x") else bounds.origin.x
     y0 = bounds.get_y() if hasattr(bounds, "get_y") else bounds.origin.y
     width = bounds.get_width() if hasattr(bounds, "get_width") else bounds.size.width
     height = bounds.get_height() if hasattr(bounds, "get_height") else bounds.size.height
-    assert width >= 500 and height >= 100, f"Unexpected table bounds: {width}x{height}"
+    assert width >= 300 and height >= 16, f"Unexpected row bounds: {width}x{height}"
     x = int(origin["X"]) + round(x0 + width * 0.35)
-    # Gtk.ColumnView header plus the center of its first data row.
-    y = int(origin["Y"]) + round(y0 + 58)
+    y = int(origin["Y"]) + round(y0 + height * 0.5)
+    print(f"GTK row pointer test: window={window} origin=({origin['X']},{origin['Y']}) "
+          f"row=({x0:.1f},{y0:.1f},{width:.1f},{height:.1f}) click=({x},{y})",
+          flush=True)
+    capture("rootless-before-pointer")
     subprocess.run(["xdotool", "windowfocus", "--sync", window], check=True, timeout=5)
     subprocess.run(["xdotool", "mousemove", "--sync", str(x), str(y),
                     "click", "--clearmodifiers", "1"], check=True, timeout=5)
+    pointer = subprocess.check_output(["xdotool", "getmouselocation", "--shell"], text=True)
+    (out / "rootless-pointer-location.txt").write_text(pointer)
+    capture("rootless-after-pointer")
 
 
 def click_response(dialog, label):
