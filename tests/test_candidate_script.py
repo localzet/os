@@ -421,3 +421,24 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertNotIn("xdotool key --clearmodifiers alt+F4", script)
         subprocess.run(["bash", "-n"], input=script, text=True, check=True)
 
+
+
+    def test_installed_glass_transition_polls_tolerate_missing_events(self):
+        script = module.installed_script("complete", True, True, True, True)
+        expected = (
+            "dock_state=\"$(grep -E 'Localzet Dock: (material=compositor|opaque fallback)' <<< \"$journal_after_probe\" | tail -n 1 || true)\"",
+            "panel_state=\"$(grep -E 'Localzet Glass: panel (background effect active|opaque fallback)' <<< \"$journal_after_probe\" | tail -n 1 || true)\"",
+            "dock_opaque_state=\"$(grep -F 'Localzet Dock: opaque fallback reason=visible-windows:' <<< \"$journal\" | tail -n 1 || true)\"",
+            "panel_opaque_state=\"$(grep -F 'Localzet Glass: panel opaque fallback reason=visible-windows:' <<< \"$journal\" | tail -n 1 || true)\"",
+            "dock_restored_state=\"$(grep -F 'Localzet Dock: material=compositor' <<< \"$journal\" | tail -n 1 || true)\"",
+            "panel_restored_state=\"$(grep -F 'Localzet Glass: panel background effect restored' <<< \"$journal\" | tail -n 1 || true)\"",
+        )
+        for assignment in expected:
+            with self.subTest(assignment=assignment):
+                self.assertIn(assignment, script)
+        # Missing transition events must still fail after the bounded retry,
+        # not immediately on grep's expected no-match exit status.
+        self.assertIn('if [[ -z "$dock_opaque_state" || -z "$panel_opaque_state" ]]; then', script)
+        self.assertIn('if [[ -z "$dock_restored_state" || -z "$panel_restored_state" ]]; then', script)
+        self.assertIn('if ! grep -Fq "Localzet Glass: opaque fallback launcher reason=high-contrast"', script)
+        subprocess.run(["bash", "-n"], input=script, text=True, check=True)
