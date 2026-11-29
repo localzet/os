@@ -52,5 +52,5 @@ diff --git a/lib/providers/actions/clash_providers.dart b/lib/providers/actions/
 +          latest?.url != before.url) {
          unawaited(_clearCache(compiled));
        }
-       return latest ?? compiled;
+      return latest ?? compiled;
     }
