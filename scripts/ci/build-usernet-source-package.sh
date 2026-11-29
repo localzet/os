@@ -112,7 +112,7 @@ cp services/helper/Cargo.lock "$out_dir/Cargo.lock"
 flutter pub get --enforce-lockfile
 flutter pub deps --json > "$out_dir/flutter-deps.json"
 flutter_root="$(cd "$(dirname "$(readlink -f "$(command -v flutter)")")/.." && pwd)"
-python3 "$(dirname "$0")/flutter-license-report.py" \
+python3 "$repo_root/scripts/ci/flutter-license-report.py" \
   --lockfile "$source_dir/pubspec.lock" \
   --package-config "$source_dir/.dart_tool/package_config.json" \
   --project-root "$source_dir" \
@@ -127,7 +127,7 @@ go install github.com/google/go-licenses@v1.6.0
   go-licenses save ./... --save_path "$out_dir/licenses/go"
 )
 
-python3 "$(dirname "$0")/audit-usernet-licenses.py" \
+python3 "$repo_root/scripts/ci/audit-usernet-licenses.py" \
   "$out_dir/cargo-metadata.json" \
   "$out_dir/go-licenses.csv" \
   "$out_dir/flutter-licenses.txt" \
