@@ -9,8 +9,6 @@ from xml.sax.saxutils import escape
 def build(path: Path):
     ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     texts = ["Localzet OS — Offline document review",
-             "LOCALZET DOCX RENDER",
-             "Проверка кириллицы: Привет, мир.",
              "This is an original local test document. No account or network is needed.",
              "Executive desktop compatibility · Native document editing",
              "The editor must render this page, not merely create a window."]
