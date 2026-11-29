@@ -4,6 +4,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text(encoding="utf-8")
+GATE = (ROOT / "scripts/ci/check-redistribution-eligibility.py").read_text(encoding="utf-8")
 
 
 class AuroraCompleteRcDistributionGateTests(unittest.TestCase):
@@ -17,9 +18,9 @@ class AuroraCompleteRcDistributionGateTests(unittest.TestCase):
         self.assertIn("dist/localzet-aurora-complete-rc.iso", blocks[0])
 
     def test_unverified_office_uploads_evidence_without_iso(self):
-        self.assertIn('source.get("mapping_status") == "verified"', WORKFLOW)
-        self.assertIn('licensing.get("redistribution_status") == "verified"', WORKFLOW)
-        self.assertIn('updates.get("status") == "verified"', WORKFLOW)
+        self.assertIn('source.get("mapping_status") == "verified"', GATE)
+        self.assertIn('licensing.get("redistribution_status") == "verified"', GATE)
+        self.assertIn('updates.get("status") == "verified"', GATE)
         blocks = re.findall(
             r"(?ms)^      - name: Upload non-distributable Complete RC evidence \(without ISO\)\n(.*?)(?=^      - |\Z)",
             WORKFLOW,
@@ -30,20 +31,36 @@ class AuroraCompleteRcDistributionGateTests(unittest.TestCase):
 
 
     def test_unreviewed_usernet_and_missing_copyright_block_iso(self):
-        self.assertIn('usernet_source.get("build_mapping_status") == "verified"', WORKFLOW)
-        self.assertIn('usernet_licensing.get("license_review_status") == "verified"', WORKFLOW)
-        self.assertIn('usernet_licensing.get("redistribution_status") == "verified"', WORKFLOW)
-        self.assertIn("copyright_review_required", WORKFLOW)
-        self.assertIn("Installed packages missing a Debian copyright notice", WORKFLOW)
-        self.assertIn("UserNet Linux DEB has a pinned GPL-3.0 source tag", WORKFLOW)
+        self.assertIn('source.get("build_mapping_status") == "verified"', GATE)
+        self.assertIn('licensing.get("license_review_status") == "verified"', GATE)
+        self.assertIn('licensing.get("redistribution_status") == "verified"', GATE)
+        self.assertIn("copyright_review_required", GATE)
+        self.assertIn("Installed packages missing a Debian copyright notice", GATE)
+        self.assertIn("UserNet Linux DEB has a pinned GPL-3.0 source tag", GATE)
 
     def test_telegram_flatpak_identity_license_origin_and_commit_are_checked(self):
-        self.assertIn("dist/telegram-review/app-info.txt", WORKFLOW)
-        self.assertIn('telegram_fields.get("License") == "GPL-3.0"', WORKFLOW)
-        self.assertIn('telegram_fields.get("Origin") == "flathub"', WORKFLOW)
-        self.assertIn('telegram_fields.get("ID") == "org.telegram.desktop"', WORKFLOW)
-        self.assertIn('telegram_fields.get("Ref") == "app/org.telegram.desktop/x86_64/stable"', WORKFLOW)
-        self.assertIn('re.fullmatch(r"[a-f0-9]{64}", telegram_commit)', WORKFLOW)
+        self.assertIn("--telegram-review dist/telegram-review", WORKFLOW)
+        self.assertIn('fields.get("License") == "GPL-3.0"', GATE)
+        self.assertIn('fields.get("Origin") == "flathub"', GATE)
+        self.assertIn('fields.get("ID") == "org.telegram.desktop"', GATE)
+        self.assertIn('fields.get("Ref") == "app/org.telegram.desktop/x86_64/stable"', GATE)
+        self.assertIn('re.fullmatch(r"[a-f0-9]{64}", commit)', GATE)
+        self.assertIn("def safe_root_file", GATE)
+        self.assertIn('installed_review = root / "usr/share/localzet/telegram-review"', GATE)
+        self.assertIn('installed_commit = installed_review / "app-commit"', GATE)
+        self.assertIn("var/lib/flatpak/exports/share/applications/org.telegram.desktop.desktop", GATE)
+
+    def test_cached_netbird_debs_require_source_license_and_update_review(self):
+        self.assertIn("--netbird config/upstream/netbird.json", WORKFLOW)
+        self.assertIn("def netbird_state", GATE)
+        self.assertIn("netbird_bundled", GATE)
+        self.assertIn("netbird_installed", GATE)
+        self.assertIn("netbird_present", GATE)
+        self.assertIn('source.get("mapping_status") == "verified"', GATE)
+        self.assertIn('licensing.get("license_review_status") == "verified"', GATE)
+        self.assertIn('licensing.get("redistribution_status") == "verified"', GATE)
+        self.assertIn('updates.get("status") == "verified"', GATE)
+        self.assertIn("NetBird is installed or bundled in the offline cache", GATE)
 
     def test_legacy_cleanup_is_scoped_to_one_known_artifact(self):
         self.assertIn("actions: write", WORKFLOW)

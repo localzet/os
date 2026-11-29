@@ -281,6 +281,11 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertIn('self.capture("containers-installed")', source)
         self.assertIn("Installed Containers full-screen evidence", source)
         self.assertIn('["tesseract", str(path), "stdout", "-l", "eng"]', source)
+        self.assertIn('title_path = path.with_name', source)
+        self.assertIn('sidebar_path = path.with_name', source)
+        self.assertIn('Image.Resampling.LANCZOS', source)
+        self.assertIn('"localzet os"', source)
+        self.assertIn('"compose" not in sidebar_ocr', source)
         self.assertIn('"localzet-installed-rootless-fixture:ci"', source)
         self.assertIn("containers_screen.read_bytes() == office_screen.read_bytes()", source)
         self.assertNotIn('installed.capture("containers-installed")', source)
@@ -294,10 +299,29 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertLess(rootless_test, app_start)
         self.assertIn('if pgrep -u localzet-test -f "$pattern" >/dev/null; then return 0; fi', script[:app_start])
         self.assertIn("org.freedesktop.Application.Activate", script[app_start:])
+        self.assertIn("localzet-candidate-localzet-hardware-manager.service", script)
+        self.assertIn("localzet-candidate-localzet-connect.service", script)
+        self.assertIn("localzet-candidate-onlyoffice-desktopeditors.service", script)
+        self.assertIn("modprobe qemu_fw_cfg", source)
+        self.assertLess(source.index("modprobe qemu_fw_cfg"), source.index("glass_probe="))
 
+
+
+    def test_rootless_gtk_pointer_uses_the_mapped_fixture_cell(self):
+        gtk = (ROOT / "scripts/ci/containers-rootless-gtk.py").read_text()
+        for marker in (
+            "fixture_name = fixture.name",
+            "isinstance(widget, Gtk.Label)",
+            "label == fixture_name",
+            "app.table.queue_allocate()",
+            "GTK fixture-cell pointer click=",
+            "xdotool",
+        ):
+            self.assertIn(marker, gtk)
 
     def test_visual_evidence_branch_runs_the_unified_complete_candidate(self):
         workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text()
         self.assertGreaterEqual(workflow.count("github.head_ref == 'fix/aurora-complete-visual-evidence'"), 3)
         self.assertIn("github.base_ref == 'integration/aurora-professional-candidate'", workflow)
+        self.assertIn("github.head_ref == 'design/aurora-glass-installed-acceptance'", workflow)
 

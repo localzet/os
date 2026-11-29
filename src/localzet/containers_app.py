@@ -227,6 +227,7 @@ def create_application():
             detail_box.append(detail_scroll)
             main.append(detail_box)
             self.selection.connect("notify::selected-item", lambda *_: self.update_actions())
+            self.selection.connect("selection-changed", lambda *_: self.update_actions())
             self.window.present()
             self.load()
 

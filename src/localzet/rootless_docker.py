@@ -90,6 +90,13 @@ def change(action: str) -> str:
         raise ValueError("Unknown rootless action")
     socket = _preflight()
     if action == "stop":
+        state = _ctl("show", UNIT, "--property=ActiveState", "--value")
+        if state in ("inactive", "failed"):
+            return "остановлен"
+        if state not in ("active", "activating", "deactivating", "reloading"):
+            raise EngineError(
+                "Неизвестное состояние пользовательской службы Docker; проверьте systemctl --user status " + UNIT
+            )
         _ctl("stop", UNIT)
         return "остановлен"
     if any(not Path(path).is_file() or not os.access(path, os.X_OK) for path in REQUIRED):

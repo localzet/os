@@ -1,10 +1,28 @@
 name: GNOME 50 visual smoke (experimental)
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - design/aurora-glass-installed-acceptance
+      - integration/aurora-professional-candidate
+    paths:
+      - '.github/workflows/gnome-visual-smoke.yml'
+      - 'scripts/ci/gnome50-visual-smoke.sh'
+      - 'scripts/qemu-interactive-install-smoke.py'
+      - 'extensions/localzet-shell@localzet.com/**'
+      - 'assets/wallpapers/**'
+      - 'scripts/build-executive-wallpaper.py'
+      - 'assets/terminal/**'
+      - 'scripts/build-aurora-icons.py'
+      - 'scripts/build-desktop-deb.sh'
+      - 'src/localzet/network_app.py'
+      - 'packaging/com.localzet.Network.desktop'
+      - 'scripts/ci/check-nectarlink-tray.py'
   pull_request:
     paths:
       - '.github/workflows/gnome-visual-smoke.yml'
       - 'scripts/ci/gnome50-visual-smoke.sh'
+      - 'scripts/qemu-interactive-install-smoke.py'
       - 'extensions/localzet-shell@localzet.com/**'
       - 'assets/wallpapers/**'
       - 'scripts/build-executive-wallpaper.py'
@@ -25,19 +43,36 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Install GNOME 50 devkit on disposable runner
+      - name: Install GNOME 50 devkit from isolated signed Ubuntu archive
         run: |
-          installed=0
-          for attempt in 1 2 3; do
-            sudo apt-get -o Acquire::Retries=2 update
-            if sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=2 install -y --no-install-recommends gnome-shell gnome-shell-extension-appindicator mutter-dev-bin xdotool xwayland xvfb dbus-x11 mesa-utils imagemagick python3-pil x11-utils pipewire wireplumber ptyxis libnotify-bin nautilus epiphany-browser gnome-control-center loupe gvfs budgie-wallpapers-resolute; then
-              installed=1
-              break
-            fi
-            echo "APT archive changed during GNOME devkit setup (attempt $attempt); resyncing"
-            sudo apt-get clean
-          done
-          test "$installed" -eq 1
+          set -Eeuo pipefail
+          . /etc/os-release
+          if [[ "${ID:-}" != "ubuntu" || "${VERSION_ID:-}" != "26.04" || "${VERSION_CODENAME:-}" != "resolute" ]]; then
+            printf 'Expected Ubuntu 26.04 resolute runner; got ID=%s VERSION_ID=%s CODENAME=%s\n' "${ID:-unknown}" "${VERSION_ID:-unknown}" "${VERSION_CODENAME:-unknown}" >&2
+            exit 1
+          fi
+          keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
+          test -s "$keyring"
+          apt_root="$RUNNER_TEMP/localzet-gnome-apt"
+          source_list="$RUNNER_TEMP/localzet-gnome.list"
+          sudo install -d -m 0755 "$apt_root/lists/partial" "$apt_root/cache/archives/partial"
+          sudo tee "$source_list" >/dev/null <<EOF
+          deb [signed-by=$keyring] https://archive.ubuntu.com/ubuntu $VERSION_CODENAME main universe
+          deb [signed-by=$keyring] https://archive.ubuntu.com/ubuntu $VERSION_CODENAME-updates main universe
+          deb [signed-by=$keyring] https://archive.ubuntu.com/ubuntu $VERSION_CODENAME-backports main universe
+          deb [signed-by=$keyring] https://security.ubuntu.com/ubuntu $VERSION_CODENAME-security main universe
+          EOF
+          apt_options=(
+            -o "Dir::Etc::sourcelist=$source_list"
+            -o "Dir::Etc::sourceparts=-"
+            -o "Dir::State::lists=$apt_root/lists"
+            -o "Dir::Cache=$apt_root/cache"
+            -o "APT::Get::List-Cleanup=0"
+          )
+          # Isolate package indexes from unrelated runner repositories; every
+          # package still requires a valid Ubuntu archive signature.
+          sudo apt-get "${apt_options[@]}" -o Acquire::Retries=2 update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" -o Acquire::Retries=2 install -y --no-install-recommends gnome-shell gnome-shell-extension-appindicator mutter-dev-bin xdotool xwayland xvfb dbus-x11 mesa-utils imagemagick python3-pil x11-utils pipewire wireplumber ptyxis libnotify-bin nautilus epiphany-browser gnome-control-center loupe gvfs budgie-wallpapers-resolute
           gnome-shell --version
       - name: Install real Localzet applications for native system menu review
         run: |
@@ -48,14 +83,17 @@ jobs:
           python3 scripts/fetch-nectarlink-deb.py --output out/nectarlink
           python3 scripts/check-nectarlink-control.py out/nectarlink/nectarlink_0.1.5_amd64.deb
           sudo apt-get install -y --no-install-recommends "$PWD/out/nectarlink/nectarlink_0.1.5_amd64.deb"
-      - name: Launch GNOME 50 and capture actual screen
-        timeout-minutes: 7
+      - name: Launch GNOME 50 and capture actual screens
+        timeout-minutes: 12
+        env:
+          LOCALZET_TEST_DATE_MENU: "1"
         run: bash scripts/ci/gnome50-visual-smoke.sh
       - name: Upload screenshot and runtime logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: gnome50-devkit-screenshot-and-logs
-          path: out/gnome-smoke/
+          path: |
+            out/gnome-smoke/
           if-no-files-found: ignore
           retention-days: 7
