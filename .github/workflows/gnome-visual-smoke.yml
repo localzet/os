@@ -27,17 +27,41 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install GNOME 50 devkit on disposable runner
         run: |
-          installed=0
-          for attempt in 1 2 3; do
+          set -Eeuo pipefail
+          . /etc/os-release
+          if [[ "${ID:-}" != "ubuntu" || "${VERSION_ID:-}" != "26.04" || "${VERSION_CODENAME:-}" != "resolute" ]]; then
+            printf 'Expected Ubuntu 26.04 resolute runner; got ID=%s VERSION_ID=%s CODENAME=%s\\n' "${ID:-unknown}" "${VERSION_ID:-unknown}" "${VERSION_CODENAME:-unknown}" >&2
+            exit 1
+          fi
+          keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
+          test -s "$keyring"
+          sudo apt-get -o Acquire::Retries=2 update
+          candidate="$(apt-cache policy gnome-shell | awk '/Candidate:/ { print $2; exit }')"
+          if [[ -z "$candidate" || "$candidate" == "(none)" ]]; then
+            echo "Ubuntu GNOME packages are absent from the runner's active sources; adding the signed Resolute archive."
+            sudo tee /etc/apt/sources.list.d/localzet-gnome-devkit.sources >/dev/null <<EOF
+Types: deb
+URIs: https://archive.ubuntu.com/ubuntu
+Suites: ${VERSION_CODENAME} ${VERSION_CODENAME}-updates ${VERSION_CODENAME}-backports
+Components: main universe
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+Types: deb
+URIs: https://security.ubuntu.com/ubuntu
+Suites: ${VERSION_CODENAME}-security
+Components: main universe
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+EOF
             sudo apt-get -o Acquire::Retries=2 update
-            if sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=2 install -y --no-install-recommends gnome-shell gnome-shell-extension-appindicator mutter-dev-bin xdotool xwayland xvfb dbus-x11 mesa-utils imagemagick python3-pil x11-utils pipewire wireplumber ptyxis libnotify-bin nautilus epiphany-browser gnome-control-center loupe gvfs budgie-wallpapers-resolute; then
-              installed=1
-              break
-            fi
-            echo "APT archive changed during GNOME devkit setup (attempt $attempt); resyncing"
-            sudo apt-get clean
-          done
-          test "$installed" -eq 1
+            candidate="$(apt-cache policy gnome-shell | awk '/Candidate:/ { print $2; exit }')"
+          fi
+          if [[ -z "$candidate" || "$candidate" == "(none)" ]]; then
+            apt-cache policy gnome-shell
+            echo "No signed Ubuntu GNOME package candidate is available." >&2
+            exit 1
+          fi
+          apt-cache policy gnome-shell
+          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=2 install -y --no-install-recommends gnome-shell gnome-shell-extension-appindicator mutter-dev-bin xdotool xwayland xvfb dbus-x11 mesa-utils imagemagick python3-pil x11-utils pipewire wireplumber ptyxis libnotify-bin nautilus epiphany-browser gnome-control-center loupe gvfs budgie-wallpapers-resolute
           gnome-shell --version
       - name: Install real Localzet applications for native system menu review
         run: |

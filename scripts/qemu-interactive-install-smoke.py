@@ -339,8 +339,9 @@ class Guest:
                     ["tesseract", str(path), "stdout", "-l", "eng"],
                     check=True, capture_output=True, text=True, timeout=30,
                 ).stdout.casefold()
+                # The foreground title is checked in its own enlarged crop below.
+                # Full-frame OCR can miss the centered title even when it is visible.
                 required = (
-                    "containers",
                     "localzet",
                     "localzet-candidate-visual-fixture",
                     "localzet-installed-rootless-fixture:ci",
@@ -381,6 +382,72 @@ class Guest:
                         f"title={title_ocr[:300]!r}; sidebar={sidebar_ocr[:500]!r}; full={ocr[:1200]!r}"
                     )
                 print("PASS: OCR confirms the actual populated rootless Containers window", flush=True)
+
+                # Exercise the installed native Wayland UI, not only its title.
+                # This fixed 1280x800 guest has a stable first-row and detail-toolbar
+                # layout; QMP clicks use normalized absolute coordinates.
+                self.click(round(600 / 1279 * 32767), round(260 / 799 * 32767))
+                time.sleep(2)
+                self.capture("containers-selected")
+                selected_path = self.screen.with_name(f"{self.screen.stem}-containers-selected.ppm")
+                selected_crop_path = selected_path.with_name(f"{selected_path.stem}-detail.png")
+                with Image.open(selected_path) as screenshot:
+                    screenshot.crop((230, 480, 1265, 690)).resize(
+                        (2070, 420), Image.Resampling.LANCZOS).save(selected_crop_path)
+                selected_ocr = subprocess.run(
+                    ["tesseract", str(selected_crop_path), "stdout", "-l", "eng", "--psm", "6"],
+                    check=True, capture_output=True, text=True, timeout=30,
+                ).stdout.casefold()
+                if ("localzet-candidate-visual-fixture" not in selected_ocr or
+                        "localzet-installed-rootless-fixture:ci" not in selected_ocr):
+                    raise RuntimeError(
+                        "Selecting the installed rootless fixture did not populate the detail pane: "
+                        + repr(selected_ocr[:500])
+                    )
+
+                # Metrics and logs must come from the selected, running Docker
+                # container. The log fixture emits one unique line and then stays
+                # alive, so the UI can fetch it without racing container exit.
+                self.click(round(297 / 1279 * 32767), round(541 / 799 * 32767))
+                metrics_ocr = ""
+                metrics_crop_path = selected_path.with_name(f"{selected_path.stem}-metrics.png")
+                for attempt in range(10):
+                    time.sleep(1)
+                    self.capture("containers-metrics")
+                    metrics_path = self.screen.with_name(f"{self.screen.stem}-containers-metrics.ppm")
+                    with Image.open(metrics_path) as screenshot:
+                        screenshot.crop((230, 480, 1265, 690)).resize(
+                            (2070, 420), Image.Resampling.LANCZOS).save(metrics_crop_path)
+                    metrics_ocr = subprocess.run(
+                        ["tesseract", str(metrics_crop_path), "stdout", "-l", "eng", "--psm", "6"],
+                        check=True, capture_output=True, text=True, timeout=30,
+                    ).stdout.casefold()
+                    if "cpu" in metrics_ocr and "%" in metrics_ocr:
+                        break
+                if "cpu" not in metrics_ocr or "%" not in metrics_ocr:
+                    raise RuntimeError("Installed Containers Metrics action returned no CPU snapshot: " +
+                                       repr(metrics_ocr[:500]))
+
+                self.click(round(391 / 1279 * 32767), round(541 / 799 * 32767))
+                logs_ocr = ""
+                logs_crop_path = selected_path.with_name(f"{selected_path.stem}-logs.png")
+                for attempt in range(10):
+                    time.sleep(1)
+                    self.capture("containers-logs")
+                    logs_path = self.screen.with_name(f"{self.screen.stem}-containers-logs.ppm")
+                    with Image.open(logs_path) as screenshot:
+                        screenshot.crop((230, 480, 1265, 690)).resize(
+                            (2070, 420), Image.Resampling.LANCZOS).save(logs_crop_path)
+                    logs_ocr = subprocess.run(
+                        ["tesseract", str(logs_crop_path), "stdout", "-l", "eng", "--psm", "6"],
+                        check=True, capture_output=True, text=True, timeout=30,
+                    ).stdout.casefold()
+                    if "localzet_log_fixture" in logs_ocr:
+                        break
+                if "localzet_log_fixture" not in logs_ocr:
+                    raise RuntimeError("Installed Containers Logs action did not show the live Docker log fixture: " +
+                                       repr(logs_ocr[:500]))
+                print("PASS: installed Containers row selection, live CPU metrics and Docker logs", flush=True)
                 self._containers_qmp_captured = True
             if b"LOCALZET_CANDIDATE_OFFICE_CAPTURE_READY" in lines and not getattr(self, "_office_qmp_captured", False):
                 self.wake_display()
@@ -1118,7 +1185,8 @@ try:
     assert change("start") == "rootless подтверждён"
     run("image", "inspect", tag)
     assert run("run", "--rm", "--network", "none", tag, "/bin/busybox", "echo", "PERSISTENCE_OK") == "PERSISTENCE_OK"
-    run("run", "-d", "--name", fixture_name, "--network", "none", tag, "/bin/busybox", "sleep", "600")
+    run("run", "-d", "--name", fixture_name, "--network", "none", tag,
+        "/bin/busybox", "sh", "-c", "echo LOCALZET_LOG_FIXTURE; sleep 600")
     assert fixture_name in run("ps", "--format", "{{.Names}}").splitlines()
     assert any(fixture_name in row.name for row in Engine().inventory())
     print("PASS: installed rootless fixture is visible for the Containers UI", flush=True)
