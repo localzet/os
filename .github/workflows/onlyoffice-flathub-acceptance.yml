@@ -47,9 +47,9 @@ jobs:
           test "$manifest_blob" = "$(python3 -c 'import json; print(json.load(open("config/upstream/onlyoffice-flathub.json"))["manifest"]["git_blob_sha"])')"
           test "$metainfo_blob" = "$(python3 -c 'import json; print(json.load(open("config/upstream/onlyoffice-flathub.json"))["manifest"]["metainfo_blob_sha"])')"
           mkdir -p out/office-flathub
-          printf '%s\\n' "$MANIFEST_COMMIT" > out/office-flathub/manifest-commit.txt
-          printf '%s\\n' "$manifest_blob" > out/office-flathub/manifest-blob.txt
-          printf '%s\\n' "$metainfo_blob" > out/office-flathub/metainfo-blob.txt
+          printf '%s\n' "$MANIFEST_COMMIT" > out/office-flathub/manifest-commit.txt
+          printf '%s\n' "$manifest_blob" > out/office-flathub/manifest-blob.txt
+          printf '%s\n' "$metainfo_blob" > out/office-flathub/metainfo-blob.txt
           python3 scripts/ci/audit-onlyoffice-flathub.py \
             config/upstream/onlyoffice-flathub.json \
             "$RUNNER_TEMP/onlyoffice-flathub-manifest/org.onlyoffice.desktopeditors.json" \
