@@ -76,6 +76,11 @@ def evidence_module():
     return module
 
 
+def compact_ocr_alnum(text: str) -> str:
+    """Normalize OCR separator loss without relaxing the required fixture token."""
+    return "".join(character for character in text.casefold() if character.isalnum())
+
+
 class Guest:
     def __init__(self, args, directory: Path, disk: Path, script: Path, label: str, live: bool, foreign: Path | None = None):
         self.serial = args.logs / f"{label}.serial.log"
@@ -435,6 +440,7 @@ class Guest:
 
                 self.click(round(391 / 1279 * 32767), round(541 / 799 * 32767))
                 logs_ocr = ""
+                normalized_logs_ocr = ""
                 logs_crop_path = selected_path.with_name(f"{selected_path.stem}-logs.png")
                 for attempt in range(10):
                     time.sleep(1)
@@ -447,9 +453,13 @@ class Guest:
                         ["tesseract", str(logs_crop_path), "stdout", "-l", "eng", "--psm", "6"],
                         check=True, capture_output=True, text=True, timeout=30,
                     ).stdout.casefold()
-                    if "localzet_log_fixture" in logs_ocr:
+                    # Tesseract rendered the visible underscores as spaces in
+                    # the real guest capture. Normalize separators only; keep
+                    # every letter of the unique fixture token mandatory.
+                    normalized_logs_ocr = compact_ocr_alnum(logs_ocr)
+                    if "localzetlogfixture" in normalized_logs_ocr:
                         break
-                if "localzet_log_fixture" not in logs_ocr:
+                if "localzetlogfixture" not in normalized_logs_ocr:
                     raise RuntimeError("Installed Containers Logs action did not show the live Docker log fixture: " +
                                        repr(logs_ocr[:500]))
                 print("PASS: installed Containers row selection, live CPU metrics and Docker logs", flush=True)
