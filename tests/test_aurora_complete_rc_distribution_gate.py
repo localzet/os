@@ -46,7 +46,8 @@ class AuroraCompleteRcDistributionGateTests(unittest.TestCase):
         self.assertIn('fields.get("Ref") == "app/org.telegram.desktop/x86_64/stable"', GATE)
         self.assertIn('re.fullmatch(r"[a-f0-9]{64}", commit)', GATE)
         self.assertIn("def safe_root_file", GATE)
-        self.assertIn("usr/share/localzet/telegram-review/app-commit", GATE)
+        self.assertIn('installed_review = root / "usr/share/localzet/telegram-review"', GATE)
+        self.assertIn('installed_commit = installed_review / "app-commit"', GATE)
         self.assertIn("var/lib/flatpak/exports/share/applications/org.telegram.desktop.desktop", GATE)
 
     def test_cached_netbird_debs_require_source_license_and_update_review(self):
