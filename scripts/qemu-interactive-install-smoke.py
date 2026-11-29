@@ -1769,9 +1769,10 @@ cmp /usr/share/doc/localzet-desktop/control-center.BUILD-COMMIT /usr/share/doc/l
             raise ValueError("Missing or duplicated office visual wait marker")
         script = script.replace(marker, "sleep 30\n" + marker)
     if executive_review:
-        script += r"""
-# Verify the native lock in the installed, authenticated Wayland session.
-# No unlock bypass, no fake login UI and no password entered on camera.
+        glass_script = r"""
+# Verify real compositor glass in the clean installed Wayland session before
+# opening application fixtures. This keeps the wallpaper-only optical probe
+# independent from application lifecycle and stale X11 surfaces.
 # Trace only this disposable optical probe so an early shell failure is actionable.
 set -x
 printf 'LOCALZET_GLASS_DIAG_STEP wallpaper-preflight\n'
@@ -1841,50 +1842,7 @@ restore_glass_wallpaper() {
     gsettings_user set org.gnome.desktop.background picture-uri-dark "file://$wallpaper"
 }
 trap restore_glass_wallpaper EXIT
-cleanup_started="$(date --iso-8601=seconds)"
-candidate_app_regex='(^|/)(nautilus|localzet-containers|localzet-settings|localzet-windows|localzet-connect|ptyxis|gnome-control-center|gnome-software|localzet-apps|localzet-ai-workspace|vlc|qbittorrent|onlyoffice-desktopeditors|DesktopEditors)([[:space:]]|$)'
-# Close the real ONLYOFFICE window as a user would before terminating any
-# remaining background process. SIGTERM against the native Qt process can
-# leave a stale X11 window actor, which correctly keeps wallpaper glass off.
-office_windows="$(xdotool search --onlyvisible --name 'Localzet-offline-review.docx' 2>/dev/null || true)"
-if [[ -n "$office_windows" ]]; then
-    while IFS= read -r window; do
-        [[ -n "$window" ]] || continue
-        xdotool windowactivate --sync "$window"
-        xdotool key --clearmodifiers alt+F4
-    done <<< "$office_windows"
-    for attempt in $(seq 1 30); do
-        if ! xdotool search --onlyvisible --name 'Localzet-offline-review.docx' >/dev/null 2>&1; then break; fi
-        sleep 1
-    done
-    if xdotool search --onlyvisible --name 'Localzet-offline-review.docx' >/dev/null 2>&1; then
-        printf 'LOCALZET_GLASS_DIAG_FAILURE office-window-did-not-close-cleanly\\n'
-        exit 1
-    fi
-fi
-# The comm name is limited to 15 bytes; use the full command line for the longer Localzet apps.
-candidate_units="$(runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
-    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
-    systemctl --user list-units --all --type=service --no-legend 'localzet-candidate-*' | awk '{print $1}')"
-if [[ -n "$candidate_units" ]]; then
-    while IFS= read -r unit; do
-        [[ -n "$unit" ]] || continue
-        runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
-            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
-            systemctl --user stop "$unit" >/dev/null 2>&1 || true
-    done <<< "$candidate_units"
-fi
-runuser -u localzet-test -- pkill -u "$uid" -f "$candidate_app_regex" 2>/dev/null || true
-for attempt in $(seq 1 30); do
-    if ! pgrep -u "$uid" -f "$candidate_app_regex" >/dev/null 2>&1; then break; fi
-    sleep 1
-done
-remaining_apps="$(pgrep -a -u "$uid" -f "$candidate_app_regex" || true)"
-if [[ -n "$remaining_apps" ]]; then
-    printf 'LOCALZET_GLASS_DIAG_FAILURE app-processes-remain-before-optical-test\n'
-    printf '%s\n' "$remaining_apps"
-    exit 1
-fi
+glass_started="$(date --iso-8601=seconds)"
 install -o root -g root -m 0644 "$glass_probe" "$wallpaper"
 gsettings_user set org.gnome.desktop.background picture-uri 'file:///usr/share/backgrounds/budgie/mt_shuksan_by_ezspain.jpg'
 gsettings_user set org.gnome.desktop.background picture-uri-dark 'file:///usr/share/backgrounds/budgie/mt_shuksan_by_ezspain.jpg'
@@ -1894,12 +1852,12 @@ gsettings_user set org.gnome.desktop.background picture-uri-dark "file://$wallpa
 test "$(gsettings_user get org.gnome.desktop.background picture-uri-dark)" = "'file://$wallpaper'"
 test "$(gsettings_user get org.gnome.desktop.background picture-options)" = "'zoom'"
 sleep 3
-# Require a fresh compositor transition after the test apps are closed. A stale
-# startup "effect active" log must not hide a leftover application window.
+# Require a fresh compositor transition in the clean session. A stale startup
+# log must not hide an unexpected application window.
 for attempt in $(seq 1 30); do
-    journal_after_cleanup="$(journalctl -b "_UID=$uid" --since "$cleanup_started" --no-pager -o cat)"
-    dock_state="$(grep -E 'Localzet Dock: (material=compositor|opaque fallback)' <<< "$journal_after_cleanup" | tail -n 1)"
-    panel_state="$(grep -E 'Localzet Glass: panel (background effect active|opaque fallback)' <<< "$journal_after_cleanup" | tail -n 1)"
+    journal_after_probe="$(journalctl -b "_UID=$uid" --since "$glass_started" --no-pager -o cat)"
+    dock_state="$(grep -E 'Localzet Dock: (material=compositor|opaque fallback)' <<< "$journal_after_probe" | tail -n 1)"
+    panel_state="$(grep -E 'Localzet Glass: panel (background effect active|opaque fallback)' <<< "$journal_after_probe" | tail -n 1)"
     if [[ "$dock_state" == *'material=compositor'* && "$panel_state" == *'background effect active'* ]]; then break; fi
     sleep 1
 done
@@ -1967,18 +1925,22 @@ set +x
 sleep 3
 restore_glass_wallpaper
 trap - EXIT
-# A mapped application window must disable the panel's wallpaper-only blur.
+# A mapped application window must disable BOTH dock and panel wallpaper-only blur.
 launch_app_x11 localzet-candidate-panel-window /usr/bin/nautilus \
     /usr/bin/nautilus --new-window "$home"
 for attempt in $(seq 1 20); do
     journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
-    if grep -Fq "Localzet Glass: panel opaque fallback reason=visible-windows:" <<< "$journal"; then break; fi
+    dock_opaque_state="$(grep -F 'Localzet Dock: opaque fallback reason=visible-windows:' <<< "$journal" | tail -n 1)"
+    panel_opaque_state="$(grep -F 'Localzet Glass: panel opaque fallback reason=visible-windows:' <<< "$journal" | tail -n 1)"
+    if [[ -n "$dock_opaque_state" && -n "$panel_opaque_state" ]]; then break; fi
     sleep 1
 done
-if ! grep -Fq "Localzet Glass: panel opaque fallback reason=visible-windows:" <<< "$journal"; then
-    printf 'LOCALZET_GLASS_DIAG_FAILURE panel-blur-remained-over-application-window\n'
-    diagnostics="$(grep -E 'Localzet Glass: panel|Localzet Glass: wallpaper' <<< "$journal" | tail -n 30 || true)"
-    while IFS= read -r line; do printf 'LOCALZET_GLASS_DIAG %s\n' "${line:0:240}"; done <<< "$diagnostics"
+if [[ -z "$dock_opaque_state" || -z "$panel_opaque_state" ]]; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE dock-or-panel-blur-remained-over-application-window\n'
+    printf 'LOCALZET_GLASS_DIAG_DOCK %s\n' "\${dock_opaque_state:-missing}"
+    printf 'LOCALZET_GLASS_DIAG_PANEL %s\n' "\${panel_opaque_state:-missing}"
+    diagnostics="$(grep -E 'Localzet Dock:|Localzet Glass: panel|Localzet Glass: wallpaper' <<< "$journal" | tail -n 30 || true)"
+    while IFS= read -r line; do printf 'LOCALZET_GLASS_DIAG %s\n' "\${line:0:240}"; done <<< "$diagnostics"
     exit 1
 fi
 printf '\nLOCALZET_CANDIDATE_PANEL_OPAQUE_WITH_WINDOW\n'
@@ -1986,16 +1948,23 @@ runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" nautilus --quit || true
 for attempt in $(seq 1 20); do
     journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
-    if grep -Fq "Localzet Glass: panel background effect restored" <<< "$journal"; then break; fi
+    dock_restored_state="$(grep -F 'Localzet Dock: material=compositor' <<< "$journal" | tail -n 1)"
+    panel_restored_state="$(grep -F 'Localzet Glass: panel background effect restored' <<< "$journal" | tail -n 1)"
+    if [[ -n "$dock_restored_state" && -n "$panel_restored_state" ]]; then break; fi
     sleep 1
 done
-if ! grep -Fq "Localzet Glass: panel background effect restored" <<< "$journal"; then
-    printf 'LOCALZET_GLASS_DIAG_FAILURE panel-blur-did-not-restore-after-window-close\n'
-    diagnostics="$(grep -E 'Localzet Glass: panel' <<< "$journal" | tail -n 30 || true)"
-    while IFS= read -r line; do printf 'LOCALZET_GLASS_DIAG %s\n' "${line:0:240}"; done <<< "$diagnostics"
+if [[ -z "$dock_restored_state" || -z "$panel_restored_state" ]]; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE dock-or-panel-blur-did-not-restore-after-window-close\n'
+    printf 'LOCALZET_GLASS_DIAG_DOCK %s\n' "\${dock_restored_state:-missing}"
+    printf 'LOCALZET_GLASS_DIAG_PANEL %s\n' "\${panel_restored_state:-missing}"
+    diagnostics="$(grep -E 'Localzet Dock:|Localzet Glass: panel' <<< "$journal" | tail -n 30 || true)"
+    while IFS= read -r line; do printf 'LOCALZET_GLASS_DIAG %s\n' "\${line:0:240}"; done <<< "$diagnostics"
     exit 1
 fi
 printf '\nLOCALZET_CANDIDATE_PANEL_RESTORED\n'
+"""
+        lock_script = r"""# Verify the native lock in the installed, authenticated Wayland session.
+# No unlock bypass, no fake login UI and no password entered on camera.
 loginctl lock-session "$session"
 for attempt in $(seq 1 30); do
     [[ "$(loginctl show-session "$session" -p LockedHint --value)" == yes ]] && break
@@ -2019,8 +1988,12 @@ printf '\nLOCALZET_CANDIDATE_LOCKED\n'
 # Keep the validation session alive for the host to wake the display.
 sleep 25
 [[ "$(loginctl show-session "$session" -p LockedHint --value)" == yes ]]
-printf '\nLOCALZET_CANDIDATE_STILL_LOCKED\n'
-"""
+printf '\nLOCALZET_CANDIDATE_STILL_LOCKED\n'"""
+        marker = 'test -s "$home/.local/share/org.gnome.Ptyxis/palettes/aurora.palette"'
+        if script.count(marker) != 1:
+            raise ValueError("Missing or duplicated clean-session glass insertion marker")
+        script = script.replace(marker, glass_script + marker)
+        script += lock_script
     return script
 
 
