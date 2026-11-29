@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 from localzet.containers import Deployment, deployment_args, compose_document, Engine, EngineError, parse_inventory, parse_stacks, parse_resources
@@ -652,3 +653,17 @@ class ContainersTests(unittest.TestCase):
                 ("setuid", tarfile.REGTYPE, 0o4755)):
             with self.assertRaises(EngineError):
                 normalize_volume_archive(archive(name, kind, mode), io.BytesIO())
+    def test_populated_engine_capture_uses_default_aurora_dark_theme(self):
+        script = (Path(__file__).resolve().parents[1] / "scripts/ci/containers-engine-smoke.sh").read_text()
+        self.assertIn("ADW_DEBUG_COLOR_SCHEME=prefer-dark", script)
+        self.assertIn('out/populated-containers.png', script)
+        self.assertIn("p{700,600}", script)
+        self.assertIn("Expected populated Containers to use Aurora dark surfaces", script)
+
+    def test_installed_container_ui_stays_open_for_live_metrics_and_logs(self):
+        script = (Path(__file__).resolve().parents[1] / "scripts/qemu-interactive-install-smoke.py").read_text()
+        marker = "cat > /run/localzet-candidate-check/containers-window.sh <<'CONTAINERSWINDOW'"
+        block = script.split(marker, 1)[1].split("\nCONTAINERSWINDOW", 1)[0]
+        self.assertIn("LOCALZET_CANDIDATE_CONTAINERS_CAPTURE_READY", block)
+        self.assertIn("sleep 60", block)
+        self.assertIn("Installed Containers Logs action did not show the live Docker log fixture", script)

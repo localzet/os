@@ -17,12 +17,25 @@ class AuroraCompleteRcTriggerTests(unittest.TestCase):
             "github.ref == 'refs/heads/integration/aurora-professional-candidate'",
             WORKFLOW,
         )
+        self.assertIn("cancel-in-progress: true", WORKFLOW)
         self.assertEqual(WORKFLOW.count("github.event_name == 'push'"), 4)
-        self.assertEqual(WORKFLOW.count("LOCALZET_EXPERIMENTAL_TELEGRAM=1 LOCALZET_EXPERIMENTAL_NETWORK=1"), 1)
-        self.assertIn("--expect-preloaded-telegram --expect-network-preload", WORKFLOW)
+        self.assertEqual(WORKFLOW.count("LOCALZET_EXPERIMENTAL_TELEGRAM=1"), 1)
+        self.assertNotIn("LOCALZET_EXPERIMENTAL_NETWORK=1", WORKFLOW)
+        self.assertNotIn("LOCALZET_EXPERIMENTAL_ONLYOFFICE=1", WORKFLOW)
+        self.assertEqual(
+            WORKFLOW.count('|| "$GITHUB_REF_NAME" == integration/aurora-professional-candidate ]]'),
+            3,
+        )
+        self.assertIn("preload=(--expect-preloaded-telegram)", WORKFLOW)
+        self.assertNotIn("--expect-network-preload", WORKFLOW)
         self.assertIn("--expect-archive-profile complete", WORKFLOW)
-        self.assertIn("--expect-office --expect-executive-review", WORKFLOW)
+        self.assertIn("--expect-containers --expect-executive-review", WORKFLOW)
+        self.assertNotIn("--expect-office", WORKFLOW)
         self.assertIn("--expect-foreign-disk", WORKFLOW)
+        self.assertEqual(
+            WORKFLOW.count("github.head_ref == 'design/aurora-glass-installed-acceptance' && github.base_ref == 'integration/aurora-professional-candidate'"),
+            3,
+        )
 
     def test_candidate_pull_request_uses_same_complete_preloads(self):
         self.assertIn("github.base_ref == 'integration/aurora-professional-candidate'", WORKFLOW)

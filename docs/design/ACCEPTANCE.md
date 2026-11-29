@@ -22,15 +22,28 @@ readiness. See [physical-test rework](../PHYSICAL-TEST-REWORK.md).
 
 ## Current distribution boundary
 
-- The native ONLYOFFICE DEB \`10.0.0-169\` and UserNet Linux DEB are
-  engineering-only. Do not bundle either in a redistributable ISO until the
-  exact corresponding-source/build mapping, license/copyright notices and
+- The native ONLYOFFICE DEB \`10.0.0-169\` remains engineering-only until
+  its exact corresponding-source/build mapping, license/copyright notices and
   supported update channel are independently reviewed.
+- The UserNet Linux DEB remains engineering-only. Its pinned source build and
+  disposable installed-client smoke are verified, but the built \`FlClashCore\`
+  links \`github.com/rasky/go-lzo\` under GPL-2.0-only while UserNet is
+  GPL-3.0-only. Do not redistribute the combined binary without an explicit
+  upstream exception or a GPL-3.0-compatible replacement. The remaining
+  Flutter/Dart notices also require manual review; see
+  [the UserNet source/license audit](https://github.com/localzet/os/pull/171).
 - ONLYOFFICE is offered separately through the signed Flathub remote after
   explicit user consent. The ISO contains the catalog entry, not the Flatpak
   payload. The current upstream manifest grants host-filesystem and network
   access; this must remain visible to the user. After installation, editing is
   local and can work offline.
+- The default Complete ISO does not bundle the native ONLYOFFICE DEB,
+  UserNet DEB or NetBird DEB cache. ONLYOFFICE is installed from signed
+  Flathub after explicit consent; NetBird and UserNet are on-demand upstream
+  downloads requiring administrator authentication. Their binaries and
+  updates remain subject to the source, license and update reviews above.
+  UserNet's current GPL-2.0-only dependency conflict is unresolved; its client
+  and proxy integration are experimental, and Proxy Only is not enforced.
 - The profile planner remains read-only. A required application offer does not
   imply that its binary is preinstalled or that the profile is install-ready.
 - The original approved PNG reference is still absent from the repository and

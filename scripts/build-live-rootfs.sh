@@ -15,6 +15,13 @@ for tool in mmdebstrap dpkg-deb chroot systemctl; do
 done
 keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
 [[ -r "$keyring" ]] || { echo "Missing Ubuntu archive keyring" >&2; exit 2; }
+# The hosted runner's Azure mirror is reachable from its build network; APT
+# still verifies every signed Release/InRelease with the Ubuntu archive key.
+ubuntu_mirror="${LOCALZET_UBUNTU_MIRROR:-http://azure.archive.ubuntu.com/ubuntu}"
+case "$ubuntu_mirror" in
+    http://archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|http://azure.archive.ubuntu.com/ubuntu|https://azure.archive.ubuntu.com/ubuntu) ;;
+    *) echo "Unsupported Ubuntu archive mirror: $ubuntu_mirror" >&2; exit 2 ;;
+esac
 build="$(mktemp -d)"
 trap 'rm -rf -- "$build"' EXIT
 export LOCALZET_REPO="$repo"
@@ -81,14 +88,32 @@ if [[ "${LOCALZET_INSTALL_TEST:-0}" == 1 || "${LOCALZET_INSTALLER:-0}" == 1 ]]; 
     export LOCALZET_INSTALL_TEST LOCALZET_INSTALLER
     packages+=",parted,dosfstools,e2fsprogs,squashfs-tools,grub-efi-amd64-bin,grub2-common,sudo"
 fi
+if [[ "${LOCALZET_CI_GUI_TEST:-0}" == 1 ]]; then
+    [[ "${LOCALZET_DISPOSABLE_VM:-0}" == 1 && ( "${LOCALZET_INSTALLER:-0}" == 1 || "${LOCALZET_INSTALL_TEST:-0}" == 1 ) ]] || {
+        echo "CI GUI inspection tools require a disposable installer test image" >&2
+        exit 2
+    }
+    packages+=",x11-utils,xdotool,imagemagick"
+fi
 if [[ "${LOCALZET_WINDOWS:-0}" == 1 ]]; then
     packages+=",wine,wine64,fonts-wine"
 fi
 mmdebstrap --mode=root --variant=apt --format=directory --architectures=amd64 \
-    --keyring="$keyring" --include="$packages" \
+    --keyring="$keyring" --aptopt=Acquire::Retries=8 \
+    --aptopt=Acquire::http::Pipeline-Depth=0 --aptopt=Acquire::https::Pipeline-Depth=0 \
+    --include="$packages" \
     --customize-hook='bash "$LOCALZET_REPO/packaging/live/customize-rootfs.sh" "$1"' \
     resolute "$root" \
-    "deb https://archive.ubuntu.com/ubuntu resolute main restricted universe multiverse" \
-    "deb https://archive.ubuntu.com/ubuntu resolute-updates main restricted universe multiverse" \
-    "deb https://security.ubuntu.com/ubuntu resolute-security main restricted universe multiverse"
+    "deb $ubuntu_mirror resolute main restricted universe multiverse" \
+    "deb $ubuntu_mirror resolute-updates main restricted universe multiverse" \
+    "deb $ubuntu_mirror resolute-security main restricted universe multiverse"
+# The customize hook restores canonical Ubuntu sources before the image can
+# be assembled. Assert that no build-only mirror is shipped to the guest.
+test -s "$root/etc/apt/sources.list.d/ubuntu.sources"
+grep -Fq 'https://archive.ubuntu.com/ubuntu' "$root/etc/apt/sources.list.d/ubuntu.sources"
+grep -Fq 'https://security.ubuntu.com/ubuntu' "$root/etc/apt/sources.list.d/ubuntu.sources"
+if grep -R -n -F 'azure.archive.ubuntu.com' "$root/etc/apt"; then
+    echo "Build-only Azure mirror leaked into installed APT sources" >&2
+    exit 2
+fi
 echo "Prepared Live rootfs: $root"

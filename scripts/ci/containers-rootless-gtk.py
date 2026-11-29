@@ -21,7 +21,10 @@ app = create_application()
 errors = []
 deadline = time.monotonic() + 90
 phase = 0
-cid = next(row.id for row in engine.inventory() if row.name == "localzet-rootless-ci")
+pointer_click_sent = False
+fixture = next(row for row in engine.inventory() if row.name == "localzet-rootless-ci")
+cid = fixture.id
+fixture_name = fixture.name
 
 
 def state():
@@ -44,6 +47,75 @@ def capture(label):
     subprocess.run(["import", "-window", windows[0], str(out / (label + ".png"))],
                    check=True, timeout=10)
 
+
+def click_first_container_row():
+    windows = subprocess.check_output(
+        ["xdotool", "search", "--onlyvisible", "--name", "Localzet Containers"],
+        text=True).splitlines()
+    assert len(windows) == 1, f"Expected one Containers window, got {windows}"
+    window = windows[0]
+    geometry = subprocess.check_output(
+        ["xdotool", "getwindowgeometry", "--shell", window], text=True)
+    origin = dict(line.split("=", 1) for line in geometry.splitlines() if "=" in line)
+    capture("rootless-before-pointer")
+
+    def rect(widget):
+        bounds = widget.compute_bounds(app.window)
+        if isinstance(bounds, tuple):
+            ok, bounds = bounds
+            assert ok, f"Could not map {type(widget).__name__} to the application window"
+        x = bounds.get_x() if hasattr(bounds, "get_x") else bounds.origin.x
+        y = bounds.get_y() if hasattr(bounds, "get_y") else bounds.origin.y
+        width = bounds.get_width() if hasattr(bounds, "get_width") else bounds.size.width
+        height = bounds.get_height() if hasattr(bounds, "get_height") else bounds.size.height
+        return float(x), float(y), float(width), float(height)
+
+    def walk(widget):
+        yield widget
+        child = widget.get_first_child()
+        while child is not None:
+            yield from walk(child)
+            child = child.get_next_sibling()
+
+    # GtkColumnViewRowWidget can report a zero-width allocation under Xvfb
+    # even while its actual cell label is visible. Locate the real mapped
+    # fixture cell and click it; never synthesize selection through the model.
+    context = GLib.MainContext.default()
+    deadline = time.monotonic() + 8
+    cell_rect = None
+    labels = []
+    while time.monotonic() < deadline:
+        while context.pending():
+            context.iteration(False)
+        labels = []
+        for widget in walk(app.table):
+            if not isinstance(widget, Gtk.Label) or not widget.get_mapped():
+                continue
+            label = widget.get_label()
+            bounds = rect(widget)
+            labels.append((label, bounds))
+            if label == fixture_name and bounds[2] >= 8 and bounds[3] >= 8:
+                cell_rect = bounds
+                break
+        if cell_rect is not None:
+            break
+        app.table.queue_allocate()
+        time.sleep(0.05)
+    if cell_rect is None:
+        raise AssertionError(
+            f"Visible rootless fixture cell was not allocated; "
+            f"table={rect(app.table)} labels={labels!r}"
+        )
+    x0, y0, width, height = cell_rect
+    x = int(origin["X"]) + round(x0 + width / 2)
+    y = int(origin["Y"]) + round(y0 + height / 2)
+    print(f"GTK fixture-cell pointer click=({x},{y}) rect={cell_rect}", flush=True)
+    subprocess.run(["xdotool", "windowfocus", "--sync", window], check=True, timeout=5)
+    subprocess.run(["xdotool", "mousemove", "--sync", str(x), str(y),
+                    "click", "--clearmodifiers", "1"], check=True, timeout=5)
+    pointer = subprocess.check_output(["xdotool", "getmouselocation", "--shell"], text=True)
+    (out / "rootless-pointer-location.txt").write_text(pointer)
+    capture("rootless-after-pointer")
 
 def click_response(dialog, label):
     # Activate the actual dialog button, not a synthetic response signal.
@@ -75,8 +147,21 @@ def advance():
         if phase == 0:
             app.engine_chosen(None, "rootless")
         elif phase == 1:
+            global pointer_click_sent
             assert not app.rootful and not app.last_error
-            select_fixture()
+            if not pointer_click_sent:
+                # This disposable rootless daemon contains only the fixture.
+                # Keep the filter empty: Gtk.SearchEntry's debounced search-changed
+                # signal can re-render after the pointer click and clear selection.
+                assert app.search.get_text() == ""
+                assert app.store.get_n_items() == 1, app.store.get_n_items()
+                click_first_container_row()
+                pointer_click_sent = True
+                return GLib.SOURCE_CONTINUE
+            assert app.selected() is not None and app.selected().id == cid, (
+                "A real pointer click did not select the rootless container row"
+            )
+            assert app.detail.get_label().startswith("localzet-rootless-ci"), app.detail.get_label()
             assert state() == "exited" and app.start_button.get_sensitive()
             app.start_button.emit("clicked")
         elif phase == 2:

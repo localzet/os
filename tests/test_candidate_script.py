@@ -12,12 +12,88 @@ spec.loader.exec_module(module)
 
 
 class CandidateScriptTests(unittest.TestCase):
+    def test_shell_geometry_receipts_accept_csv_and_legacy_whitespace(self):
+        marker = b"LOCALZET_CANDIDATE_GLASS_BUTTON"
+        self.assertEqual(
+            module.parse_serial_geometry(marker + b" 486,746,38,40", marker),
+            (486, 746, 38, 40),
+        )
+        self.assertEqual(
+            module.parse_serial_geometry(marker + b" 486 746 38 40", marker),
+            (486, 746, 38, 40),
+        )
+        for malformed in (
+            marker + b" 486,746,38",
+            marker + b" 486,746,38,forty",
+            b"OTHER_MARKER 486,746,38,40",
+        ):
+            with self.subTest(receipt=malformed), self.assertRaises(ValueError):
+                module.parse_serial_geometry(malformed, marker)
+
+    def test_installed_glass_optical_region_samples_blank_launcher_strip(self):
+        self.assertEqual(
+            module.installed_glass_optical_region(340, 240, 600, 496),
+            (635, 665, 695, 725),
+        )
+        with self.assertRaises(RuntimeError):
+            module.installed_glass_optical_region(0, 0, 400, 300)
+
+    def test_live_rootfs_retries_transient_archive_transport_failures_without_relaxing_auth(self):
+        source = (ROOT / "scripts/build-live-rootfs.sh").read_text()
+        self.assertIn("--aptopt=Acquire::Retries=8", source)
+        self.assertIn("--aptopt=Acquire::http::Pipeline-Depth=0", source)
+        self.assertIn('--keyring="$keyring"', source)
+        self.assertNotIn("--allow-unauthenticated", source)
+
+    def test_build_mirror_never_leaks_into_installed_sources(self):
+        rootfs = (ROOT / "scripts/build-live-rootfs.sh").read_text()
+        customize = (ROOT / "packaging/live/customize-rootfs.sh").read_text()
+        self.assertIn("http://azure.archive.ubuntu.com/ubuntu", rootfs)
+        self.assertIn("Acquire::http::Pipeline-Depth=0", rootfs)
+        self.assertIn("URIs: https://archive.ubuntu.com/ubuntu", customize)
+        self.assertIn("URIs: https://security.ubuntu.com/ubuntu", customize)
+        self.assertIn("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg", customize)
+        self.assertIn("azure.archive.ubuntu.com", customize)
+        policy = customize.index("# The build VM may use the runner's Azure mirror")
+        self.assertGreater(policy, customize.index("install-onlyoffice-rootfs.sh"))
+        self.assertGreater(policy, customize.index("install-network-rootfs.sh"))
+        self.assertGreater(policy, customize.index("install-telegram-rootfs.sh"))
+        self.assertNotIn("--allow-unauthenticated", rootfs + customize)
+
+    def test_log_fixture_ocr_normalizes_only_separators(self):
+        self.assertEqual(
+            module.compact_ocr_alnum("localzet log fixture"),
+            "localzetlogfixture",
+        )
+        self.assertEqual(
+            module.compact_ocr_alnum("LOCALZET_LOG_FIXTURE"),
+            "localzetlogfixture",
+        )
     def test_full_candidate_assertions_are_present(self):
         script = module.installed_script("complete", True, True, True, True)
         for marker in ("installed Executive Files window was active over a populated user fixture", "LOCALZET_CANDIDATE_FILES_CAPTURE_READY",
                        "LOCALZET_CANDIDATE_STILL_LOCKED", "LOCALZET_CANDIDATE_OFFICE_PNG",
                        "installed native ONLYOFFICE launched", "Localzet-offline-review.docx", "Fixture heading ink"):
             self.assertIn(marker, script)
+        subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+
+    def test_installed_glass_probe_backs_up_wallpaper_before_overwrite(self):
+        script = module.installed_script("complete", True, True, True, True)
+        backup = 'wallpaper_backup=/run/localzet-candidate-check/executive-dusk.original'
+        copy = 'cp -- "$wallpaper" "$wallpaper_backup"'
+        verify = 'test -s "$wallpaper_backup"'
+        self.assertIn(backup + "\n" + copy + "\n" + verify, script)
+        self.assertNotIn(backup + "cp --", script)
+        self.assertLess(script.index(copy), script.index("trap restore_glass_wallpaper EXIT"))
+        self.assertIn('glass_started="$(date --iso-8601=seconds)"', script)
+        self.assertIn('journal_after_probe="$(journalctl -b "_UID=$uid" --since "$glass_started"', script)
+        self.assertIn('process_name="${process_name##*/}"', script)
+        self.assertLess(script.index("LOCALZET_GLASS_DIAG_STEP wallpaper-preflight"), script.index("launch_app ptyxis"))
+        self.assertLess(script.index("LOCALZET_CANDIDATE_PANEL_RESTORED"), script.index("launch_app ptyxis"))
+        self.assertLess(script.index("launch_app ptyxis"), script.index("loginctl lock-session"))
+        self.assertNotIn("candidate_app_regex", script)
+        self.assertNotIn('pkill -u "$uid"', script)
+        self.assertNotIn('pkill -u "$uid" -x "$app"', script)
         subprocess.run(["bash", "-n"], input=script, text=True, check=True)
 
     def test_installed_files_has_a_separate_real_screen_capture(self):
@@ -43,12 +119,31 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertIn('path = self.screen.with_name(f"{self.screen.stem}-files.png")', source)
         self.assertIn('files_screen = installed.screen.with_name(f"{installed.screen.stem}-files.png")', source)
         self.assertIn("Installed Files window evidence", source)
+        self.assertIn('timeout 2 xdotool click --clearmodifiers 1 || continue', source)
 
     def test_minimal_candidate_is_unchanged(self):
         script = module.installed_script()
         self.assertNotIn("installed Executive Files window was active", script)
         self.assertNotIn("LOCALZET_CANDIDATE_OFFICE_GEOMETRY", script)
         subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+
+    def test_interactive_installer_image_has_x11_window_inspection_tools(self):
+        source = (ROOT / "scripts/build-live-rootfs.sh").read_text()
+        installer_block = source.split('if [[ "${LOCALZET_INSTALL_TEST:-0}" == 1 || "${LOCALZET_INSTALLER:-0}" == 1 ]]; then', 1)[1].split("\nfi", 1)[0]
+        self.assertNotIn("x11-utils", installer_block)
+        self.assertIn('if [[ "${LOCALZET_CI_GUI_TEST:-0}" == 1 ]]; then', source)
+        self.assertIn('packages+=",x11-utils,xdotool,imagemagick"', source)
+        workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text()
+        build_line = next(line for line in workflow.splitlines() if "bash scripts/build-live-rootfs.sh" in line)
+        self.assertIn("LOCALZET_CI_GUI_TEST=1", build_line)
+        interactive = (ROOT / ".github/workflows/interactive-install-candidate.yml").read_text()
+        interactive_build = next(line for line in interactive.splitlines() if "bash scripts/build-live-rootfs.sh" in line)
+        self.assertIn("LOCALZET_CI_GUI_TEST=1", interactive_build)
+        # The installed Files acceptance script uses xprop and xwininfo to
+        # verify a real Nautilus drawable, so its disposable guest must provide them.
+        script = module.installed_script("complete", native_files=True)
+        self.assertIn("xprop", script)
+        self.assertIn("xwininfo", script)
 
     def test_office_diagnostics_are_explicit(self):
         normal = module.installed_script("complete", True, True, True, True)
@@ -243,6 +338,8 @@ class CandidateScriptTests(unittest.TestCase):
     def test_interactive_files_capture_has_ocr_dependency(self):
         workflow = (ROOT / ".github/workflows/interactive-install-candidate.yml").read_text()
         self.assertIn("python3-pil tesseract-ocr", workflow)
+        control_center = (ROOT / ".github/workflows/control-center-package.yml").read_text()
+        self.assertIn("gcc-mingw-w64-x86-64 python3-pil", control_center)
         qemu = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
         self.assertIn('["tesseract", str(path), "stdout", "-l", "eng"]', qemu)
 
@@ -281,6 +378,11 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertIn('self.capture("containers-installed")', source)
         self.assertIn("Installed Containers full-screen evidence", source)
         self.assertIn('["tesseract", str(path), "stdout", "-l", "eng"]', source)
+        self.assertIn('title_path = path.with_name', source)
+        self.assertIn('sidebar_path = path.with_name', source)
+        self.assertIn('Image.Resampling.LANCZOS', source)
+        self.assertIn('"localzet os"', source)
+        self.assertIn('"compose" not in sidebar_ocr', source)
         self.assertIn('"localzet-installed-rootless-fixture:ci"', source)
         self.assertIn("containers_screen.read_bytes() == office_screen.read_bytes()", source)
         self.assertNotIn('installed.capture("containers-installed")', source)
@@ -294,10 +396,68 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertLess(rootless_test, app_start)
         self.assertIn('if pgrep -u localzet-test -f "$pattern" >/dev/null; then return 0; fi', script[:app_start])
         self.assertIn("org.freedesktop.Application.Activate", script[app_start:])
+        self.assertIn("localzet-candidate-localzet-hardware-manager.service", script)
+        self.assertIn("localzet-candidate-localzet-connect.service", script)
+        self.assertIn("localzet-candidate-onlyoffice-desktopeditors.service", script)
+        self.assertIn("modprobe qemu_fw_cfg", source)
+        self.assertLess(source.index("modprobe qemu_fw_cfg"), source.index("glass_probe="))
 
+
+
+    def test_rootless_gtk_pointer_uses_the_mapped_fixture_cell_without_search_debounce(self):
+        gtk = (ROOT / "scripts/ci/containers-rootless-gtk.py").read_text()
+        for marker in (
+            "fixture_name = fixture.name",
+            "isinstance(widget, Gtk.Label)",
+            "label == fixture_name",
+            "app.table.queue_allocate()",
+            "GTK fixture-cell pointer click=",
+            "xdotool",
+            'assert app.search.get_text() == ""',
+            "app.store.get_n_items() == 1",
+        ):
+            self.assertIn(marker, gtk)
+        phase_one = gtk.split("elif phase == 1:", 1)[1].split("elif phase == 2:", 1)[0]
+        self.assertNotIn('app.search.set_text("localzet-rootless-ci")', phase_one)
 
     def test_visual_evidence_branch_runs_the_unified_complete_candidate(self):
         workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text()
         self.assertGreaterEqual(workflow.count("github.head_ref == 'fix/aurora-complete-visual-evidence'"), 3)
         self.assertIn("github.base_ref == 'integration/aurora-professional-candidate'", workflow)
+        self.assertIn("github.head_ref == 'design/aurora-glass-installed-acceptance'", workflow)
+    def test_installed_glass_runs_before_app_windows_and_lock_remains_after_wine(self):
+        script = module.installed_script("complete", True, True, True, True)
+        glass = script.index("LOCALZET_GLASS_DIAG_STEP wallpaper-preflight")
+        first_app = script.index("launch_app ptyxis")
+        panel_restored = script.index("LOCALZET_CANDIDATE_PANEL_RESTORED")
+        wine_ready = script.index("LOCALZET_CANDIDATE_WINE_READY")
+        lock = script.index('loginctl lock-session "$session"')
+        self.assertLess(glass, first_app)
+        self.assertLess(panel_restored, first_app)
+        self.assertLess(first_app, wine_ready)
+        self.assertLess(wine_ready, lock)
+        self.assertNotIn("candidate_app_regex", script)
+        self.assertNotIn("xdotool key --clearmodifiers alt+F4", script)
+        subprocess.run(["bash", "-n"], input=script, text=True, check=True)
 
+
+
+    def test_installed_glass_transition_polls_tolerate_missing_events(self):
+        script = module.installed_script("complete", True, True, True, True)
+        expected = (
+            "dock_state=\"$(grep -E 'Localzet Dock: (material=compositor|opaque fallback)' <<< \"$journal_after_probe\" | tail -n 1 || true)\"",
+            "panel_state=\"$(grep -E 'Localzet Glass: panel (background effect active|opaque fallback)' <<< \"$journal_after_probe\" | tail -n 1 || true)\"",
+            "dock_opaque_state=\"$(grep -F 'Localzet Dock: opaque fallback reason=visible-windows:' <<< \"$journal\" | tail -n 1 || true)\"",
+            "panel_opaque_state=\"$(grep -F 'Localzet Glass: panel opaque fallback reason=visible-windows:' <<< \"$journal\" | tail -n 1 || true)\"",
+            "dock_restored_state=\"$(grep -F 'Localzet Dock: material=compositor' <<< \"$journal\" | tail -n 1 || true)\"",
+            "panel_restored_state=\"$(grep -F 'Localzet Glass: panel background effect restored' <<< \"$journal\" | tail -n 1 || true)\"",
+        )
+        for assignment in expected:
+            with self.subTest(assignment=assignment):
+                self.assertIn(assignment, script)
+        # Missing transition events must still fail after the bounded retry,
+        # not immediately on grep's expected no-match exit status.
+        self.assertIn('if [[ -z "$dock_opaque_state" || -z "$panel_opaque_state" ]]; then', script)
+        self.assertIn('if [[ -z "$dock_restored_state" || -z "$panel_restored_state" ]]; then', script)
+        self.assertIn('if ! grep -Fq "Localzet Glass: opaque fallback launcher reason=high-contrast"', script)
+        subprocess.run(["bash", "-n"], input=script, text=True, check=True)

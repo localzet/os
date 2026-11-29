@@ -54,6 +54,12 @@ def ensure_ci_kvm_access(device: Path = Path("/dev/kvm")) -> bool:
     print("KVM remains unavailable after ACL refresh; this guest will use TCG", flush=True)
     return False
 LOCK_RECHECK = b"LOCALZET_CANDIDATE_STILL_LOCKED"
+GLASS_BASE_READY = b"LOCALZET_CANDIDATE_GLASS_BASE_READY"
+GLASS_READY = b"LOCALZET_CANDIDATE_GLASS_CAPTURE_READY"
+GLASS_HIGH_CONTRAST_READY = b"LOCALZET_CANDIDATE_GLASS_HIGH_CONTRAST_READY"
+GLASS_RESTORED = b"LOCALZET_CANDIDATE_GLASS_RESTORED"
+PANEL_OPAQUE_READY = b"LOCALZET_CANDIDATE_PANEL_OPAQUE_WITH_WINDOW"
+PANEL_RESTORED = b"LOCALZET_CANDIDATE_PANEL_RESTORED"
 
 
 def foreign_fixture_module():
@@ -68,6 +74,39 @@ def evidence_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def parse_serial_geometry(line: bytes, marker: bytes) -> tuple[int, int, int, int]:
+    """Parse a Shell geometry receipt in either legacy whitespace or CSV form."""
+    prefix = marker + b" "
+    if not line.startswith(prefix):
+        raise ValueError("Geometry receipt has an unexpected marker")
+    payload = line[len(prefix):].strip()
+    parts = [part.strip() for part in payload.split(b",")] if b"," in payload else payload.split()
+    if len(parts) != 4:
+        raise ValueError("Geometry receipt must contain exactly four coordinates")
+    try:
+        return tuple(int(part) for part in parts)
+    except ValueError as error:
+        raise ValueError("Geometry receipt contains a non-integer coordinate") from error
+
+def installed_glass_optical_region(x: int, y: int, width: int, height: int) -> tuple[int, int, int, int]:
+    """Sample a quiet launcher strip, excluding app icons and text from the blur metric."""
+    size = min(60, width // 10, height // 8)
+    if size < 48:
+        raise RuntimeError("Installed launcher is too small for the glass optical patch")
+    left = x + round(width * 0.492)
+    top = y + round(height * 0.857)
+    right, bottom = left + size, top + size
+    if left < x or top < y or right > x + width or bottom > y + height:
+        raise RuntimeError("Installed glass optical patch falls outside launcher bounds")
+    return left, top, right, bottom
+
+
+
+def compact_ocr_alnum(text: str) -> str:
+    """Normalize OCR separator loss without relaxing the required fixture token."""
+    return "".join(character for character in text.casefold() if character.isalnum())
 
 
 class Guest:
@@ -103,6 +142,7 @@ class Guest:
             "-device", "nvme,drive=target,serial=LZ_TEST_NVME",
             "-fw_cfg", f"name=opt/localzet/test,file={script}",
             "-fw_cfg", f"name=opt/localzet/fixture,file={args.fixture}",
+            "-fw_cfg", f"name=opt/localzet/glassprobe,file={args.glass_fixture}",
         ]
         if not live and args.fixture32 is not None:
             command += ["-fw_cfg", f"name=opt/localzet/fixture32,file={args.fixture32}",
@@ -177,10 +217,15 @@ class Guest:
                 raise ValueError(f"Unsupported keyboard character {char!r}")
 
     def click(self, x, y):
+        # Keep the button-down and button-up in separate QMP transactions.
+        # Some tablet-backed guests coalesce a same-batch click into motion.
         self.qmp("input-send-event", {"events": [
             {"type": "abs", "data": {"axis": "x", "value": x}},
             {"type": "abs", "data": {"axis": "y", "value": y}},
             {"type": "btn", "data": {"down": True, "button": "left"}},
+        ]})
+        time.sleep(0.12)
+        self.qmp("input-send-event", {"events": [
             {"type": "btn", "data": {"down": False, "button": "left"}},
         ]})
         time.sleep(1)
@@ -242,6 +287,20 @@ class Guest:
         # Exclude titlebar and outer wallpaper; inspect central app content.
         return (x + w//10, y + h//10, w*8//10, h*8//10)
 
+    def _glass_detail_ratio(self, image_path):
+        from PIL import Image, ImageChops, ImageFilter, ImageStat
+        base_path = self.screen.with_name(f"{self.screen.stem}-glass-base.ppm")
+        region = self._glass_region
+        with Image.open(base_path) as base_source, Image.open(image_path) as glass_source:
+            base = base_source.convert("L").crop(region)
+            glass = glass_source.convert("L").crop(region)
+        base_low = base.filter(ImageFilter.GaussianBlur(radius=6))
+        glass_low = glass.filter(ImageFilter.GaussianBlur(radius=6))
+        base_high = ImageChops.difference(base, base_low)
+        glass_high = ImageChops.difference(glass, glass_low)
+        sigma = lambda image: ImageStat.Stat(image).stddev[0]
+        return sigma(glass_high) / sigma(base_high), sigma(glass_low) / sigma(base_low)
+
     def launch(self, app):
         self.key("alt-f2")
         time.sleep(1)
@@ -253,7 +312,14 @@ class Guest:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             lines = self.serial.read_bytes().splitlines() if self.serial.exists() else []
-            if b"LOCALZET_CANDIDATE_FILES_CAPTURE_READY" in lines and not getattr(self, "_files_qmp_captured", False):
+            glass_failures = [line for line in lines
+                              if line.startswith(b"LOCALZET_GLASS_DIAG_FAILURE ")]
+            if glass_failures:
+                raise RuntimeError("Installed compositor glass diagnostic failed: " +
+                                   glass_failures[-1].decode("utf-8", "replace"))
+            if b"LOCALZET_CANDIDATE_FILES_CAPTURE_READY" in lines and not getattr(self, "_files_drawable_captured", False):
+                # The guest already verified the real Nautilus drawable is active.
+                # Do not move the pointer: that could change hover/focus state in the captured window.
                 prefix = b"LOCALZET_CANDIDATE_FILES_PNG "
                 matches = [line[len(prefix):] for line in lines if line.startswith(prefix)]
                 if len(matches) != 1 or len(matches[0]) > 2 * 1024**2:
@@ -297,8 +363,14 @@ class Guest:
                         f"missing={missing}, OCR={ocr[:1000]}"
                     )
                 print("PASS: OCR confirms the actual populated GNOME Files drawable", flush=True)
-                self._files_qmp_captured = True
+                self._files_drawable_captured = True
             if b"LOCALZET_CANDIDATE_CONTAINERS_CAPTURE_READY" in lines and not getattr(self, "_containers_qmp_captured", False):
+                # Earlier first-session probes can leave the GNOME Shell
+                # application launcher above the newly activated window. Close
+                # that transient surface before taking evidence; do not weaken
+                # the foreground OCR or resource-interaction assertions.
+                self.key("esc")
+                time.sleep(0.5)
                 self.wake_display()
                 time.sleep(2)
                 self.capture("containers-installed")
@@ -311,22 +383,225 @@ class Guest:
                     ["tesseract", str(path), "stdout", "-l", "eng"],
                     check=True, capture_output=True, text=True, timeout=30,
                 ).stdout.casefold()
+                # The foreground title is checked in its own enlarged crop below.
+                # Full-frame OCR can miss the centered title even when it is visible.
                 required = (
+                    "localzet",
                     "localzet-candidate-visual-fixture",
                     "localzet-installed-rootless-fixture:ci",
                     "running",
-                    "compose",
                 )
                 missing = [token for token in required if token not in ocr]
+
+                # OCR on the full 1280x800 Wayland frame can split a centered
+                # two-line title or a small sidebar label. Inspect enlarged,
+                # independent crops instead of weakening the foreground check.
+                from PIL import Image
+                title_path = path.with_name(f"{path.stem}-title.png")
+                sidebar_path = path.with_name(f"{path.stem}-sidebar.png")
+                with Image.open(path) as screenshot:
+                    if screenshot.size != (1280, 800):
+                        raise RuntimeError(f"Unexpected installed Containers frame size: {screenshot.size}")
+                    title_crop = screenshot.crop((200, 30, 850, 85)).resize(
+                        (1300, 110), Image.Resampling.LANCZOS)
+                    sidebar_crop = screenshot.crop((0, 70, 220, 360)).resize(
+                        (660, 870), Image.Resampling.LANCZOS)
+                    title_crop.save(title_path)
+                    sidebar_crop.save(sidebar_path)
+                title_ocr = subprocess.run(
+                    ["tesseract", str(title_path), "stdout", "-l", "eng", "--psm", "6"],
+                    check=True, capture_output=True, text=True, timeout=30,
+                ).stdout.casefold()
+                sidebar_ocr = subprocess.run(
+                    ["tesseract", str(sidebar_path), "stdout", "-l", "eng", "--psm", "6"],
+                    check=True, capture_output=True, text=True, timeout=30,
+                ).stdout.casefold()
+                if "containers" not in title_ocr or "localzet os" not in title_ocr:
+                    missing.append("foreground Containers title and Localzet OS brand")
+                if "compose" not in sidebar_ocr:
+                    missing.append("Compose navigation entry")
                 if missing:
-                    raise RuntimeError(f"Installed Containers screenshot OCR is missing {missing}: {ocr[:1200]}")
+                    raise RuntimeError(
+                        f"Installed Containers foreground OCR mismatch; missing={missing}; "
+                        f"title={title_ocr[:300]!r}; sidebar={sidebar_ocr[:500]!r}; full={ocr[:1200]!r}"
+                    )
                 print("PASS: OCR confirms the actual populated rootless Containers window", flush=True)
+
+                # Exercise the installed native Wayland UI, not only its title.
+                # This fixed 1280x800 guest has a stable first-row and detail-toolbar
+                # layout; QMP clicks use normalized absolute coordinates.
+                self.click(round(600 / 1279 * 32767), round(260 / 799 * 32767))
+                time.sleep(2)
+                self.capture("containers-selected")
+                selected_path = self.screen.with_name(f"{self.screen.stem}-containers-selected.ppm")
+                selected_crop_path = selected_path.with_name(f"{selected_path.stem}-detail.png")
+                with Image.open(selected_path) as screenshot:
+                    screenshot.crop((230, 480, 1265, 690)).resize(
+                        (2070, 420), Image.Resampling.LANCZOS).save(selected_crop_path)
+                selected_ocr = subprocess.run(
+                    ["tesseract", str(selected_crop_path), "stdout", "-l", "eng", "--psm", "6"],
+                    check=True, capture_output=True, text=True, timeout=30,
+                ).stdout.casefold()
+                if ("localzet-candidate-visual-fixture" not in selected_ocr or
+                        "localzet-installed-rootless-fixture:ci" not in selected_ocr):
+                    raise RuntimeError(
+                        "Selecting the installed rootless fixture did not populate the detail pane: "
+                        + repr(selected_ocr[:500])
+                    )
+
+                # Metrics and logs must come from the selected, running Docker
+                # container. The log fixture emits one unique line and then stays
+                # alive, so the UI can fetch it without racing container exit.
+                self.click(round(297 / 1279 * 32767), round(541 / 799 * 32767))
+                metrics_ocr = ""
+                metrics_crop_path = selected_path.with_name(f"{selected_path.stem}-metrics.png")
+                for attempt in range(10):
+                    time.sleep(1)
+                    self.capture("containers-metrics")
+                    metrics_path = self.screen.with_name(f"{self.screen.stem}-containers-metrics.ppm")
+                    with Image.open(metrics_path) as screenshot:
+                        screenshot.crop((230, 480, 1265, 690)).resize(
+                            (2070, 420), Image.Resampling.LANCZOS).save(metrics_crop_path)
+                    metrics_ocr = subprocess.run(
+                        ["tesseract", str(metrics_crop_path), "stdout", "-l", "eng", "--psm", "6"],
+                        check=True, capture_output=True, text=True, timeout=30,
+                    ).stdout.casefold()
+                    if "cpu" in metrics_ocr and "%" in metrics_ocr:
+                        break
+                if "cpu" not in metrics_ocr or "%" not in metrics_ocr:
+                    raise RuntimeError("Installed Containers Metrics action returned no CPU snapshot: " +
+                                       repr(metrics_ocr[:500]))
+
+                self.click(round(391 / 1279 * 32767), round(541 / 799 * 32767))
+                logs_ocr = ""
+                normalized_logs_ocr = ""
+                logs_crop_path = selected_path.with_name(f"{selected_path.stem}-logs.png")
+                for attempt in range(10):
+                    time.sleep(1)
+                    self.capture("containers-logs")
+                    logs_path = self.screen.with_name(f"{self.screen.stem}-containers-logs.ppm")
+                    with Image.open(logs_path) as screenshot:
+                        screenshot.crop((230, 480, 1265, 690)).resize(
+                            (2070, 420), Image.Resampling.LANCZOS).save(logs_crop_path)
+                    logs_ocr = subprocess.run(
+                        ["tesseract", str(logs_crop_path), "stdout", "-l", "eng", "--psm", "6"],
+                        check=True, capture_output=True, text=True, timeout=30,
+                    ).stdout.casefold()
+                    # Tesseract rendered the visible underscores as spaces in
+                    # the real guest capture. Normalize separators only; keep
+                    # every letter of the unique fixture token mandatory.
+                    normalized_logs_ocr = compact_ocr_alnum(logs_ocr)
+                    if "localzetlogfixture" in normalized_logs_ocr:
+                        break
+                if "localzetlogfixture" not in normalized_logs_ocr:
+                    raise RuntimeError("Installed Containers Logs action did not show the live Docker log fixture: " +
+                                       repr(logs_ocr[:500]))
+                print("PASS: installed Containers row selection, live CPU metrics and Docker logs", flush=True)
                 self._containers_qmp_captured = True
             if b"LOCALZET_CANDIDATE_OFFICE_CAPTURE_READY" in lines and not getattr(self, "_office_qmp_captured", False):
                 self.wake_display()
                 time.sleep(2)
                 self.capture("office-compositor")
                 self._office_qmp_captured = True
+            if GLASS_BASE_READY in lines and not getattr(self, "_glass_base_captured", False):
+                self.wake_display()
+                time.sleep(2)
+                self.capture("glass-base")
+                base_path = self.screen.with_name(f"{self.screen.stem}-glass-base.ppm")
+                if not base_path.is_file() or base_path.stat().st_size == 0:
+                    raise RuntimeError("Missing installed-session glass baseline")
+                from PIL import Image
+                with Image.open(base_path) as base_image:
+                    width, height = base_image.size
+                if width < 600 or height < 400:
+                    raise RuntimeError("Installed-session glass baseline is too small")
+                button_lines = [line for line in lines
+                                if line.startswith(b"LOCALZET_CANDIDATE_GLASS_BUTTON ")]
+                if len(button_lines) != 1:
+                    raise RuntimeError("Missing or duplicate measured Localzet launcher button")
+                button = parse_serial_geometry(button_lines[0], b"LOCALZET_CANDIDATE_GLASS_BUTTON")
+                if len(button) != 4:
+                    raise RuntimeError("Invalid measured Localzet launcher button")
+                bx, by, bw, bh = button
+                if (bx < 0 or by < 0 or bw < 16 or bh < 16 or
+                        bx + bw > width or by + bh > height):
+                    raise RuntimeError("Measured Localzet launcher button is outside the installed screen")
+                # Click the actual Shell-reported dock button, not a guessed
+                # panel coordinate. Scale its center to QMP's absolute range.
+                self.click(round((bx + bw / 2) / (width - 1) * 32767),
+                           round((by + bh / 2) / (height - 1) * 32767))
+                self._glass_base_captured = True
+            if GLASS_READY in lines and not getattr(self, "_glass_qmp_captured", False):
+                self.wake_display()
+                time.sleep(2)
+                self.capture("glass-compositor")
+                path = self.screen.with_name(f"{self.screen.stem}-glass-compositor.ppm")
+                base_path = self.screen.with_name(f"{self.screen.stem}-glass-base.ppm")
+                geometry_lines = [line for line in lines
+                                  if line.startswith(b"LOCALZET_CANDIDATE_GLASS_GEOMETRY ")]
+                if len(geometry_lines) != 1:
+                    raise RuntimeError("Missing or duplicate installed glass geometry")
+                x, y, width, height = parse_serial_geometry(geometry_lines[0], b"LOCALZET_CANDIDATE_GLASS_GEOMETRY")
+                if width < 400 or height < 300:
+                    raise RuntimeError("Installed launcher is too small for optical acceptance")
+                if not path.is_file() or not base_path.is_file():
+                    raise RuntimeError("Missing installed compositor glass screenshots")
+                from PIL import Image, ImageChops, ImageFilter, ImageStat
+                region = installed_glass_optical_region(x, y, width, height)
+                self._glass_region = region
+                with Image.open(base_path) as base_source:
+                    base = base_source.convert("L").crop(region)
+                from PIL import ImageStat
+                base_low = base.filter(ImageFilter.GaussianBlur(radius=6))
+                base_high = ImageChops.difference(base, base_low)
+                base_high_sigma = ImageStat.Stat(base_high).stddev[0]
+                base_low_sigma = ImageStat.Stat(base_low).stddev[0]
+                if base_high_sigma < 10 or base_low_sigma < 10:
+                    raise RuntimeError("Installed wallpaper probe lacks independent high- and low-frequency detail")
+                high_ratio, low_ratio = self._glass_detail_ratio(path)
+                print("Installed QEMU glass high-frequency ratio:", round(high_ratio, 3),
+                      "low-frequency retention:", round(low_ratio, 3), flush=True)
+                if high_ratio >= .15:
+                    raise RuntimeError("Installed Shell.BlurEffect BACKGROUND retained checkerboard detail")
+                if low_ratio <= .15:
+                    raise RuntimeError("Installed glass is opaque; low-frequency wallpaper detail vanished")
+                self._glass_qmp_captured = True
+            if GLASS_HIGH_CONTRAST_READY in lines and not getattr(self, "_glass_high_contrast_captured", False):
+                self.wake_display()
+                time.sleep(2)
+                self.capture("glass-high-contrast")
+                path = self.screen.with_name(f"{self.screen.stem}-glass-high-contrast.ppm")
+                if not path.is_file():
+                    raise RuntimeError("Missing installed high-contrast fallback screenshot")
+                high_ratio, low_ratio = self._glass_detail_ratio(path)
+                print("Installed high-contrast glass fallback high-frequency ratio:",
+                      round(high_ratio, 3), "low-frequency retention:", round(low_ratio, 3), flush=True)
+                if high_ratio <= .15:
+                    raise RuntimeError("High-contrast mode retained compositor wallpaper blur")
+                self._glass_high_contrast_captured = True
+            if GLASS_RESTORED in lines and not getattr(self, "_glass_restored_captured", False):
+                self.wake_display()
+                time.sleep(2)
+                self.capture("glass-restored")
+                path = self.screen.with_name(f"{self.screen.stem}-glass-restored.ppm")
+                if not path.is_file():
+                    raise RuntimeError("Missing restored compositor glass screenshot")
+                high_ratio, low_ratio = self._glass_detail_ratio(path)
+                print("Restored compositor glass high-frequency ratio:",
+                      round(high_ratio, 3), "low-frequency retention:", round(low_ratio, 3), flush=True)
+                if high_ratio >= .15 or low_ratio <= .15:
+                    raise RuntimeError("Compositor glass did not restore after high-contrast mode")
+                self._glass_restored_captured = True
+            if PANEL_OPAQUE_READY in lines and not getattr(self, "_panel_opaque_captured", False):
+                self.wake_display()
+                time.sleep(2)
+                self.capture("panel-window-opaque")
+                self._panel_opaque_captured = True
+            if PANEL_RESTORED in lines and not getattr(self, "_panel_restored_captured", False):
+                self.wake_display()
+                time.sleep(2)
+                self.capture("panel-glass-restored")
+                self._panel_restored_captured = True
             if marker in lines:
                 print(f"PASS: {marker.decode()}", flush=True)
                 return
@@ -367,7 +642,8 @@ def installation_script(password, boot_media, expect_foreign=False):
     return """#!/bin/bash
 set -Eeuo pipefail
 exec >/dev/ttyS0 2>&1
-trap 'printf "\\nLOCALZET_CANDIDATE_FAILED\\n"' ERR
+# Preserve the failing command in CI so installed-session failures are actionable.
+trap 'status=$?; failed_command=$BASH_COMMAND; failed_line=\${BASH_LINENO[0]:-$LINENO}; printf "\nLOCALZET_CANDIDATE_FAILED line=%s status=%s command=%q\n" "$failed_line" "$status" "$failed_command"' ERR
 printf '\\nLOCALZET_CANDIDATE_INSTALL_STARTED\\n'
 pgrep -u localzet -f /usr/bin/localzet-installer >/dev/null
 findmnt --mountpoint /sys/firmware/efi/efivars || true
@@ -561,11 +837,19 @@ launch_app() {
         if pgrep -u localzet-test -f "$pattern" >/dev/null; then return 0; fi
         sleep 1
     done
-    echo "Application did not launch: $app"
+    echo "Application did not launch: $app" >&2
+    unit="localzet-candidate-$app.service"
+    runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+        systemctl --user status "$unit" --no-pager -l >&2 || true
+    runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+        journalctl --user -u "$unit" --no-pager -n 100 -o cat >&2 || true
     return 1
 }
 launch_app_x11() {
     local unit="$1" process_name="$2"
+    process_name="${process_name##*/}"
     shift 2
     runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
         DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
@@ -947,7 +1231,8 @@ try:
     assert change("start") == "rootless подтверждён"
     run("image", "inspect", tag)
     assert run("run", "--rm", "--network", "none", tag, "/bin/busybox", "echo", "PERSISTENCE_OK") == "PERSISTENCE_OK"
-    run("run", "-d", "--name", fixture_name, "--network", "none", tag, "/bin/busybox", "sleep", "600")
+    run("run", "-d", "--name", fixture_name, "--network", "none", tag,
+        "/bin/busybox", "sh", "-c", "echo LOCALZET_LOG_FIXTURE; sleep 600")
     assert fixture_name in run("ps", "--format", "{{.Names}}").splitlines()
     assert any(fixture_name in row.name for row in Engine().inventory())
     print("PASS: installed rootless fixture is visible for the Containers UI", flush=True)
@@ -968,6 +1253,23 @@ for unit in docker.service docker.socket containerd.service; do
         echo "Rootless test changed system Docker: $unit"; exit 2
     fi
 done
+# Close only the transient applications launched by this disposable guest.
+# The privacy/onboarding and Hardware Manager windows must not obscure the
+# actual Containers surface used by the installed-image visual assertion.
+runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+    systemctl --user stop \
+        localzet-candidate-ptyxis.service \
+        localzet-candidate-localzet-settings.service \
+        localzet-candidate-localzet-windows.service \
+        localzet-candidate-localzet-connect.service \
+        localzet-candidate-localzet-apps.service \
+        localzet-candidate-localzet-ai-workspace.service \
+        localzet-candidate-vlc.service \
+        localzet-candidate-qbittorrent.service \
+        localzet-candidate-localzet-network.service \
+        localzet-candidate-localzet-hardware-manager.service \
+        localzet-candidate-onlyoffice-desktopeditors.service >/dev/null 2>&1 || true
+sleep 2
 launch_app localzet-containers /usr/bin/localzet-containers
 cat > /run/localzet-candidate-check/containers-window.sh <<'CONTAINERSWINDOW'
 #!/bin/bash
@@ -994,7 +1296,7 @@ sleep 5
 systemctl --user is-active --quiet localzet-candidate-localzet-containers.service
 [[ "$(systemctl --user show -p MainPID --value localzet-candidate-localzet-containers.service)" == "$owner_pid" ]]
 printf 'LOCALZET_CANDIDATE_CONTAINERS_GEOMETRY 0 0 1280 800\nLOCALZET_CANDIDATE_CONTAINERS_CAPTURE_READY\n'
-sleep 10
+sleep 60
 CONTAINERSWINDOW
 chmod 0755 /run/localzet-candidate-check/containers-window.sh
 sleep 5
@@ -1362,6 +1664,9 @@ for attempt in $(seq 1 45); do
         center_y=$((y + height / 2))
         timeout 2 xdotool windowraise "$candidate" || continue
         timeout 2 xdotool mousemove --sync "$center_x" "$center_y" || continue
+        # A real click is required for Mutter/Wayland to grant focus to the
+        # XWayland client; EWMH activation alone can be ignored without input.
+        timeout 2 xdotool click --clearmodifiers 1 || continue
         timeout 2 xdotool windowactivate --sync "$candidate" || continue
         timeout 2 xdotool windowfocus --sync "$candidate" || continue
         for poll in $(seq 1 10); do
@@ -1473,11 +1778,15 @@ cmp /usr/share/doc/localzet-desktop/control-center.BUILD-COMMIT /usr/share/doc/l
             raise ValueError("Missing or duplicated office visual wait marker")
         script = script.replace(marker, "sleep 30\n" + marker)
     if executive_review:
-        script += r"""
-# Verify the native lock in the installed, authenticated Wayland session.
-# No unlock bypass, no fake login UI and no password entered on camera.
+        glass_script = r"""
+# Verify real compositor glass in the clean installed Wayland session before
+# opening application fixtures. This keeps the wallpaper-only optical probe
+# independent from application lifecycle and stale X11 surfaces.
+# Trace only this disposable optical probe so an early shell failure is actionable.
+set -x
+printf 'LOCALZET_GLASS_DIAG_STEP wallpaper-preflight\n'
 test -s /usr/share/backgrounds/localzet/executive-dusk.jpg
-test -s /usr/share/backgrounds/localzet/executive-dusk-glass.jpg
+printf 'LOCALZET_GLASS_DIAG_STEP wallpaper-present\n'
 test "$(runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" gsettings get org.gnome.desktop.background picture-uri-dark)" = "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
 test "$(runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" gsettings get org.gnome.desktop.interface color-scheme)" = "'prefer-dark'"
 runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" gsettings set org.gnome.desktop.session idle-delay 0
@@ -1485,6 +1794,186 @@ runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BU
 runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" gsettings set org.gnome.settings-daemon.plugins.power idle-dim false
 runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-ac-timeout 0
 test "$(runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" gsettings get org.gnome.desktop.session idle-delay)" = "uint32 0"
+# Verify actual Mutter BACKGROUND blur in the installed Wayland session.
+# Only this disposable QEMU rootfs is modified; the branded wallpaper is restored
+# before the lock-screen test and before the guest is shut down.
+# The installed kernel may not auto-load the QEMU firmware configuration driver.
+modprobe qemu_fw_cfg
+glass_probe_dir=/sys/firmware/qemu_fw_cfg/by_name/opt/localzet/glassprobe
+glass_probe_raw="$glass_probe_dir/raw"
+glass_probe_size_file="$glass_probe_dir/size"
+printf 'LOCALZET_GLASS_DIAG_STEP fwcfg-list\n'
+find -L /sys/firmware/qemu_fw_cfg/by_name/opt/localzet -maxdepth 2 -type f -printf '%p\n' 2>&1 || true
+# sysfs binary "raw" attributes report st_size=0 even when readable. The
+# sibling "size" attribute is authoritative; never use test -s on raw.
+if [[ ! -r "$glass_probe_raw" || ! -r "$glass_probe_size_file" ]]; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE missing-fwcfg-glass-probe\n'
+    exit 1
+fi
+glass_probe_size="$(tr -d '[:space:]' < "$glass_probe_size_file")"
+if [[ ! "$glass_probe_size" =~ ^[1-9][0-9]{0,6}$ ]] || (( glass_probe_size > 1048576 )); then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE invalid-fwcfg-glass-probe-size value=%s\n' "$glass_probe_size"
+    exit 1
+fi
+install -d -m 0700 /run/localzet-candidate-check
+glass_probe=/run/localzet-candidate-check/glass-probe.jpg
+if ! timeout 10s head -c "$glass_probe_size" "$glass_probe_raw" > "$glass_probe"; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE fwcfg-glass-probe-read-timeout\n'
+    exit 1
+fi
+chown root:root "$glass_probe"
+chmod 0644 "$glass_probe"
+glass_probe_actual_size="$(stat -c %s "$glass_probe")"
+if [[ "$glass_probe_actual_size" != "$glass_probe_size" ]]; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE fwcfg-glass-probe-size-mismatch expected=%s actual=%s\n' "$glass_probe_size" "$glass_probe_actual_size"
+    exit 1
+fi
+glass_probe_magic="$(od -An -tx1 -N3 "$glass_probe" | tr -d '[:space:]')"
+if [[ "$glass_probe_magic" != ffd8ff ]]; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE invalid-fwcfg-glass-probe-jpeg\n'
+    exit 1
+fi
+printf 'LOCALZET_GLASS_DIAG_STEP fwcfg-present size=%s verified\n' "$glass_probe_actual_size"
+wallpaper=/usr/share/backgrounds/localzet/executive-dusk.jpg
+wallpaper_backup=/run/localzet-candidate-check/executive-dusk.original
+cp -- "$wallpaper" "$wallpaper_backup"
+test -s "$wallpaper_backup"
+gsettings_user() {
+    runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" gsettings "$@"
+}
+restore_glass_wallpaper() {
+    install -o root -g root -m 0644 "$wallpaper_backup" "$wallpaper"
+    gsettings_user set org.gnome.desktop.background picture-uri 'file:///usr/share/backgrounds/budgie/mt_shuksan_by_ezspain.jpg'
+    gsettings_user set org.gnome.desktop.background picture-uri-dark 'file:///usr/share/backgrounds/budgie/mt_shuksan_by_ezspain.jpg'
+    sleep 1
+    gsettings_user set org.gnome.desktop.background picture-uri "file://$wallpaper"
+    gsettings_user set org.gnome.desktop.background picture-uri-dark "file://$wallpaper"
+}
+trap restore_glass_wallpaper EXIT
+glass_started="$(date --iso-8601=seconds)"
+install -o root -g root -m 0644 "$glass_probe" "$wallpaper"
+gsettings_user set org.gnome.desktop.background picture-uri 'file:///usr/share/backgrounds/budgie/mt_shuksan_by_ezspain.jpg'
+gsettings_user set org.gnome.desktop.background picture-uri-dark 'file:///usr/share/backgrounds/budgie/mt_shuksan_by_ezspain.jpg'
+sleep 1
+gsettings_user set org.gnome.desktop.background picture-uri "file://$wallpaper"
+gsettings_user set org.gnome.desktop.background picture-uri-dark "file://$wallpaper"
+test "$(gsettings_user get org.gnome.desktop.background picture-uri-dark)" = "'file://$wallpaper'"
+test "$(gsettings_user get org.gnome.desktop.background picture-options)" = "'zoom'"
+sleep 3
+# Require a fresh compositor transition in the clean session. A stale startup
+# log must not hide an unexpected application window.
+for attempt in $(seq 1 30); do
+    journal_after_probe="$(journalctl -b "_UID=$uid" --since "$glass_started" --no-pager -o cat)"
+    dock_state="$(grep -E 'Localzet Dock: (material=compositor|opaque fallback)' <<< "$journal_after_probe" | tail -n 1 || true)"
+    panel_state="$(grep -E 'Localzet Glass: panel (background effect active|opaque fallback)' <<< "$journal_after_probe" | tail -n 1 || true)"
+    if [[ "$dock_state" == *'material=compositor'* && "$panel_state" == *'background effect active'* ]]; then break; fi
+    sleep 1
+done
+if [[ "$dock_state" != *'material=compositor'* || "$panel_state" != *'background effect active'* ]]; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE compositor-did-not-return-to-wallpaper-only-state\n'
+    printf 'LOCALZET_GLASS_DIAG_DOCK %s\n' "${dock_state:-missing}"
+    printf 'LOCALZET_GLASS_DIAG_PANEL %s\n' "${panel_state:-missing}"
+    exit 1
+fi
+active_extensions="$(runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+    gnome-extensions list --active 2>&1 || true)"
+printf 'LOCALZET_GLASS_DIAG_EXTENSIONS %s\n' "$(tr '\n' ',' <<< "$active_extensions")"
+journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
+button_bounds="$(sed -n 's/.*Localzet Launcher: button=\([0-9,]*\).*/\1/p' <<< "$journal" | tail -n 1)"
+printf 'LOCALZET_GLASS_DIAG_BUTTON %s\n' "${button_bounds:-missing}"
+if [[ -z "$button_bounds" ]]; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE no-anchor-geometry\n'
+    diagnostics="$(grep -E 'Localzet (Launcher: button=|Glass:|Dock: opaque fallback|Dock: material=)' <<< "$journal" | tail -n 40 || true)"
+    while IFS= read -r line; do
+        printf 'LOCALZET_GLASS_DIAG %s\n' "${line:0:240}"
+    done <<< "$diagnostics"
+    exit 1
+fi
+printf 'LOCALZET_CANDIDATE_GLASS_BUTTON %s\n' "$button_bounds"
+printf '\nLOCALZET_CANDIDATE_GLASS_BASE_READY\n'
+# The QMP host captures the untouched checkerboard and clicks the measured
+# dock button. The launcher must then report a mapped Mutter blur effect.
+sleep 12
+journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
+bounds="$(sed -n 's/.*Localzet Glass: wallpaper compositor effect active launcher .* bounds=\([0-9,]*\).*/\1/p' <<< "$journal" | tail -n 1)"
+if [[ -z "$bounds" ]] || ! grep -Fq "Localzet Glass: wallpaper compositor effect active launcher mode=1" <<< "$journal"; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE effect-not-active-or-geometry-missing\n'
+    diagnostics="$(grep -E 'Localzet (Launcher: opened|Launcher: button=|Glass:|Dock: opaque fallback|Dock: material=)' <<< "$journal" | tail -n 40 || true)"
+    while IFS= read -r line; do printf 'LOCALZET_GLASS_DIAG %s\n' "${line:0:240}"; done <<< "$diagnostics"
+    printf 'LOCALZET_GLASS_DIAG_SETTINGS uri=%s dark=%s crop=%s scheme=%s contrast=%s locked=%s\n' "$(gsettings_user get org.gnome.desktop.background picture-uri)" "$(gsettings_user get org.gnome.desktop.background picture-uri-dark)" "$(gsettings_user get org.gnome.desktop.background picture-options)" "$(gsettings_user get org.gnome.desktop.interface color-scheme)" "$(gsettings_user get org.gnome.desktop.a11y.interface high-contrast)" "$(loginctl show-session "$session" -p LockedHint --value)"
+    exit 1
+fi
+printf 'LOCALZET_CANDIDATE_GLASS_GEOMETRY %s\n' "$bounds"
+printf '\nLOCALZET_CANDIDATE_GLASS_CAPTURE_READY\n'
+sleep 10
+# High contrast must remove wallpaper blur immediately and restore it when disabled.
+gsettings_user set org.gnome.desktop.a11y.interface high-contrast true
+sleep 2
+journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
+if ! grep -Fq "Localzet Glass: opaque fallback launcher reason=high-contrast" <<< "$journal"; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE high-contrast-fallback-not-active\n'
+    diagnostics="$(grep -E 'Localzet Glass:|Localzet Launcher:' <<< "$journal" | tail -n 40 || true)"
+    while IFS= read -r line; do printf 'LOCALZET_GLASS_DIAG %s\n' "${line:0:240}"; done <<< "$diagnostics"
+    exit 1
+fi
+printf '\nLOCALZET_CANDIDATE_GLASS_HIGH_CONTRAST_READY\n'
+sleep 3
+gsettings_user set org.gnome.desktop.a11y.interface high-contrast false
+sleep 2
+journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
+if ! grep -Fq "Localzet Glass: wallpaper compositor effect active launcher mode=1" <<< "$journal"; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE glass-not-restored-after-high-contrast\n'
+    diagnostics="$(grep -E 'Localzet Glass:|Localzet Launcher:' <<< "$journal" | tail -n 40 || true)"
+    while IFS= read -r line; do printf 'LOCALZET_GLASS_DIAG %s\n' "${line:0:240}"; done <<< "$diagnostics"
+    exit 1
+fi
+printf '\nLOCALZET_CANDIDATE_GLASS_RESTORED\n'
+set +x
+sleep 3
+restore_glass_wallpaper
+trap - EXIT
+# A mapped application window must disable BOTH dock and panel wallpaper-only blur.
+launch_app_x11 localzet-candidate-panel-window /usr/bin/nautilus \
+    /usr/bin/nautilus --new-window "$home"
+for attempt in $(seq 1 20); do
+    journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
+    dock_opaque_state="$(grep -F 'Localzet Dock: opaque fallback reason=visible-windows:' <<< "$journal" | tail -n 1 || true)"
+    panel_opaque_state="$(grep -F 'Localzet Glass: panel opaque fallback reason=visible-windows:' <<< "$journal" | tail -n 1 || true)"
+    if [[ -n "$dock_opaque_state" && -n "$panel_opaque_state" ]]; then break; fi
+    sleep 1
+done
+if [[ -z "$dock_opaque_state" || -z "$panel_opaque_state" ]]; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE dock-or-panel-blur-remained-over-application-window\n'
+    printf 'LOCALZET_GLASS_DIAG_DOCK %s\n' "\${dock_opaque_state:-missing}"
+    printf 'LOCALZET_GLASS_DIAG_PANEL %s\n' "\${panel_opaque_state:-missing}"
+    diagnostics="$(grep -E 'Localzet Dock:|Localzet Glass: panel|Localzet Glass: wallpaper' <<< "$journal" | tail -n 30 || true)"
+    while IFS= read -r line; do printf 'LOCALZET_GLASS_DIAG %s\n' "\${line:0:240}"; done <<< "$diagnostics"
+    exit 1
+fi
+printf '\nLOCALZET_CANDIDATE_PANEL_OPAQUE_WITH_WINDOW\n'
+runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" nautilus --quit || true
+for attempt in $(seq 1 20); do
+    journal="$(journalctl -b "_UID=$uid" --no-pager -o cat)"
+    dock_restored_state="$(grep -F 'Localzet Dock: material=compositor' <<< "$journal" | tail -n 1 || true)"
+    panel_restored_state="$(grep -F 'Localzet Glass: panel background effect restored' <<< "$journal" | tail -n 1 || true)"
+    if [[ -n "$dock_restored_state" && -n "$panel_restored_state" ]]; then break; fi
+    sleep 1
+done
+if [[ -z "$dock_restored_state" || -z "$panel_restored_state" ]]; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE dock-or-panel-blur-did-not-restore-after-window-close\n'
+    printf 'LOCALZET_GLASS_DIAG_DOCK %s\n' "\${dock_restored_state:-missing}"
+    printf 'LOCALZET_GLASS_DIAG_PANEL %s\n' "\${panel_restored_state:-missing}"
+    diagnostics="$(grep -E 'Localzet Dock:|Localzet Glass: panel' <<< "$journal" | tail -n 30 || true)"
+    while IFS= read -r line; do printf 'LOCALZET_GLASS_DIAG %s\n' "\${line:0:240}"; done <<< "$diagnostics"
+    exit 1
+fi
+printf '\nLOCALZET_CANDIDATE_PANEL_RESTORED\n'
+"""
+        lock_script = r"""# Verify the native lock in the installed, authenticated Wayland session.
+# No unlock bypass, no fake login UI and no password entered on camera.
 loginctl lock-session "$session"
 for attempt in $(seq 1 30); do
     [[ "$(loginctl show-session "$session" -p LockedHint --value)" == yes ]] && break
@@ -1502,12 +1991,18 @@ if runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
     exit 2
 fi
 journalctl -b "_UID=$uid" --no-pager -o cat | grep -F "Localzet Lock: visual stylesheet active"
+
+
 printf '\nLOCALZET_CANDIDATE_LOCKED\n'
 # Keep the validation session alive for the host to wake the display.
 sleep 25
 [[ "$(loginctl show-session "$session" -p LockedHint --value)" == yes ]]
-printf '\nLOCALZET_CANDIDATE_STILL_LOCKED\n'
-"""
+printf '\nLOCALZET_CANDIDATE_STILL_LOCKED\n'"""
+        marker = 'test -s "$home/.local/share/org.gnome.Ptyxis/palettes/aurora.palette"'
+        if script.count(marker) != 1:
+            raise ValueError("Missing or duplicated clean-session glass insertion marker")
+        script = script.replace(marker, glass_script + marker)
+        script += lock_script
     return script
 
 
@@ -1544,6 +2039,25 @@ def main():
         setattr(args, name, path)
     args.logs = args.logs.resolve()
     args.logs.mkdir(parents=True, exist_ok=False)
+    from PIL import Image
+    args.glass_fixture = args.logs / "glass-probe.jpg"
+    # Preserve the same screen-space optical fixture while reducing firmware
+    # transfer cost. The 360x225 image zooms by 1280/360 = 3.56 on the
+    # installed 1280x800 desktop; its 1 px checkerboard therefore remains
+    # approximately 3.56 screen px, matching the old 4 px pattern at 0.89x.
+    # No optical threshold or screenshot ROI is relaxed.
+    probe = Image.new("RGB", (360, 225))
+    pixels = probe.load()
+    for y in range(225):
+        for x in range(360):
+            base = (46, 36, 112) if x < 189 else (230, 120, 35)
+            detail = (x + y) % 2
+            pixels[x, y] = (255, 255, 255) if detail else base
+    probe.save(args.glass_fixture, format="JPEG", quality=90, subsampling=0)
+    glass_probe_size = args.glass_fixture.stat().st_size
+    if not 0 < glass_probe_size <= 128 * 1024:
+        parser.error("glass probe must fit in the fw_cfg 128 KiB diagnostic budget")
+    print(f"Installed-session glass probe: {glass_probe_size} bytes", flush=True)
     args.fixture = args.fixture.resolve(strict=True)
     if not args.fixture.is_file():
         parser.error("fixture must be a regular file")
@@ -1690,6 +2204,11 @@ def main():
                         raise RuntimeError("Containers screenshot is the GNOME Files window; refusing mislabeled evidence")
             installed.wait(WINE_READY, 900 if args.fixture32 is not None else 360)
             if args.expect_executive_review:
+                installed.wait(GLASS_READY, 60)
+                installed.wait(GLASS_HIGH_CONTRAST_READY, 45)
+                installed.wait(GLASS_RESTORED, 45)
+                installed.wait(PANEL_OPAQUE_READY, 45)
+                installed.wait(PANEL_RESTORED, 45)
                 installed.wait(LOCK_READY, 45)
                 installed.visual_capture("native-lock", wake=True)
                 installed.wait(LOCK_RECHECK, 45)

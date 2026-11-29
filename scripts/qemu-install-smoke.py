@@ -14,6 +14,7 @@ import time
 SIZE = 32 * 1024**3
 KEEP_SIZE = 128 * 1024**2
 FOREIGN_READY = 'LOCALZET_FOREIGN_EFI_READY'
+WINDOWS_READY = 'LOCALZET_WINDOWS_BOOT_MANAGER_FIXTURE_READY'
 
 
 def digest(path: Path) -> str:
@@ -22,7 +23,13 @@ def digest(path: Path) -> str:
 
 
 def foreign_disk(scratch: Path, path: Path) -> None:
-    """Build an original bootable EFI fixture on a regular file only."""
+    """Build a foreign EFI disk with a synthetic Windows-path chainload fixture.
+
+    This is not a Microsoft binary or a Windows installation. It verifies
+    that the conventional Windows Boot Manager EFI path remains chainloadable
+    before and after Localzet installation. The entire non-target disk is
+    also SHA-256 checked.
+    """
     mib = 1024**2
     with path.open("xb") as stream:
         stream.truncate(KEEP_SIZE)
@@ -32,21 +39,60 @@ def foreign_disk(scratch: Path, path: Path) -> None:
     esp = scratch / "foreign-esp.img"
     with esp.open("xb") as stream:
         stream.truncate(64 * mib)
+    # mtools expects an actual FAT volume, not a zero-filled raw file. Keep
+    # the FOREIGN label because the GRUB fixture locates this ESP by label.
     subprocess.run(["mkfs.vfat", "-F", "32", "-n", "FOREIGN", str(esp)], check=True)
+
+    windows_config = scratch / "windows-bootmgfw.cfg"
+    windows_config.write_text(
+        "serial --unit=0 --speed=115200\n"
+        "terminal_output serial\n"
+        "echo\n"
+        f"echo {WINDOWS_READY}\n"
+        "sleep 120\n"
+    )
+    windows_loader = scratch / "windows-bootmgfw.efi"
+    subprocess.run(["grub-mkstandalone", "-O", "x86_64-efi", "-o", str(windows_loader),
+                    "boot/grub/grub.cfg=" + str(windows_config)], check=True)
+
     config = scratch / "foreign-grub.cfg"
-    config.write_text("serial --unit=0 --speed=115200\nterminal_output serial\necho\necho " + FOREIGN_READY + "\nsleep 120\n")
+    config.write_text(
+        "serial --unit=0 --speed=115200\n"
+        "terminal_output serial\n"
+        "echo\n"
+        f"echo {FOREIGN_READY}\n"
+        "insmod part_gpt\n"
+        "insmod fat\n"
+        "insmod chain\n"
+        "search --no-floppy --label FOREIGN --set=esp\n"
+        "if [ -f ($esp)/EFI/Microsoft/Boot/bootmgfw.efi ]; then\n"
+        "  echo LOCALZET_WINDOWS_BOOT_MANAGER_CHAINLOAD\n"
+        "  chainloader ($esp)/EFI/Microsoft/Boot/bootmgfw.efi\n"
+        "  boot\n"
+        "fi\n"
+        "echo LOCALZET_WINDOWS_BOOT_MANAGER_MISSING\n"
+        "sleep 120\n"
+    )
     loader = scratch / "foreign-bootx64.efi"
     subprocess.run(["grub-mkstandalone", "-O", "x86_64-efi", "-o", str(loader),
                     "boot/grub/grub.cfg=" + str(config)], check=True)
-    subprocess.run(["mmd", "-i", str(esp), "::/EFI", "::/EFI/BOOT", "::/EFI/Foreign"], check=True)
+    # Create each parent first; this is portable across mtools versions and
+    # makes failures identify the exact directory instead of masking a bad path.
+    for directory in ("::/EFI", "::/EFI/BOOT", "::/EFI/Foreign",
+                      "::/EFI/Microsoft", "::/EFI/Microsoft/Boot"):
+        subprocess.run(["mmd", "-i", str(esp), directory], check=True)
     subprocess.run(["mcopy", "-i", str(esp), str(loader), "::/EFI/BOOT/BOOTX64.EFI"], check=True)
     subprocess.run(["mcopy", "-i", str(esp), str(loader), "::/EFI/Foreign/foreign.efi"], check=True)
+    subprocess.run(["mcopy", "-i", str(esp), str(windows_loader),
+                    "::/EFI/Microsoft/Boot/bootmgfw.efi"], check=True)
+    bcd = scratch / "windows-bcd-fixture.bin"
+    bcd.write_bytes(b"LOCALZET SYNTHETIC WINDOWS BCD FIXTURE\0\x01\x02\n")
+    subprocess.run(["mcopy", "-i", str(esp), str(bcd), "::/EFI/Microsoft/Boot/BCD"], check=True)
+
     data = scratch / "foreign-data.img"
     with data.open("xb") as stream:
         stream.truncate(32 * mib)
     subprocess.run(["mkfs.ext4", "-q", "-F", "-L", "FOREIGN_DATA", str(data)], check=True)
-    # sgdisk default alignment is 2048 sectors, second partition follows
-    # the exact 64 MiB first partition. Verify before writing either fixture.
     for number, first, last in ((1, 2048, 133119), (2, 133120, 198655)):
         report = subprocess.check_output(["sgdisk", "-i", str(number), str(path)], text=True)
         if f"First sector: {first} " not in report or f"Last sector: {last} " not in report:
@@ -140,7 +186,7 @@ def main() -> int:
             stream.truncate(SIZE)
         foreign_disk(scratch, sentinel)
         before = digest(sentinel)
-        boot(args, scratch, sentinel, None, FOREIGN_READY, "foreign-before", 180)
+        boot(args, scratch, sentinel, None, WINDOWS_READY, "foreign-windows-before", 180)
         if digest(sentinel) != before:
             raise RuntimeError("Foreign boot fixture modified its own disk")
         try:
@@ -154,10 +200,10 @@ def main() -> int:
             if before != after:
                 raise RuntimeError("Non-target disk was modified")
         print("PASS: non-target disk SHA-256 unchanged", flush=True)
-        boot(args, scratch, sentinel, None, FOREIGN_READY, "foreign-after", 180)
+        boot(args, scratch, sentinel, None, WINDOWS_READY, "foreign-windows-after", 180)
         if digest(sentinel) != before:
             raise RuntimeError("Foreign disk changed during post-install boot")
-        print("PASS: existing EFI fixture boots before and after installation", flush=True)
+        print("PASS: synthetic Windows Boot Manager path chainloads before and after installation", flush=True)
         # New firmware variables, no installation ISO, no other disk.
         boot(args, scratch, target, None,
              "LOCALZET_INSTALLED_READY", "installed-boot", 480)
