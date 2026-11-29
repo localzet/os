@@ -181,6 +181,10 @@ class WallpaperGlassTests(unittest.TestCase):
         self.assertIn("PANEL_RESTORED", qemu)
         self.assertIn("panel opaque fallback reason=visible-windows:", qemu)
         self.assertIn("panel background effect restored", qemu)
+        self.assertIn("Localzet Dock: opaque fallback reason=visible-windows:", qemu)
+        self.assertIn("Localzet Dock: material=compositor", qemu)
+        self.assertIn("dock-or-panel-blur-remained-over-application-window", qemu)
+        self.assertIn("dock-or-panel-blur-did-not-restore-after-window-close", qemu)
 
     def test_accessibility_and_performance_fallbacks_remain(self):
         source = (ROOT / "extensions/localzet-shell@localzet.com/wallpaper-glass.js").read_text()
