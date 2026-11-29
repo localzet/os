@@ -21,8 +21,8 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 def main() -> None:
-    if len(sys.argv) != 9:
-        fail("usage: audit-usernet-licenses.py CARGO_METADATA GO_REPORT FLUTTER_LICENSES PUBSPEC_LOCK CARGO_ROOT OUT_DIR SOURCE_LICENSE FLUTTER_REVIEW_JSON")
+    if len(sys.argv) != 10:
+        fail("usage: audit-usernet-licenses.py CARGO_METADATA GO_REPORT FLUTTER_LICENSES PUBSPEC_LOCK CARGO_ROOT OUT_DIR SOURCE_LICENSE FLUTTER_REVIEW_JSON GO_LICENSE_OVERRIDE_MANIFEST")
 
     cargo_metadata = Path(sys.argv[1])
     go_report = Path(sys.argv[2])
@@ -32,8 +32,9 @@ def main() -> None:
     out_dir = Path(sys.argv[6])
     source_license = Path(sys.argv[7])
     flutter_review_path = Path(sys.argv[8])
+    go_license_override_manifest = Path(sys.argv[9])
 
-    for path in (cargo_metadata, go_report, flutter_licenses, pubspec_lock, source_license, flutter_review_path):
+    for path in (cargo_metadata, go_report, flutter_licenses, pubspec_lock, source_license, flutter_review_path, go_license_override_manifest):
         if not path.is_file() or path.stat().st_size == 0:
             fail(f"required license evidence is missing or empty: {path}")
 
@@ -100,6 +101,59 @@ def main() -> None:
                 fail(f"Go dependency has no recognized license: {package_name}")
             go_rows.append({"package": package_name, "license": license_name, "url": row[2].strip() if len(row) > 2 else None})
 
+    # go-licenses cannot infer a license for this module at the exact v0.1.5
+    # tag: the repository added its root MIT LICENSE in a direct child commit.
+    # Pin that supplemental evidence explicitly and keep the result pending review.
+    override_manifest = json.loads(go_license_override_manifest.read_text(encoding="utf-8"))
+    expected_override = {
+        "module": "github.com/metacubex/chacha",
+        "version": "v0.1.5",
+        "license": "MIT",
+        "license_sha256": "3fac516804d269e044c071507def0677d614793776ac506e630337c63f1dcb77",
+        "source_tag_commit": "07294f500ca8384015f6cc21311de7b6f093607d",
+        "license_commit": "7b981d42c3baca5a004e7b0ecfb9b67ee20e583a",
+        "license_commit_parent": "07294f500ca8384015f6cc21311de7b6f093607d",
+        "license_commit_files": ["LICENSE"],
+        "license_url": "https://github.com/MetaCubeX/chacha/blob/7b981d42c3baca5a004e7b0ecfb9b67ee20e583a/LICENSE",
+    }
+    overrides = override_manifest.get("overrides", [])
+    if override_manifest.get("schema") != 1 or override_manifest.get("status") != "pending-manual-review" or len(overrides) != 1:
+        fail("Go license override manifest is not the reviewed pending-evidence schema")
+    override = overrides[0]
+    for key, expected_value in expected_override.items():
+        if override.get(key) != expected_value:
+            fail(f"Go license override field {key!r} does not match the pinned upstream evidence")
+    repo_root = Path(__file__).resolve().parents[2]
+    override_license = repo_root / override["license_file"]
+    if not override_license.is_file() or sha256(override_license) != override["license_sha256"]:
+        fail("supplemental MetaCubeX/chacha MIT license text is missing or has an unexpected SHA-256")
+    if any(row["package"] == override["module"] for row in go_rows):
+        fail("MetaCubeX/chacha unexpectedly appeared in go-licenses output despite the explicit ignore")
+    go_rows.append({
+        "package": override["module"],
+        "license": override["license"],
+        "url": override["license_url"],
+        "evidence": "supplemental post-tag license grant; manual review pending",
+    })
+    override_target = out_dir / "go" / "github.com" / "metacubex" / "chacha" / "LICENSE"
+    override_target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(override_license, override_target)
+    with go_report.open("a", newline="", encoding="utf-8") as stream:
+        csv.writer(stream).writerow([override["module"], override["license_url"], override["license"]])
+    shutil.copyfile(go_license_override_manifest, out_dir / "go-license-overrides.json")
+    go_license_overrides = [{
+        "module": override["module"],
+        "version": override["version"],
+        "license": override["license"],
+        "license_sha256": override["license_sha256"],
+        "source_tag_commit": override["source_tag_commit"],
+        "license_commit": override["license_commit"],
+        "license_commit_parent": override["license_commit_parent"],
+        "license_commit_files": override["license_commit_files"],
+        "license_url": override["license_url"],
+        "review_status": "pending-manual-review",
+    }]
+
     flutter_text = flutter_licenses.read_text(encoding="utf-8", errors="replace")
     if len(flutter_text.strip()) < 512:
         fail("flutter pub licenses produced an unexpectedly small report")
@@ -123,6 +177,7 @@ def main() -> None:
         "rust_missing_license_expression": missing_rust_license,
         "rust_missing_license_text": missing_rust_text,
         "go_dependencies": go_rows,
+        "go_manual_license_overrides": go_license_overrides,
         "flutter_lock_package_count": flutter_packages,
         "flutter_license_review_sha256": sha256(flutter_review_path),
         "flutter_license_text_count": flutter_review.get("unique_license_text_count"),
@@ -165,6 +220,12 @@ def main() -> None:
     ]
     for row in go_rows:
         lines.append(f"| {row['package']} | {row['license']} |")
+    lines += [
+        "",
+        "## Supplemental Go license evidence",
+        "",
+        "The MetaCubeX/chacha v0.1.5 tag has no root LICENSE file. Its direct child commit adds only the MIT LICENSE text recorded above; that commit is unsigned. This mapping is included for review and is not legal or redistribution approval.",
+    ]
     if missing_rust_text:
         lines += ["", "## License text still requiring retrieval", ""] + [f"- {item}" for item in missing_rust_text]
     (out_dir / "THIRD-PARTY-NOTICES.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
