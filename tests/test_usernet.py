@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -21,6 +22,19 @@ class UserNetTests(unittest.TestCase):
         manifest["version"] = "../bad"
         with self.assertRaises(ValueError):
             fetcher.spec(manifest)
+
+    def test_localzet_source_patch_is_pinned_and_covers_both_races(self):
+        manifest = json.loads((ROOT / "config/upstream/usernet.json").read_text())
+        patches = manifest["source_build"]["localzet_patches"]
+        self.assertEqual(len(patches), 1)
+        record = patches[0]
+        patch_path = ROOT / record["file"]
+        self.assertTrue(patch_path.is_file())
+        self.assertEqual(hashlib.sha256(patch_path.read_bytes()).hexdigest(), record["sha256"])
+        patch = patch_path.read_text()
+        self.assertIn("safeDelete", patch)
+        self.assertIn("latest.url != before.url", patch)
+        self.assertIn("0001-localzet-runtime-race-fixes.patch", record["file"])
 
     def test_classification_does_not_leak_addresses(self):
         self.assertEqual(classify("manual", [("127.0.0.1", 7890), ("::1", 7891),

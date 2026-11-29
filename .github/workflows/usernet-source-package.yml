@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - "config/upstream/usernet.json"
+      - "patches/usernet/**"
+      - "tests/test_usernet.py"
       - "scripts/ci/build-usernet-source-package.sh"
       - "scripts/ci/audit-usernet-licenses.py"
       - ".github/workflows/usernet-source-package.yml"
@@ -88,7 +90,7 @@ jobs:
         working-directory: UserNet
         run: |
           mkdir -p "$OUT_DIR"
-          git -C "$USERNET_SOURCE_DIR" apply --check "$GITHUB_WORKSPACE/patches/usernet/0001-idempotent-safe-delete.patch"
+          git -C "$USERNET_SOURCE_DIR" apply --check "$GITHUB_WORKSPACE/patches/usernet/0001-localzet-runtime-race-fixes.patch"
           git -C "$USERNET_SOURCE_DIR" apply "$GITHUB_WORKSPACE/patches/usernet/0001-idempotent-safe-delete.patch"
           git -C "$USERNET_SOURCE_DIR" diff --check
           if [ ! -s services/helper/Cargo.lock ]; then

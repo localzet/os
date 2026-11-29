@@ -26,6 +26,7 @@ tracked_expected = {
     " M core/go.sum",
     " M lib/common/file.dart",
     " M test/common/file_test.dart",
+    " M lib/providers/actions/clash_providers.dart",
 }
 optional_generated = {"?? services/helper/Cargo.lock"}
 allowed = tracked_expected | optional_generated
@@ -33,7 +34,7 @@ allowed = tracked_expected | optional_generated
 # Cargo ignores this generated lockfile in the pinned upstream tree. Its absence
 # from git status is therefore normal; validate the file itself independently.
 if set(lines) != tracked_expected and set(lines) != tracked_expected | optional_generated:
-    print("Unexpected UserNet source modifications; expected only the pinned Go manifests and the reviewed Localzet race fix:", file=sys.stderr)
+    print("Unexpected UserNet source modifications; expected only the pinned Go manifests and the reviewed Localzet race fixes:", file=sys.stderr)
     print("\\n".join(lines), file=sys.stderr)
     raise SystemExit(1)
 lockfile = source_dir / "services/helper/Cargo.lock"
@@ -42,7 +43,7 @@ if not lockfile.is_file() or lockfile.stat().st_size == 0:
 PY
 
 repo_root="$(realpath "$(dirname "$0")/../..")"
-localzet_patch_file="$repo_root/patches/usernet/0001-idempotent-safe-delete.patch"
+localzet_patch_file="$repo_root/patches/usernet/0001-localzet-runtime-race-fixes.patch"
 localzet_patch_manifest="$repo_root/config/upstream/usernet.json"
 localzet_patch_sha="$(sha256sum "$localzet_patch_file" | awk '{print $1}')"
 localzet_patch_expected_sha="$(python3 - "$localzet_patch_manifest" <<'PY'
@@ -51,7 +52,7 @@ from pathlib import Path
 manifest = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 records = manifest.get("source_build", {}).get("localzet_patches", [])
 matches = [row for row in records
-           if isinstance(row, dict) and row.get("file") == "patches/usernet/0001-idempotent-safe-delete.patch"]
+           if isinstance(row, dict) and row.get("file") == "patches/usernet/0001-localzet-runtime-race-fixes.patch"]
 if len(matches) != 1:
     raise SystemExit("Expected exactly one pinned Localzet UserNet patch in the source manifest")
 digest = matches[0].get("sha256", "")
@@ -66,7 +67,7 @@ PY
 }
 git -C "$source_dir" apply --reverse --check "$localzet_patch_file"
 git -C "$source_dir" diff --check
-cp "$localzet_patch_file" "$out_dir/0001-idempotent-safe-delete.patch"
+cp "$localzet_patch_file" "$out_dir/0001-localzet-runtime-race-fixes.patch"
 
 export TZ=UTC
 export LC_ALL=C.UTF-8
@@ -94,7 +95,7 @@ fi
 
 go_mod_sha="$(sha256sum core/go.mod | awk '{print $1}')"
 go_sum_sha="$(sha256sum core/go.sum | awk '{print $1}')"
-git -C "$source_dir" diff -- core/go.mod core/go.sum lib/common/file.dart test/common/file_test.dart > "$out_dir/source-patches.patch"
+git -C "$source_dir" diff -- core/go.mod core/go.sum lib/common/file.dart test/common/file_test.dart lib/providers/actions/clash_providers.dart > "$out_dir/source-patches.patch"
 test -s "$out_dir/source-patches.patch"
 source_patch_sha="$(sha256sum "$out_dir/source-patches.patch" | awk '{print $1}')"
 cp core/go.mod "$out_dir/core-go.mod"
@@ -183,7 +184,7 @@ cp "$out_dir/flutter-deps.json" "$doc_dir/third-party/flutter-deps.json"
 cp "$out_dir/core-go.mod" "$doc_dir/third-party/core-go.mod"
 cp "$out_dir/core-go.sum" "$doc_dir/third-party/core-go.sum"
 cp "$out_dir/source-patches.patch" "$doc_dir/third-party/source-patches.patch"
-cp "$localzet_patch_file" "$doc_dir/third-party/0001-idempotent-safe-delete.patch"
+cp "$localzet_patch_file" "$doc_dir/third-party/0001-localzet-runtime-race-fixes.patch"
 cp -a "$out_dir/licenses/go/." "$doc_dir/third-party/go/"
 cp -a "$out_dir/licenses/rust/." "$doc_dir/third-party/rust/"
 
@@ -251,9 +252,9 @@ data = {
   ],
   "localzet_patches": [
     {
-      "file": "0001-idempotent-safe-delete.patch",
+      "file": "0001-localzet-runtime-race-fixes.patch",
       "sha256": localzet_patch_sha,
-      "purpose": "Make concurrent cache cleanup idempotent after the exists/delete race; includes a regression test."
+      "purpose": "Make cache deletion idempotent and discard a remote rule-set download when its source URL changes while the download is in flight; includes upstream regression coverage."
     }
   ],
   "patched_manifests": {
@@ -377,6 +378,6 @@ cat > "$out_dir/usernet-build-manifest.json" <<EOF
 EOF
 (
   cd "$out_dir"
-  sha256sum UserNet-linux-amd64.deb "UserNet-source-$USERNET_SOURCE_COMMIT.tar.zst" usernet-build-manifest.json source-patches.patch 0001-idempotent-safe-delete.patch > SHA256SUMS
+  sha256sum UserNet-linux-amd64.deb "UserNet-source-$USERNET_SOURCE_COMMIT.tar.zst" usernet-build-manifest.json source-patches.patch 0001-localzet-runtime-race-fixes.patch > SHA256SUMS
 )
 echo "UserNet source package built and audited: $out_dir/UserNet-linux-amd64.deb"
