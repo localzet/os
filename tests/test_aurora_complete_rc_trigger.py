@@ -29,7 +29,7 @@ class AuroraCompleteRcTriggerTests(unittest.TestCase):
         self.assertIn("--expect-office --expect-executive-review", WORKFLOW)
         self.assertIn("--expect-foreign-disk", WORKFLOW)
         self.assertEqual(
-            WORKFLOW.count('|| "$GITHUB_REF_NAME" == design/aurora-glass-installed-acceptance'),
+            WORKFLOW.count("github.head_ref == 'design/aurora-glass-installed-acceptance' && github.base_ref == 'integration/aurora-professional-candidate'"),
             3,
         )
 
