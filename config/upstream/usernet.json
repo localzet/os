@@ -57,7 +57,17 @@
         "purpose": "Make cache deletion idempotent and discard a remote rule-set download when its source URL changes while the download is in flight; includes upstream regression coverage."
       }
     ],
-    "status": "source-build-and-installed-smoke-passed"
+    "status": "previous-source-build-passed-current-validation-blocked",
+    "previous_build_run": "46256000259",
+    "previous_installed_smoke_run": "46256000256",
+    "latest_validation": {
+      "workflow_run": "46286068514",
+      "status": "blocked-upstream-test",
+      "step": "go test ./...",
+      "test": "core.TestHandleProbeSendsTheRequestWithTheHandshake",
+      "observed": "chains = [], want the outbound the tunnel picked",
+      "package_produced": false
+    }
   },
   "license_review_status": "blocked-license-compatibility",
   "redistribution_status": "not-approved-license-incompatibility"
