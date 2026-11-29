@@ -32,3 +32,7 @@ The generated Go inventory and the actual `FlClashCore` Go build metadata show t
 UserNet itself is **GPL-3.0-only**. GPL-2.0-only is not compatible with GPL-3.0-only for this combined binary absent an explicit permission/exception or a compatible replacement. Do not relabel the dependency as “or later”, remove it from the report, or include this DEB in a redistributable ISO until the issue is resolved and independently reviewed.
 
 The two Flutter/Dart placeholder license files (`plugins/proxy/LICENSE` and `plugins/rust_api/LICENSE`) and the unsigned supplemental MetaCubeX/chacha MIT license commit remain additional manual-review items. The package remains engineering-only.
+
+## Latest source audit attempt — 2026-11-29
+
+The pinned source commit and Localzet patch were checked, but the latest source-package workflow [46286068514](https://github.com/localzet/os/actions/runs/46286068514) stopped during `go test ./...` before packaging. The upstream test `core.TestHandleProbeSendsTheRequestWithTheHandshake` failed because the observed route chain was empty (`chains = []`) where the test expected `[DIRECT]`. No DEB was produced by that attempt. The test is not skipped or weakened; the source-package audit remains manually runnable on its dedicated RC branch while UserNet is excluded from the ISO. The earlier successful build/smoke remains historical evidence only and does not override this newer failure or the independent GPL compatibility blocker.
