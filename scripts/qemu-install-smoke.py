@@ -60,6 +60,7 @@ def foreign_disk(scratch: Path, path: Path) -> None:
         f"echo {FOREIGN_READY}\n"
         "insmod part_gpt\n"
         "insmod fat\n"
+        "insmod chain\n"
         "search --no-floppy --label FOREIGN --set=esp\n"
         "if [ -f ($esp)/EFI/Microsoft/Boot/bootmgfw.efi ]; then\n"
         "  echo LOCALZET_WINDOWS_BOOT_MANAGER_CHAINLOAD\n"
