@@ -1783,7 +1783,7 @@ fi
 install -d -m 0700 /run/localzet-candidate-check
 glass_probe=/run/localzet-candidate-check/glass-probe.jpg
 if ! timeout 10s head -c "$glass_probe_size" "$glass_probe_raw" > "$glass_probe"; then
-    printf 'LOCALZET_GLASS_DIAG_FAILURE fwcfg-glass-probe-read-timeout\\n'
+    printf 'LOCALZET_GLASS_DIAG_FAILURE fwcfg-glass-probe-read-timeout\n'
     exit 1
 fi
 chown root:root "$glass_probe"
