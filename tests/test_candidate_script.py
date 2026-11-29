@@ -34,7 +34,7 @@ class CandidateScriptTests(unittest.TestCase):
         backup = 'wallpaper_backup=/run/localzet-candidate-check/executive-dusk.original'
         copy = 'cp -- "$wallpaper" "$wallpaper_backup"'
         verify = 'test -s "$wallpaper_backup"'
-        self.assertIn(backup + "\\n" + copy + "\\n" + verify, script)
+        self.assertIn(backup + "\n" + copy + "\n" + verify, script)
         self.assertNotIn(backup + "cp --", script)
         self.assertLess(script.index(copy), script.index("trap restore_glass_wallpaper EXIT"))
         subprocess.run(["bash", "-n"], input=script, text=True, check=True)
