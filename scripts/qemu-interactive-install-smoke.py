@@ -325,8 +325,8 @@ class Guest:
                 # two-line title or a small sidebar label. Inspect enlarged,
                 # independent crops instead of weakening the foreground check.
                 from PIL import Image
-                title_path = path.with_name(f"\${path.stem}-title.png")
-                sidebar_path = path.with_name(f"\${path.stem}-sidebar.png")
+                title_path = path.with_name(f"${path.stem}-title.png")
+                sidebar_path = path.with_name(f"${path.stem}-sidebar.png")
                 with Image.open(path) as screenshot:
                     if screenshot.size != (1280, 800):
                         raise RuntimeError(f"Unexpected installed Containers frame size: {screenshot.size}")

@@ -282,6 +282,7 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertIn("Installed Containers full-screen evidence", source)
         self.assertIn('["tesseract", str(path), "stdout", "-l", "eng"]', source)
         self.assertIn('title_path = path.with_name', source)
+        self.assertNotIn(r'f"\\${path.stem}', source)
         self.assertIn('sidebar_path = path.with_name', source)
         self.assertIn('Image.Resampling.LANCZOS', source)
         self.assertIn('"localzet os"', source)
