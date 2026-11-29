@@ -42,11 +42,11 @@ def foreign_disk(scratch: Path, path: Path) -> None:
 
     windows_config = scratch / "windows-bootmgfw.cfg"
     windows_config.write_text(
-        "serial --unit=0 --speed=115200\\n"
-        "terminal_output serial\\n"
-        "echo\\n"
-        f"echo {WINDOWS_READY}\\n"
-        "sleep 120\\n"
+        "serial --unit=0 --speed=115200\n"
+        "terminal_output serial\n"
+        "echo\n"
+        f"echo {WINDOWS_READY}\n"
+        "sleep 120\n"
     )
     windows_loader = scratch / "windows-bootmgfw.efi"
     subprocess.run(["grub-mkstandalone", "-O", "x86_64-efi", "-o", str(windows_loader),
@@ -54,20 +54,20 @@ def foreign_disk(scratch: Path, path: Path) -> None:
 
     config = scratch / "foreign-grub.cfg"
     config.write_text(
-        "serial --unit=0 --speed=115200\\n"
-        "terminal_output serial\\n"
-        "echo\\n"
-        f"echo {FOREIGN_READY}\\n"
-        "insmod part_gpt\\n"
-        "insmod fat\\n"
-        "search --no-floppy --label FOREIGN --set=esp\\n"
-        "if [ -f ($esp)/EFI/Microsoft/Boot/bootmgfw.efi ]; then\\n"
-        "  echo LOCALZET_WINDOWS_BOOT_MANAGER_CHAINLOAD\\n"
-        "  chainloader ($esp)/EFI/Microsoft/Boot/bootmgfw.efi\\n"
-        "  boot\\n"
-        "fi\\n"
-        "echo LOCALZET_WINDOWS_BOOT_MANAGER_MISSING\\n"
-        "sleep 120\\n"
+        "serial --unit=0 --speed=115200\n"
+        "terminal_output serial\n"
+        "echo\n"
+        f"echo {FOREIGN_READY}\n"
+        "insmod part_gpt\n"
+        "insmod fat\n"
+        "search --no-floppy --label FOREIGN --set=esp\n"
+        "if [ -f ($esp)/EFI/Microsoft/Boot/bootmgfw.efi ]; then\n"
+        "  echo LOCALZET_WINDOWS_BOOT_MANAGER_CHAINLOAD\n"
+        "  chainloader ($esp)/EFI/Microsoft/Boot/bootmgfw.efi\n"
+        "  boot\n"
+        "fi\n"
+        "echo LOCALZET_WINDOWS_BOOT_MANAGER_MISSING\n"
+        "sleep 120\n"
     )
     loader = scratch / "foreign-bootx64.efi"
     subprocess.run(["grub-mkstandalone", "-O", "x86_64-efi", "-o", str(loader),
@@ -79,7 +79,7 @@ def foreign_disk(scratch: Path, path: Path) -> None:
     subprocess.run(["mcopy", "-i", str(esp), str(windows_loader),
                     "::/EFI/Microsoft/Boot/bootmgfw.efi"], check=True)
     bcd = scratch / "windows-bcd-fixture.bin"
-    bcd.write_bytes(b"LOCALZET SYNTHETIC WINDOWS BCD FIXTURE\\0\\x01\\x02\\n")
+    bcd.write_bytes(b"LOCALZET SYNTHETIC WINDOWS BCD FIXTURE\0\x01\x02\n")
     subprocess.run(["mcopy", "-i", str(esp), str(bcd), "::/EFI/Microsoft/Boot/BCD"], check=True)
 
     data = scratch / "foreign-data.img"
