@@ -20,6 +20,28 @@ def sha256(path: Path) -> str:
             h.update(chunk)
     return h.hexdigest()
 
+def read_go_license_rows(path: Path) -> list[dict[str, str | None]]:
+    """Parse go-licenses CSV in its documented package,url,license column order."""
+    rows: list[dict[str, str | None]] = []
+    with path.open(newline="", encoding="utf-8") as stream:
+        for row in csv.reader(stream):
+            if not row or all(not value.strip() for value in row):
+                continue
+            if row[0].strip().lower() in {"package", "module", "import path"}:
+                continue
+            if len(row) < 3:
+                fail(f"malformed go-licenses row; expected package,url,license: {row!r}")
+            package_name, license_url, license_name = (value.strip() for value in row[:3])
+            if not license_name or license_name.upper() in {"UNKNOWN", "NOASSERTION", "UNLICENSED"}:
+                fail(f"Go dependency has no recognized license: {package_name}")
+            rows.append({
+                "package": package_name,
+                "license": license_name,
+                "url": license_url or None,
+            })
+    return rows
+
+
 def main() -> None:
     if len(sys.argv) != 10:
         fail("usage: audit-usernet-licenses.py CARGO_METADATA GO_REPORT FLUTTER_LICENSES PUBSPEC_LOCK CARGO_ROOT OUT_DIR SOURCE_LICENSE FLUTTER_REVIEW_JSON GO_LICENSE_OVERRIDE_MANIFEST")
@@ -85,21 +107,7 @@ def main() -> None:
             "source": package.get("source"),
         })
 
-    go_rows = []
-    with go_report.open(newline="", encoding="utf-8") as stream:
-        reader = csv.reader(stream)
-        for row in reader:
-            if not row or all(not value.strip() for value in row):
-                continue
-            if row[0].strip().lower() in {"package", "module", "import path"}:
-                continue
-            if len(row) < 2:
-                fail(f"malformed go-licenses row: {row!r}")
-            package_name = row[0].strip()
-            license_name = row[1].strip()
-            if not license_name or license_name.upper() in {"UNKNOWN", "NOASSERTION", "UNLICENSED"}:
-                fail(f"Go dependency has no recognized license: {package_name}")
-            go_rows.append({"package": package_name, "license": license_name, "url": row[2].strip() if len(row) > 2 else None})
+    go_rows = read_go_license_rows(go_report)
 
     # go-licenses cannot infer a license for this module at the exact v0.1.5
     # tag: the repository added its root MIT LICENSE in a direct child commit.
@@ -114,6 +122,8 @@ def main() -> None:
         "license_commit": "7b981d42c3baca5a004e7b0ecfb9b67ee20e583a",
         "license_commit_parent": "07294f500ca8384015f6cc21311de7b6f093607d",
         "license_commit_files": ["LICENSE"],
+        "source_repository": "https://github.com/MetaCubeX/chacha",
+        "source_tag": "v0.1.5",
         "license_url": "https://github.com/MetaCubeX/chacha/blob/7b981d42c3baca5a004e7b0ecfb9b67ee20e583a/LICENSE",
     }
     overrides = override_manifest.get("overrides", [])
