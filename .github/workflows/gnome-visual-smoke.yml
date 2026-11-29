@@ -30,7 +30,7 @@ jobs:
           set -Eeuo pipefail
           . /etc/os-release
           if [[ "${ID:-}" != "ubuntu" || "${VERSION_ID:-}" != "26.04" || "${VERSION_CODENAME:-}" != "resolute" ]]; then
-            printf 'Expected Ubuntu 26.04 resolute runner; got ID=%s VERSION_ID=%s CODENAME=%s\\n' "${ID:-unknown}" "${VERSION_ID:-unknown}" "${VERSION_CODENAME:-unknown}" >&2
+            printf 'Expected Ubuntu 26.04 resolute runner; got ID=%s VERSION_ID=%s CODENAME=%s\n' "${ID:-unknown}" "${VERSION_ID:-unknown}" "${VERSION_CODENAME:-unknown}" >&2
             exit 1
           fi
           keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
@@ -40,18 +40,18 @@ jobs:
           if [[ -z "$candidate" || "$candidate" == "(none)" ]]; then
             echo "Ubuntu GNOME packages are absent from the runner's active sources; adding the signed Resolute archive."
             sudo tee /etc/apt/sources.list.d/localzet-gnome-devkit.sources >/dev/null <<EOF
-Types: deb
-URIs: https://archive.ubuntu.com/ubuntu
-Suites: ${VERSION_CODENAME} ${VERSION_CODENAME}-updates ${VERSION_CODENAME}-backports
-Components: main universe
-Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          Types: deb
+          URIs: https://archive.ubuntu.com/ubuntu
+          Suites: ${VERSION_CODENAME} ${VERSION_CODENAME}-updates ${VERSION_CODENAME}-backports
+          Components: main universe
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 
-Types: deb
-URIs: https://security.ubuntu.com/ubuntu
-Suites: ${VERSION_CODENAME}-security
-Components: main universe
-Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-EOF
+          Types: deb
+          URIs: https://security.ubuntu.com/ubuntu
+          Suites: ${VERSION_CODENAME}-security
+          Components: main universe
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          EOF
             sudo apt-get -o Acquire::Retries=2 update
             candidate="$(apt-cache policy gnome-shell | awk '/Candidate:/ { print $2; exit }')"
           fi
