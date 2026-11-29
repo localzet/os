@@ -12,6 +12,24 @@ spec.loader.exec_module(module)
 
 
 class CandidateScriptTests(unittest.TestCase):
+    def test_shell_geometry_receipts_accept_csv_and_legacy_whitespace(self):
+        marker = b"LOCALZET_CANDIDATE_GLASS_BUTTON"
+        self.assertEqual(
+            module.parse_serial_geometry(marker + b" 486,746,38,40", marker),
+            (486, 746, 38, 40),
+        )
+        self.assertEqual(
+            module.parse_serial_geometry(marker + b" 486 746 38 40", marker),
+            (486, 746, 38, 40),
+        )
+        for malformed in (
+            marker + b" 486,746,38",
+            marker + b" 486,746,38,forty",
+            b"OTHER_MARKER 486,746,38,40",
+        ):
+            with self.subTest(receipt=malformed), self.assertRaises(ValueError):
+                module.parse_serial_geometry(malformed, marker)
+
     def test_log_fixture_ocr_normalizes_only_separators(self):
         self.assertEqual(
             module.compact_ocr_alnum("localzet log fixture"),
