@@ -1,6 +1,13 @@
 # ONLYOFFICE native package review
 
-ONLYOFFICE Desktop Editors remains mandatory in Standard and Complete.
+ONLYOFFICE Desktop Editors is the required office target for Standard and
+Complete; it replaces LibreOffice. The supported user-facing installation
+path is a one-click App Center offer from the signed Flathub remote after
+explicit user consent. The Flatpak payload is not bundled in the ISO and its
+current host-filesystem/network permissions must be disclosed. This document
+tracks the separate native DEB engineering path only; its unresolved review
+does not remove the supported Flathub offer.
+
 Official upstream 10.0.0 provides amd64 DEB and x86_64 AppImage assets
 with SHA-256 digests at https://github.com/ONLYOFFICE/DesktopEditors/releases/tag/v10.0.0.
 The engineering manifest pins exact sizes and digests; no latest URL,
@@ -11,8 +18,8 @@ The CI downloads the original DEB, checks metadata, inventories its files
 and control scripts without executing them, and simulates the dependency
 plan against the signed Ubuntu archive. Font EULA dependencies or package
 removal stop review. The AppImage smoke exposed missing XCB dependencies and then failed to find
-an editor window in Xvfb. For the desired native distribution path, CI now
-installs the exact DEB after the metadata/dependency checks, verifies no
+an editor window in Xvfb. For the native engineering path, CI installs the
+exact DEB after the metadata/dependency checks, verifies no
 preinst/postinst/prerm/config scripts, saves the upstream license and runs
 the original desktop launcher unprivileged. This is only disposable CI,
 not ISO distribution approval. The upstream postrm purge branch deletes
@@ -22,8 +29,9 @@ Next inspect the control scripts, license and font provenance, verify the
 official update/signature mechanism, then install the native package in
 disposable rootfs with no unreviewed external repositories. Verify offline
 DOCX/XLSX/PPTX open, edit, save and reopen, PDF, printing, Cyrillic and file
-associations. Only after actual native package and license gates pass
-enable Standard/Complete provisioning. Do not ship the 10.0.0 version
+associations. Only after the native package's source, license and update
+gates pass may this DEB be considered for image provisioning. This does not
+block the signed Flathub App Center offer. Do not ship the 10.0.0 version
 indefinitely; update review must track security releases.
 
 ## Native installed-image engineering review
@@ -38,7 +46,7 @@ an ISO, installs it from USB in QEMU with networking disabled and launches
 the native editor in the authenticated GNOME user session. It uploads only
 logs and screenshots, not the image. This does not satisfy the AGPL source
 and third-party attribution/redistribution review, nor DOCX/XLSX/PPTX editing
-and update acceptance. The default profile remains planning-only.
+and update acceptance. The native DEB path remains engineering-only.
 
 ## Installed runtime isolation, November 18
 
@@ -55,4 +63,4 @@ The native installed diagnostic on product-next b8a23a8 (44384520726) rendered t
 
 ## Public ISO artifact gate
 
-The current pinned 10.0.0-169 DEB has an unverified corresponding-source mapping and no verified update channel. The unified Complete RC may install it only in disposable CI and run the real installed-image tests. The public workflow must not upload an ISO containing this package: it uploads test evidence, inventory and the exact ISO checksum only. The ISO artifact is enabled only when the upstream source mapping, redistribution status and supported update channel are explicitly marked verified in the manifest. This is an artifact-distribution gate, not a waiver of the owner-approved ONLYOFFICE requirement.
+The current pinned 10.0.0-169 DEB has an unverified corresponding-source mapping and no verified update channel. The unified Complete RC may install it only in disposable CI and run the real installed-image tests. The public workflow must not upload an ISO containing this native package: it uploads test evidence, inventory and the exact ISO checksum only. The supported Flathub offer is external and its payload is not included in the ISO. The native DEB may be considered for an ISO only when the upstream source mapping, redistribution status and supported update channel are explicitly marked verified in the manifest. This is an artifact-distribution gate, not a waiver of the owner-approved ONLYOFFICE requirement.
