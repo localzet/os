@@ -342,7 +342,7 @@ ADW_DEBUG_COLOR_SCHEME=prefer-dark GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=n
     dbus-run-session -- /usr/bin/python3 scripts/ci/containers-populated-gtk.py "$name" "$image" "$out"
 # The real Docker inventory must be captured in Aurora's default dark theme,
 # not a runner-dependent light session.
-dark_surface="$(convert "$out/populated-containers.png" -format '%[fx:p{700,500}.r+p{700,500}.g+p{700,500}.b]' info:)"
+dark_surface="$(convert "$out/populated-containers.png" -format '%[fx:p{700,600}.r+p{700,500}.g+p{700,500}.b]' info:)"
 awk -v value="$dark_surface" 'BEGIN { exit !(value < 0.6) }' || {
     echo "Expected populated Containers to use Aurora dark surfaces, RGB sum $dark_surface" >&2
     exit 1
