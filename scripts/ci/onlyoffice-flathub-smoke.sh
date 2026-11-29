@@ -149,7 +149,7 @@ metrics = module.visual_metrics(Path(sys.argv[2]))
 print(metrics)
 raise SystemExit(0 if module.meaningful(metrics) else 1)
 PY
-    printf '%s\\n' "$window" > "$out/$stem-window-id.txt"
+    printf '%s\n' "$window" > "$out/$stem-window-id.txt"
 }
 
 close_document() {
