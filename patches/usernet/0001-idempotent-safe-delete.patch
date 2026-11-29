@@ -34,4 +34,5 @@ diff --git a/test/common/file_test.dart b/test/common/file_test.dart
 +
 +      expect(File(path).existsSync(), isFalse);
 +    });
-   }); }
+   });
+ }
