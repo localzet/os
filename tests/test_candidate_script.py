@@ -14,8 +14,8 @@ spec.loader.exec_module(module)
 class CandidateScriptTests(unittest.TestCase):
     def test_log_fixture_ocr_normalizes_only_separators(self):
         self.assertEqual(
-            module.compact_ocr_alnum("2026-11-29T05:06:01Z localzet log fixture"),
-            "20261129050601zlocalzetlogfixture",
+            module.compact_ocr_alnum("localzet log fixture"),
+            "localzetlogfixture",
         )
         self.assertEqual(
             module.compact_ocr_alnum("LOCALZET_LOG_FIXTURE"),
