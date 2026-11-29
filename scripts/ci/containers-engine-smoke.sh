@@ -338,8 +338,15 @@ for kind, predicate in (
     print("PASS: real", kind, "inventory")
 PY
 # Real populated GTK UI, before removing any fixture resources.
-GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none xvfb-run -a -s '-screen 0 1440x900x24' \
+ADW_DEBUG_COLOR_SCHEME=prefer-dark GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none xvfb-run -a -s '-screen 0 1440x900x24' \
     dbus-run-session -- /usr/bin/python3 scripts/ci/containers-populated-gtk.py "$name" "$image" "$out"
+# The real Docker inventory must be captured in Aurora's default dark theme,
+# not a runner-dependent light session.
+dark_surface="$(convert "$out/populated-containers.png" -format '%[fx:p{700,500}.r+p{700,500}.g+p{700,500}.b]' info:)"
+awk -v value="$dark_surface" 'BEGIN { exit !(value < 0.6) }' || {
+    echo "Expected populated Containers to use Aurora dark surfaces, RGB sum $dark_surface" >&2
+    exit 1
+}
 # Create an advanced fixture with real options, then remove only that fixture.
 advanced="$name-advanced"
 docker_local inspect "$advanced" >/dev/null 2>&1 && exit 1
