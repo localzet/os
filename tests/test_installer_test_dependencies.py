@@ -6,14 +6,26 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class InstallerTestDependencyTests(unittest.TestCase):
-    def test_interactive_installed_smoke_tools_are_test_only(self):
+    def test_gui_inspection_tools_require_a_disposable_candidate(self):
         script = (ROOT / "scripts/build-live-rootfs.sh").read_text(encoding="utf-8")
-        marker = 'if [[ "${LOCALZET_INSTALL_TEST:-0}" == 1 || "${LOCALZET_INSTALLER:-0}" == 1 ]]; then'
-        self.assertIn(marker, script)
-        block = script.split(marker, 1)[1].split("\nfi", 1)[0]
+        installer_marker = 'if [[ "${LOCALZET_INSTALL_TEST:-0}" == 1 || "${LOCALZET_INSTALLER:-0}" == 1 ]]; then'
+        installer_block = script.split(installer_marker, 1)[1].split("\nfi", 1)[0]
+        self.assertNotIn("x11-utils", installer_block)
+        self.assertNotIn("xdotool", installer_block)
+        self.assertNotIn("imagemagick", installer_block)
+
+        ci_marker = 'if [[ "${LOCALZET_CI_GUI_TEST:-0}" == 1 ]]; then'
+        self.assertIn(ci_marker, script)
+        ci_block = script.split(ci_marker, 1)[1].split("\nfi", 1)[0]
         for package in ("x11-utils", "xdotool", "imagemagick"):
-            self.assertIn(package, block)
-        self.assertIn("export LOCALZET_INSTALL_TEST LOCALZET_INSTALLER", block)
+            self.assertIn(package, ci_block)
+        self.assertIn('"${LOCALZET_DISPOSABLE_VM:-0}" == 1', ci_block)
+        self.assertIn('"${LOCALZET_INSTALLER:-0}" == 1', ci_block)
+        self.assertIn('"${LOCALZET_INSTALL_TEST:-0}" == 1', ci_block)
+
+    def test_complete_candidate_explicitly_requests_test_tools(self):
+        workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text(encoding="utf-8")
+        self.assertIn("LOCALZET_CI_GUI_TEST=1", workflow)
 
 
 if __name__ == "__main__":
