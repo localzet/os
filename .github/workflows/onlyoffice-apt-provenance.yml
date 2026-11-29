@@ -30,6 +30,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: onlyoffice-official-apt-provenance
-          path: "$RUNNER_TEMP/onlyoffice-apt-evidence/"
+          path: "${{ runner.temp }}/onlyoffice-apt-evidence/"
           if-no-files-found: warn
           retention-days: 7

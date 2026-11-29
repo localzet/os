@@ -9,10 +9,11 @@ key="$work/GPG-KEY-ONLYOFFICE"
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
   --connect-timeout 20 --max-time 120 \
   https://download.onlyoffice.com/GPG-KEY-ONLYOFFICE -o "$key"
-fingerprint="$(gpg --batch --with-colons --show-keys "$key" | awk -F: '$1 == "fpr" { print toupper($10); exit }')"
+key_metadata="$(gpg --batch --with-colons --show-keys "$key")"
+fingerprint="$(awk -F: '$1 == "fpr" { print toupper($10); exit }' <<< "$key_metadata")"
 expected="E09CA29F6E178040EF22B4098320CA65CB2DE8E5"
 test "$fingerprint" = "$expected"
-gpg --batch --with-colons --show-keys "$key" > "$out/key-metadata.colons"
+printf '%s\\n' "$key_metadata" > "$out/key-metadata.colons"
 printf '%s\n' "$fingerprint" > "$out/key-fingerprint.txt"
 gpg --batch --dearmor --output "$work/onlyoffice.gpg" "$key"
 install -D -m 0644 "$work/onlyoffice.gpg" /usr/share/keyrings/onlyoffice.gpg

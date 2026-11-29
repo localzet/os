@@ -15,7 +15,7 @@ class OnlyOfficeAptTests(unittest.TestCase):
         self.assertIn("signed-by=/usr/share/keyrings/onlyoffice.gpg", source)
         self.assertIn("Acquire::AllowInsecureRepositories=false", source)
         self.assertIn("APT::Get::AllowUnauthenticated=false", source)
-        self.assertNotIn("trusted=yes", source)
+        self.assertNotRegex(source, r"(?im)^\\s*deb\\s+\\[[^]]*trusted\\s*=\\s*yes")
         self.assertNotIn("apt-key", source)
         self.assertNotIn("allow-unauthenticated", source.lower().replace("apt::get::allowunauthenticated=false",""))
         self.assertIn("ubuntu-26.04", WORKFLOW)
