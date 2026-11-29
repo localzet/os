@@ -184,9 +184,15 @@ test -x "$core_binary" || {
   exit 1
 }
 go version -m "$core_binary" > "$out_dir/FlClashCore-buildinfo.txt"
-go_lzo_marker="dep github.com/rasky/go-lzo v0.0.0-20200203143853-96a758eda86e"
-grep -Fq "$go_lzo_marker" "$out_dir/FlClashCore-buildinfo.txt" || {
+go_lzo_module="github.com/rasky/go-lzo"
+go_lzo_version="v0.0.0-20200203143853-96a758eda86e"
+# `go version -m` emits tab-separated columns, not space-separated text.
+# Parse the module and version fields so the check works across Go toolchains.
+awk -v module="$go_lzo_module" -v version="$go_lzo_version" \
+  '$1 == "dep" && $2 == module && $3 == version { found=1 } END { exit !found }' \
+  "$out_dir/FlClashCore-buildinfo.txt" || {
   echo "Expected GPL-2.0-only go-lzo dependency is not present in FlClashCore build info; review the license manifest" >&2
+  cat "$out_dir/FlClashCore-buildinfo.txt" >&2
   exit 1
 }
 core_buildinfo_sha="$(sha256sum "$out_dir/FlClashCore-buildinfo.txt" | awk '{print $1}')"
