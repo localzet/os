@@ -657,6 +657,7 @@ class ContainersTests(unittest.TestCase):
         script = (Path(__file__).resolve().parents[1] / "scripts/ci/containers-engine-smoke.sh").read_text()
         self.assertIn("ADW_DEBUG_COLOR_SCHEME=prefer-dark", script)
         self.assertIn('out/populated-containers.png', script)
+        self.assertIn("p{700,600}", script)
         self.assertIn("Expected populated Containers to use Aurora dark surfaces", script)
 
     def test_installed_container_ui_stays_open_for_live_metrics_and_logs(self):
