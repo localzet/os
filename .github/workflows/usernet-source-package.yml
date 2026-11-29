@@ -47,14 +47,17 @@ jobs:
           path: UserNet
           persist-credentials: false
 
-      - name: Install Linux build dependencies
+      - name: Install Linux build and disposable GUI smoke dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential clang cmake ninja-build pkg-config dpkg-dev fakeroot \
-            libgtk-3-dev libayatana-appindicator3-dev libsecret-1-dev \
-            libnotify-dev libxkbcommon-dev libglib2.0-dev libssl-dev \
-            libgl1-mesa-dev libegl1-mesa-dev zstd file python3-yaml
+            libgtk-3-dev libayatana-appindicator3-dev libayatana-appindicator3-1 \
+            libsecret-1-dev libsecret-1-0 libnotify-dev libnotify4 \
+            libxkbcommon-dev libglib2.0-dev libssl-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libegl1 libgl1 libgl1-mesa-dri libgles2 \
+            xvfb xauth dbus-x11 xdotool imagemagick python3-pil \
+            zstd file python3-yaml
 
       - name: Set up Flutter 3.47.6
         uses: subosito/flutter-action@e938fdf56512cc96ef2f93601a5a40bde3801046 # v2.19.0
@@ -93,7 +96,7 @@ jobs:
           mkdir -p "$OUT_DIR"
           git -C "$USERNET_SOURCE_DIR" apply --check "$GITHUB_WORKSPACE/patches/usernet/0001-localzet-runtime-race-fixes.patch"
           git -C "$USERNET_SOURCE_DIR" apply "$GITHUB_WORKSPACE/patches/usernet/0001-localzet-runtime-race-fixes.patch"
-          git -C "$USERNET_SOURCE_DIR" diff --check
+          git -C "$GITHUB_WORKSPACE/UserNet" diff --check
           if [ ! -s services/helper/Cargo.lock ]; then
             (cd services/helper && cargo generate-lockfile)
           fi
@@ -117,6 +120,82 @@ jobs:
       - name: Build, package, and audit the source-built DEB
         run: |
           bash scripts/ci/build-usernet-source-package.sh
+          test "$(dpkg-deb -f "$OUT_DIR/UserNet-linux-amd64.deb" Package)" = usernet
+          test "$(dpkg-deb -f "$OUT_DIR/UserNet-linux-amd64.deb" Version)" = "$USERNET_DEB_VERSION"
+          test "$(dpkg-deb -f "$OUT_DIR/UserNet-linux-amd64.deb" Architecture)" = amd64
+
+      - name: Install source-built DEB and smoke the actual client without enrollment
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$OUT_DIR/runtime-smoke" "$RUNNER_TEMP/usernet-source-home"
+          export HOME="$RUNNER_TEMP/usernet-source-home"
+          export XDG_CONFIG_HOME="$HOME/.config"
+          export XDG_DATA_HOME="$HOME/.local/share"
+          mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"
+
+          ip -j route show table main > "$OUT_DIR/runtime-smoke/routes-before.json"
+          sudo apt-get -s --no-install-recommends --no-remove install \
+            "$OUT_DIR/UserNet-linux-amd64.deb" > "$OUT_DIR/runtime-smoke/apt-plan.txt"
+          if grep -Eq '^Remv ' "$OUT_DIR/runtime-smoke/apt-plan.txt"; then
+            echo "Source-built UserNet install would remove an existing package" >&2
+            cat "$OUT_DIR/runtime-smoke/apt-plan.txt" >&2
+            exit 1
+          fi
+          if grep -Eiq 'DOWNGRADED|will be downgraded' "$OUT_DIR/runtime-smoke/apt-plan.txt"; then
+            echo "Source-built UserNet install would downgrade a package" >&2
+            cat "$OUT_DIR/runtime-smoke/apt-plan.txt" >&2
+            exit 1
+          fi
+
+          sudo apt-get -y --no-install-recommends --no-remove install \
+            "$OUT_DIR/UserNet-linux-amd64.deb"
+          test "$(dpkg-query -W -f='${Version}' usernet)" = "$USERNET_DEB_VERSION"
+          test -x /opt/UserNet/UserNet
+          test -f /usr/share/applications/com.localzet.usernet.desktop
+          ! systemctl is-active --quiet usernet-helper.service
+          ! systemctl is-enabled --quiet usernet-helper.service
+
+          xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash -euo pipefail -c '
+            export LIBGL_ALWAYS_SOFTWARE=1
+            /opt/UserNet/UserNet > "$OUT_DIR/runtime-smoke/ui.log" 2>&1 &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true" EXIT
+            window=""
+            for attempt in $(seq 1 30); do
+              kill -0 "$pid" || { cat "$OUT_DIR/runtime-smoke/ui.log"; exit 1; }
+              window="$(xdotool search --onlyvisible --name "[Uu]ser[Nn]et" | head -n 1 || true)"
+              test -z "$window" || break
+              sleep 2
+            done
+            test -n "$window"
+            xdotool getwindowname "$window" | grep -Ei "UserNet"
+            xdotool getwindowgeometry "$window" > "$OUT_DIR/runtime-smoke/window-geometry.txt"
+            sleep 3
+            import -window "$window" "$OUT_DIR/runtime-smoke/usernet-source-window.png"
+          '
+
+          python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          image_path = Path("out/usernet-source/runtime-smoke/usernet-source-window.png")
+          with Image.open(image_path) as image:
+              rgb = image.convert("RGB")
+              assert image.width >= 800 and image.height >= 500, image.size
+              assert len(set(rgb.resize((80, 50)).getdata())) >= 32, "Source-built UserNet window is blank"
+          print("PASS: source-built UserNet actual GUI window", image_path)
+          PY
+
+          ! systemctl is-active --quiet usernet-helper.service
+          ! systemctl is-enabled --quiet usernet-helper.service
+          ip -j route show table main > "$OUT_DIR/runtime-smoke/routes-after.json"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          def defaults(name):
+              return [row for row in json.loads(Path("out/usernet-source/runtime-smoke/" + name).read_text())
+                      if row.get("dst") == "default"]
+          assert defaults("routes-before.json") == defaults("routes-after.json")
+          PY
 
       - name: Upload source, package, provenance, and license evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
