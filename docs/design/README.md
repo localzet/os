@@ -604,3 +604,14 @@ approved violet; Localzet GTK and Shell components use the exact token values.
 Orange remains reserved for primary actions and meaningful focus. This
 restoration does not change functional acceptance gates or claim final visual
 approval; fresh installed-image captures and owner review remain required.
+
+### Native Files Violet × Ember alignment — 2026-11-28
+
+The installed/devkit review still showed the intermediate graphite Files
+palette after the 2026-11-27 restoration. The scoped Nautilus overlay now
+uses the canonical token values: deep violet background, violet sidebar and
+elevated pathbar, deep-violet selection, Ember keyboard focus and primary
+actions. It remains limited to dark mode with normal contrast; light and
+high-contrast modes retain upstream styling. The package must be rebuilt from
+the signed Ubuntu source and actual grid/list screenshots rechecked before
+this correction is considered accepted.
