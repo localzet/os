@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "name": "python-pptx",
+  "purpose": "CI-only generation of an original PPTX fixture for ONLYOFFICE acceptance; not shipped in Localzet OS.",
+  "repository": "https://github.com/scanny/python-pptx",
+  "tag": "v1.0.2",
+  "tag_object": "799d6b153eb69cf237191cf0ccd8568591dd9599",
+  "commit": "278b47b1dedd5b46ee84c286e77cdfb0bf4594be",
+  "license": "MIT",
+  "license_review": "The pinned upstream LICENSE file is checked in CI before importing the source package."
+}
