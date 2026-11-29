@@ -140,7 +140,7 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_fixtures_include_cyrillic_and_distinct_render_markers(self):
-        docx = (ROOT / "scripts/ci/office-fixture.py").read_text(encoding="utf-8")
+        docx = (ROOT / "scripts/ci/office-flatpak-docx-fixture.py").read_text(encoding="utf-8")
         formats = (ROOT / "scripts/ci/office-formats-fixture.py").read_text(encoding="utf-8")
         for marker in ("LOCALZET DOCX RENDER", "Привет, мир"):
             self.assertIn(marker, docx)
