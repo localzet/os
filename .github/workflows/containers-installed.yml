@@ -1,6 +1,8 @@
 name: Installed rootless Docker diagnostic
 on:
   workflow_dispatch:
+  push:
+    branches: [ci/aurora-professional-complete-rc]
   pull_request:
     paths:
       - 'src/localzet/rootless_docker.py'
