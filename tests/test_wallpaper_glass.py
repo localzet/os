@@ -147,7 +147,15 @@ class WallpaperGlassTests(unittest.TestCase):
         self.assertIn("int(width * .75)", qemu)
         self.assertIn("high_ratio >= .15", qemu)
         self.assertIn("low_ratio <= .15", qemu)
-        self.assertIn("base = (46, 36, 112) if x < 756 else (230, 120, 35)", qemu)
+        # The compact 360x225 probe scales to the same ~3.56 px checkerboard
+        # on the 1280x800 guest desktop, keeping the optical gate unchanged.
+        self.assertIn('probe = Image.new("RGB", (360, 225))', qemu)
+        self.assertIn("for y in range(225)", qemu)
+        self.assertIn("for x in range(360)", qemu)
+        self.assertIn("base = (46, 36, 112) if x < 189 else (230, 120, 35)", qemu)
+        self.assertIn("detail = (x + y) % 2", qemu)
+        self.assertIn("quality=90, subsampling=0", qemu)
+        self.assertIn("glass_probe_size <= 128 * 1024", qemu)
 
     def test_panel_and_dock_blur_wait_for_mapped_allocation(self):
         dock = (ROOT / "extensions/localzet-shell@localzet.com/dock.js").read_text()
