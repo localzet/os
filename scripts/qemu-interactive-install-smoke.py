@@ -843,6 +843,7 @@ launch_app() {
 }
 launch_app_x11() {
     local unit="$1" process_name="$2"
+    process_name="${process_name##*/}"
     shift 2
     runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
         DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
@@ -1840,10 +1841,31 @@ restore_glass_wallpaper() {
     gsettings_user set org.gnome.desktop.background picture-uri-dark "file://$wallpaper"
 }
 trap restore_glass_wallpaper EXIT
-for app in nautilus localzet-containers localzet-settings localzet-windows localzet-connect ptyxis gnome-control-center localzet-apps localzet-ai-workspace vlc qbittorrent; do
-    runuser -u localzet-test -- pkill -u "$uid" -x "$app" 2>/dev/null || true
+cleanup_started="$(date --iso-8601=seconds)"
+candidate_app_regex='(^|/)(nautilus|localzet-containers|localzet-settings|localzet-windows|localzet-connect|ptyxis|gnome-control-center|gnome-software|localzet-apps|localzet-ai-workspace|vlc|qbittorrent|onlyoffice-desktopeditors|DesktopEditors)([[:space:]]|$)'
+# The comm name is limited to 15 bytes; use the full command line for the longer Localzet apps.
+candidate_units="$(runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+    systemctl --user list-units --all --type=service --no-legend 'localzet-candidate-*' | awk '{print $1}')"
+if [[ -n "$candidate_units" ]]; then
+    while IFS= read -r unit; do
+        [[ -n "$unit" ]] || continue
+        runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+            systemctl --user stop "$unit" >/dev/null 2>&1 || true
+    done <<< "$candidate_units"
+fi
+runuser -u localzet-test -- pkill -u "$uid" -f "$candidate_app_regex" 2>/dev/null || true
+for attempt in $(seq 1 30); do
+    if ! pgrep -u "$uid" -f "$candidate_app_regex" >/dev/null 2>&1; then break; fi
+    sleep 1
 done
-runuser -u localzet-test -- pkill -u "$uid" -f 'onlyoffice-desktopeditors|DesktopEditors' 2>/dev/null || true
+remaining_apps="$(pgrep -a -u "$uid" -f "$candidate_app_regex" || true)"
+if [[ -n "$remaining_apps" ]]; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE app-processes-remain-before-optical-test\n'
+    printf '%s\n' "$remaining_apps"
+    exit 1
+fi
 install -o root -g root -m 0644 "$glass_probe" "$wallpaper"
 gsettings_user set org.gnome.desktop.background picture-uri 'file:///usr/share/backgrounds/budgie/mt_shuksan_by_ezspain.jpg'
 gsettings_user set org.gnome.desktop.background picture-uri-dark 'file:///usr/share/backgrounds/budgie/mt_shuksan_by_ezspain.jpg'
@@ -1853,6 +1875,21 @@ gsettings_user set org.gnome.desktop.background picture-uri-dark "file://$wallpa
 test "$(gsettings_user get org.gnome.desktop.background picture-uri-dark)" = "'file://$wallpaper'"
 test "$(gsettings_user get org.gnome.desktop.background picture-options)" = "'zoom'"
 sleep 3
+# Require a fresh compositor transition after the test apps are closed. A stale
+# startup "effect active" log must not hide a leftover application window.
+for attempt in $(seq 1 30); do
+    journal_after_cleanup="$(journalctl -b "_UID=$uid" --since "$cleanup_started" --no-pager -o cat)"
+    dock_state="$(grep -E 'Localzet Dock: (material=compositor|opaque fallback)' <<< "$journal_after_cleanup" | tail -n 1)"
+    panel_state="$(grep -E 'Localzet Glass: panel (background effect active|opaque fallback)' <<< "$journal_after_cleanup" | tail -n 1)"
+    if [[ "$dock_state" == *'material=compositor'* && "$panel_state" == *'background effect active'* ]]; then break; fi
+    sleep 1
+done
+if [[ "$dock_state" != *'material=compositor'* || "$panel_state" != *'background effect active'* ]]; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE compositor-did-not-return-to-wallpaper-only-state\n'
+    printf 'LOCALZET_GLASS_DIAG_DOCK %s\n' "${dock_state:-missing}"
+    printf 'LOCALZET_GLASS_DIAG_PANEL %s\n' "${panel_state:-missing}"
+    exit 1
+fi
 active_extensions="$(runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
     gnome-extensions list --active 2>&1 || true)"
