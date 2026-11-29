@@ -150,7 +150,7 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
             "Localzet-offline-review.pdf",
             "LOCALZET OFFICE ROUNDTRIP",
             'archive.read("word/document.xml")',
-            "reopened-docx.png",
+            'normalize "$out/$file-ocr.txt" "$roundtrip"',
             "flatpak info --user --show-permissions",
             "filesystems",
             "network",
