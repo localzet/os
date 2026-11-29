@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 import subprocess
@@ -45,7 +46,7 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
         self.assertEqual(pin["upstream_payload"]["version"], "10.0.0")
         self.assertEqual(len(pin["upstream_payload"]["sha256"]), 64)
         self.assertFalse(self.config["distribution"]["localzet_bundles_payload"])
-        self.assertIn("explicit consent", self.config["distribution"]["installation"])
+        self.assertIn("explicit user action", self.config["distribution"]["installation"])
         permissions = self.config["upstream_permissions"]
         self.assertIn("network", permissions["shared"])
         self.assertIn("host", permissions["filesystems"])
@@ -145,7 +146,7 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
             self.assertIn(marker, docx)
         for marker in ("LOCALZET XLSX RENDER", "LOCALZET PPTX RENDER", "LOCALZET PDF RENDER", "Привет, мир"):
             self.assertIn(marker, formats)
-        subprocess.run(["python3", "-m", "py_compile", str(ROOT / "scripts/ci/office-formats-fixture.py")], check=True)
+        ast.parse(formats)
 
 
 if __name__ == "__main__":
