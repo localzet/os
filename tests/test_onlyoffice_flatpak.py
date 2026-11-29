@@ -51,6 +51,10 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
         self.assertIn("network", permissions["shared"])
         self.assertIn("host", permissions["filesystems"])
         self.assertFalse(self.config["review"]["localzet_permission_overrides"])
+        tool = json.loads((ROOT / "config/test-tools/python-pptx.json").read_text(encoding="utf-8"))
+        self.assertEqual(tool["license"], "MIT")
+        self.assertEqual(tool["tag"], "v1.0.2")
+        self.assertEqual(len(tool["commit"]), 40)
 
     def test_pinned_manifest_audit_accepts_exact_permissions_and_rejects_drift(self):
         pin = self.config["manifest"]
@@ -115,6 +119,9 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
             "flatpak info --user --show-permissions",
             "sudo unshare --net",
             "onlyoffice-flathub-offline-evidence",
+            "scanny/python-pptx",
+            "refs/tags/$pptx_tag:refs/tags/$pptx_tag",
+            "PYTHONPATH=$RUNNER_TEMP/python-pptx/src",
         ):
             self.assertIn(required, WORKFLOW)
         for forbidden in ("--no-gpg-verify", "--no-sandbox", "flatpak override"):
@@ -146,6 +153,7 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
             self.assertIn(marker, docx)
         for marker in ("LOCALZET XLSX RENDER", "LOCALZET PPTX RENDER", "LOCALZET PDF RENDER", "Привет, мир"):
             self.assertIn(marker, formats)
+        ast.parse(docx)
         ast.parse(formats)
 
 
