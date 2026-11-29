@@ -299,7 +299,25 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertLess(rootless_test, app_start)
         self.assertIn('if pgrep -u localzet-test -f "$pattern" >/dev/null; then return 0; fi', script[:app_start])
         self.assertIn("org.freedesktop.Application.Activate", script[app_start:])
+        self.assertIn("localzet-candidate-localzet-hardware-manager.service", script)
+        self.assertIn("localzet-candidate-localzet-connect.service", script)
+        self.assertIn("localzet-candidate-onlyoffice-desktopeditors.service", script)
+        self.assertIn("modprobe qemu_fw_cfg", source)
+        self.assertLess(source.index("modprobe qemu_fw_cfg"), source.index("glass_probe="))
 
+
+
+    def test_rootless_gtk_pointer_uses_the_mapped_fixture_cell(self):
+        gtk = (ROOT / "scripts/ci/containers-rootless-gtk.py").read_text()
+        for marker in (
+            "fixture_name = fixture.name",
+            "isinstance(widget, Gtk.Label)",
+            "widget.get_label() == fixture_name",
+            "app.table.queue_allocate()",
+            "GTK fixture-cell pointer click=",
+            "xdotool",
+        ):
+            self.assertIn(marker, gtk)
 
     def test_visual_evidence_branch_runs_the_unified_complete_candidate(self):
         workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text()
