@@ -69,6 +69,39 @@ def usernet_state(packages: list, manifest: dict) -> tuple[bool, bool]:
     return installed, allowed
 
 
+def usernet_blocker_message(packages: list, manifest: dict) -> str:
+    """Explain the actual failed UserNet redistribution predicates without stale claims."""
+    rows = package_rows(packages, {"usernet"})
+    source = manifest.get("source")
+    licensing = manifest.get("licensing")
+    source_build = manifest.get("source_build")
+    source = source if isinstance(source, dict) else {}
+    licensing = licensing if isinstance(licensing, dict) else {}
+    source_build = source_build if isinstance(source_build, dict) else {}
+
+    reasons = []
+    expected_version = source_build.get("debian_package_version")
+    version_match = bool(rows) and all(row.get("version") == expected_version for row in rows)
+    if not version_match:
+        reasons.append("the installed DEB version does not match the pinned source-build version")
+    if source.get("build_mapping_status") != "verified":
+        reasons.append("the source/build mapping is not verified")
+
+    if (licensing.get("license_review_status") != "verified"
+            or licensing.get("redistribution_status") != "verified"):
+        detail = licensing.get("reason")
+        if isinstance(detail, str) and detail.strip():
+            # The manifest is repository data, but keep the plain-text report to
+            # one bounded line so it cannot inject extra report sections.
+            reasons.append(" ".join(detail.split()).rstrip(" .")[:1200])
+        else:
+            reasons.append("license and redistribution review are not verified")
+
+    if not reasons:
+        reasons.append("a required redistribution condition is not verified")
+    return "UserNet Linux DEB redistribution is blocked: " + "; ".join(reasons) + "."
+
+
 def netbird_state(root: Path, manifest: dict, packages: list) -> tuple[bool, bool, bool, list[str]]:
     installed_rows = package_rows(packages, {"netbird", "netbird-ui"})
     installed = bool(installed_rows)
@@ -198,10 +231,7 @@ def evaluate(root: Path, inventory: dict, office: dict, usernet: dict,
             "and supported update channel are not verified."
         )
     if usernet_installed and not usernet_allowed:
-        blockers.append(
-            "UserNet Linux DEB has a pinned GPL-3.0 source tag, but its binary build-to-source "
-            "mapping, complete dependency notices, and redistribution review are not verified."
-        )
+        blockers.append(usernet_blocker_message(packages, usernet))
     if netbird_present and not netbird_allowed:
         blockers.append(
             "NetBird is installed or bundled in the offline cache; exact package hashes, corresponding "
