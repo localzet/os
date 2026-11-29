@@ -27,6 +27,10 @@ class AuroraCompleteRcTriggerTests(unittest.TestCase):
         self.assertIn("--expect-archive-profile complete", WORKFLOW)
         self.assertIn("--expect-office --expect-executive-review", WORKFLOW)
         self.assertIn("--expect-foreign-disk", WORKFLOW)
+        self.assertEqual(
+            WORKFLOW.count('|| "$GITHUB_REF_NAME" == design/aurora-glass-installed-acceptance'),
+            3,
+        )
 
     def test_candidate_pull_request_uses_same_complete_preloads(self):
         self.assertIn("github.base_ref == 'integration/aurora-professional-candidate'", WORKFLOW)
