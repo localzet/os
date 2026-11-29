@@ -157,7 +157,8 @@ else:
     raise SystemExit("FAIL: edited DOCX marker was not persisted")
 PY
         close_document "$window"
-        window="$(open_document "$work/documents/$file" "$marker")"
+        open_document "$work/documents/$file" "$marker"
+        window="$(cat "$out/$file-window-id.txt")"
         xdotool windowactivate --sync "$window"
         sleep 2
         import -window "$window" "$out/reopened-docx.png"
