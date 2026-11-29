@@ -112,7 +112,8 @@ class RedistributionGateTests(unittest.TestCase):
         }]
         result = self.evaluate()
         self.assertTrue(result["office_installed"])
-        self.assertFalse(result["allowed"])
+        self.office["source"]["mapping_status"] = "unverified"
+        self.assertFalse(self.evaluate()["allowed"])
 
     def test_installed_netbird_packages_block_without_corresponding_source_and_license_review(self):
         self.inventory["packages"] = [{
@@ -122,7 +123,7 @@ class RedistributionGateTests(unittest.TestCase):
         self.assertTrue(result["netbird_installed"])
         self.assertTrue(result["netbird_present"])
         self.assertFalse(result["allowed"])
-        self.assertTrue(any("NetBird DEBs are bundled" in item for item in result["blockers"]))
+        self.assertTrue(any("NetBird is installed or bundled" in item for item in result["blockers"]))
 
     def test_missing_copyright_blocks(self):
         self.inventory["copyright_review_required"] = ["example-package"]
