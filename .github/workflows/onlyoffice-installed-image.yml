@@ -16,6 +16,7 @@ on:
     branches:
       - fix/onlyoffice-virtio-gpu-kvm
       - integration/aurora-professional-candidate
+      - design/aurora-glass-installed-acceptance # temporary diagnostic trigger; not for release
   pull_request:
     branches:
       - integration/aurora-professional-candidate
