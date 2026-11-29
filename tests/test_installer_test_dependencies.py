@@ -23,6 +23,17 @@ class InstallerTestDependencyTests(unittest.TestCase):
         self.assertIn('"${LOCALZET_INSTALLER:-0}" == 1', ci_block)
         self.assertIn('"${LOCALZET_INSTALL_TEST:-0}" == 1', ci_block)
 
+    def test_foreign_windows_efi_path_is_chainloaded_before_and_after(self):
+        smoke = (ROOT / "scripts/qemu-install-smoke.py").read_text(encoding="utf-8")
+        self.assertIn("synthetic Windows-path chainload fixture", smoke)
+        self.assertIn("EFI/Microsoft/Boot/bootmgfw.efi", smoke)
+        self.assertIn("chainloader ($esp)/EFI/Microsoft/Boot/bootmgfw.efi", smoke)
+        self.assertIn("::/EFI/Microsoft/Boot/BCD", smoke)
+        self.assertIn("WINDOWS_READY", smoke)
+        self.assertIn('"foreign-windows-before"', smoke)
+        self.assertIn('"foreign-windows-after"', smoke)
+        self.assertIn("if before != after:", smoke)
+
     def test_installed_image_workflows_explicitly_request_test_tools(self):
         for name in ("aurora-complete-rc.yml", "interactive-install-candidate.yml"):
             workflow = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
