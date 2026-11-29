@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""Fail-closed redistribution gate for the exact assembled ISO rootfs."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+
+
+def load_object(path: Path) -> dict:
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError(f"{path} must contain a JSON object")
+    return value
+
+
+def file_sha256(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def office_state(root: Path, manifest: dict) -> tuple[bool, bool]:
+    installed = (
+        (root / "var/lib/dpkg/info/onlyoffice-desktopeditors.list").is_file()
+        or (root / "opt/onlyoffice/desktopeditors").is_dir()
+    )
+    source = manifest.get("source")
+    licensing = manifest.get("licensing")
+    updates = manifest.get("updates")
+    source = source if isinstance(source, dict) else {}
+    licensing = licensing if isinstance(licensing, dict) else {}
+    updates = updates if isinstance(updates, dict) else {}
+    allowed = not installed or (
+        source.get("mapping_status") == "verified"
+        and licensing.get("redistribution_status") == "verified"
+        and updates.get("status") == "verified"
+    )
+    return installed, allowed
+
+
+def usernet_state(packages: list, manifest: dict) -> tuple[bool, bool]:
+    installed = any(isinstance(row, dict) and row.get("binary") == "usernet" for row in packages)
+    source = manifest.get("source")
+    licensing = manifest.get("licensing")
+    source = source if isinstance(source, dict) else {}
+    licensing = licensing if isinstance(licensing, dict) else {}
+    allowed = not installed or (
+        source.get("build_mapping_status") == "verified"
+        and licensing.get("license_review_status") == "verified"
+        and licensing.get("redistribution_status") == "verified"
+    )
+    return installed, allowed
+
+
+def netbird_state(root: Path, manifest: dict) -> tuple[bool, bool, list[str]]:
+    preload = root / "usr/share/localzet/network-preload"
+    cache = preload / "netbird"
+    if cache.is_symlink() or preload.is_symlink():
+        return True, False, ["unsafe-symlink"]
+    candidates = []
+    if preload.is_dir():
+        candidates.extend(preload.glob("netbird*.deb"))
+        candidates.extend(cache.glob("*.deb"))
+    bundled = bool(candidates)
+    if not bundled:
+        return False, True, []
+
+    if any(path.is_symlink() or not path.is_file() for path in candidates):
+        return True, False, sorted(path.name for path in candidates)
+    assets = manifest.get("assets")
+    if not isinstance(assets, dict):
+        return True, False, sorted(path.name for path in candidates)
+    expected = {
+        spec.get("name"): spec
+        for spec in assets.values()
+        if isinstance(spec, dict) and isinstance(spec.get("name"), str)
+    }
+    actual_names = {path.name for path in candidates}
+    exact = bool(expected) and actual_names == set(expected)
+    digests_match = exact
+    if exact:
+        for path in candidates:
+            spec = expected[path.name]
+            if (type(spec.get("size")) is not int
+                    or path.stat().st_size != spec["size"]
+                    or file_sha256(path) != spec.get("sha256")):
+                digests_match = False
+                break
+
+    source = manifest.get("source")
+    licensing = manifest.get("licensing")
+    updates = manifest.get("updates")
+    source = source if isinstance(source, dict) else {}
+    licensing = licensing if isinstance(licensing, dict) else {}
+    updates = updates if isinstance(updates, dict) else {}
+    reviewed = (
+        source.get("mapping_status") == "verified"
+        and licensing.get("license_review_status") == "verified"
+        and licensing.get("redistribution_status") == "verified"
+        and updates.get("status") == "verified"
+    )
+    return True, exact and digests_match and reviewed, sorted(actual_names)
+
+
+def telegram_state(directory: Path) -> bool:
+    info_path = directory / "app-info.txt"
+    refs_path = directory / "refs.tsv"
+    fields = {}
+    if info_path.is_file():
+        for line in info_path.read_text(encoding="utf-8").splitlines():
+            if ":" in line:
+                key, value = line.split(":", 1)
+                fields[key.strip()] = value.strip()
+    commit = fields.get("Commit", "")
+    refs = []
+    if refs_path.is_file():
+        refs = [
+            row.split("\t")
+            for row in refs_path.read_text(encoding="utf-8").splitlines()
+            if row.startswith("app/org.telegram.desktop/")
+        ]
+    import re
+    return (
+        fields.get("ID") == "org.telegram.desktop"
+        and fields.get("Ref") == "app/org.telegram.desktop/x86_64/stable"
+        and fields.get("License") == "GPL-3.0"
+        and fields.get("Origin") == "flathub"
+        and re.fullmatch(r"[a-f0-9]{64}", commit) is not None
+        and len(refs) == 1
+        and len(refs[0]) == 3
+        and refs[0][1] == commit
+        and refs[0][2] == "flathub"
+    )
+
+
+def evaluate(root: Path, inventory: dict, office: dict, usernet: dict,
+             netbird: dict, telegram_review: Path) -> dict:
+    packages = inventory.get("packages")
+    missing_copyright = inventory.get("copyright_review_required")
+    if not isinstance(packages, list) or not isinstance(missing_copyright, list):
+        raise ValueError("Package inventory is incomplete; refusing ISO publication")
+
+    office_installed, office_allowed = office_state(root, office)
+    usernet_installed, usernet_allowed = usernet_state(packages, usernet)
+    netbird_bundled, netbird_allowed, netbird_files = netbird_state(root, netbird)
+    telegram_allowed = telegram_state(telegram_review)
+
+    blockers = []
+    if office_installed and not office_allowed:
+        blockers.append(
+            "ONLYOFFICE exact corresponding source/build mapping, redistribution status, "
+            "and supported update channel are not verified."
+        )
+    if usernet_installed and not usernet_allowed:
+        blockers.append(
+            "UserNet Linux DEB has a pinned GPL-3.0 source tag, but its binary build-to-source "
+            "mapping, complete dependency notices, and redistribution review are not verified."
+        )
+    if netbird_bundled and not netbird_allowed:
+        blockers.append(
+            "NetBird DEBs are bundled in the offline cache; exact package hashes, corresponding "
+            "source/build mapping, license review, and supported update channel must all be verified."
+        )
+    if missing_copyright:
+        blockers.append(
+            "Installed packages missing a Debian copyright notice: "
+            + ", ".join(sorted(missing_copyright))
+        )
+    if not telegram_allowed:
+        blockers.append(
+            "Telegram Flatpak identity, GPL-3.0 license, Flathub origin, or exact app commit evidence is missing."
+        )
+
+    return {
+        "allowed": not blockers,
+        "office_installed": office_installed,
+        "usernet_installed": usernet_installed,
+        "netbird_bundled": netbird_bundled,
+        "netbird_files": netbird_files,
+        "telegram_verified": telegram_allowed,
+        "blockers": blockers,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--inventory", type=Path, required=True)
+    parser.add_argument("--office", type=Path, required=True)
+    parser.add_argument("--usernet", type=Path, required=True)
+    parser.add_argument("--netbird", type=Path, required=True)
+    parser.add_argument("--telegram-review", type=Path, required=True)
+    parser.add_argument("--blocked-report", type=Path, required=True)
+    args = parser.parse_args()
+
+    result = evaluate(
+        args.root,
+        load_object(args.inventory),
+        load_object(args.office),
+        load_object(args.usernet),
+        load_object(args.netbird),
+        args.telegram_review,
+    )
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if output_path:
+        with open(output_path, "a", encoding="utf-8") as output:
+            for key in ("allowed", "office_installed", "usernet_installed",
+                        "netbird_bundled", "telegram_verified"):
+                output.write(f"{key}={'true' if result[key] else 'false'}\n")
+
+    if result["blockers"]:
+        body = [
+            "This Complete RC was installed and tested in disposable CI, but redistribution is blocked.",
+            "The ISO is not a public release or a redistributable download.",
+            "",
+            "Unresolved redistribution gates:",
+            *[f"- {reason}" for reason in result["blockers"]],
+            "",
+            "The checksum is evidence only; it is not a download.",
+        ]
+        args.blocked_report.write_text("\n".join(body) + "\n", encoding="utf-8")
+        print("::notice::Complete RC redistribution gate is closed; the ISO will not be uploaded.")
+    else:
+        args.blocked_report.unlink(missing_ok=True)
+        print("PASS: all bundled third-party redistribution gates are verified")
+    print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
