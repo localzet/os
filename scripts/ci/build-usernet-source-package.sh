@@ -39,7 +39,7 @@ PY
 
 localzet_patch_file="$(realpath -e "$(dirname "$0")/../../patches/usernet/0001-idempotent-safe-delete.patch")"
 localzet_patch_sha="$(sha256sum "$localzet_patch_file" | awk '{print $1}')"
-[[ "$localzet_patch_sha" == "f9f6452ac185248ff285a6d378a9bc656d49aa633ea24914cfe2316f8a0313d7" ]] || {
+[[ "$localzet_patch_sha" == "2a261c37785fc95f0d59167bfbd651c016e53283ab84fc6c1f9d1c7b6e7fc118" ]] || {
   echo "Unexpected Localzet UserNet source patch hash" >&2; exit 1;
 }
 git -C "$source_dir" apply --reverse --check "$localzet_patch_file"
