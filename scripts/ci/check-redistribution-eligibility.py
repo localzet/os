@@ -182,7 +182,7 @@ def evaluate(root: Path, inventory: dict, office: dict, usernet: dict,
         )
     if netbird_present and not netbird_allowed:
         blockers.append(
-            "NetBird DEBs are bundled in the offline cache; exact package hashes, corresponding "
+            "NetBird is installed or bundled in the offline cache; exact package hashes, corresponding "
             "source/build mapping, license review, and supported update channel must all be verified."
         )
     if missing_copyright:
