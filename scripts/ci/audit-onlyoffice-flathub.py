@@ -35,6 +35,10 @@ def main() -> None:
     args = manifest.get("finish-args")
     if not isinstance(args, list) or not all(isinstance(item, str) for item in args):
         fail("invalid Flatpak finish-args")
+    known_prefixes = ("--share=", "--socket=", "--device=", "--filesystem=", "--talk-name=", "--env=")
+    unknown = [item for item in args if not item.startswith(known_prefixes)]
+    if unknown:
+        fail(f"unreviewed Flatpak permission option(s): {unknown!r}")
     actual = {
         "shared": sorted(value.split("=", 1)[1] for value in args if value.startswith("--share=")),
         "sockets": sorted(value.split("=", 1)[1] for value in args if value.startswith("--socket=")),
@@ -73,7 +77,6 @@ def main() -> None:
     if len(payload.get("sha256", "")) != 64:
         fail("invalid upstream payload SHA-256")
 
-    namespace = {"component": "https://www.freedesktop.org/software/appstream/docs/chap-AppStream-Component.html"}
     # AppStream uses an unqualified component element; inspect direct children.
     app_id = meta.findtext("id")
     license_id = meta.findtext("project_license")
