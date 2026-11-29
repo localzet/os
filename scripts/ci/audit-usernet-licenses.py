@@ -34,10 +34,11 @@ def read_go_license_rows(path: Path) -> list[dict[str, str | None]]:
             package_name, license_url, license_name = (value.strip() for value in row[:3])
             if not license_name or license_name.upper() in {"UNKNOWN", "NOASSERTION", "UNLICENSED"}:
                 fail(f"Go dependency has no recognized license: {package_name}")
+            normalized_url = None if license_url.casefold() in {"unknown", "noassertion", "unavailable"} else (license_url or None)
             rows.append({
                 "package": package_name,
                 "license": license_name,
-                "url": license_url or None,
+                "url": normalized_url,
             })
     return rows
 
@@ -179,6 +180,8 @@ def main() -> None:
         fail("Flutter license inventory package count does not match pubspec.lock")
     if flutter_review.get("missing_license_packages"):
         fail("Flutter packages are missing license texts: " + ", ".join(flutter_review["missing_license_packages"]))
+    flutter_placeholder_packages = flutter_review.get("placeholder_license_packages", [])
+    flutter_placeholder_files = flutter_review.get("placeholder_license_files", [])
     shutil.copyfile(flutter_review_path, out_dir / "flutter-license-review.json")
 
     report = {
@@ -191,6 +194,8 @@ def main() -> None:
         "flutter_lock_package_count": flutter_packages,
         "flutter_license_review_sha256": sha256(flutter_review_path),
         "flutter_license_text_count": flutter_review.get("unique_license_text_count"),
+        "flutter_placeholder_license_packages": flutter_placeholder_packages,
+        "flutter_placeholder_license_files": flutter_placeholder_files,
         "flutter_pub_licenses_sha256": sha256(flutter_licenses),
         "pubspec_lock_sha256": sha256(pubspec_lock),
         "go_licenses_sha256": sha256(go_report),
@@ -213,6 +218,14 @@ def main() -> None:
         f"- Flutter/Dart lockfile packages: {flutter_packages}; full license texts and package mapping are in flutter-licenses.txt and flutter-license-review.json.",
         f"- Go modules: {len(go_rows)}; license files are in go/ and the machine-readable report is go-licenses.csv.",
         f"- Rust crates: {len(rust_rows)}; license files found for {len(rust_rows) - len(missing_rust_text)} crates; machine-readable metadata is license-review.json.",
+        f"- Flutter/Dart placeholder license files requiring upstream clarification: {len(flutter_placeholder_files)} across {len(flutter_placeholder_packages)} package(s); see flutter-license-review.json.",
+        "",
+        "## Flutter/Dart license placeholders requiring upstream clarification",
+        "",
+    ]
+    for item in flutter_placeholder_files:
+        lines.append(f"- {item['package']} {item['version']}: `{item['file']}` (SHA-256 `{item['sha256']}`); not a license grant.")
+    lines += [
         "",
         "## Rust dependency licenses",
         "",
