@@ -312,7 +312,7 @@ class CandidateScriptTests(unittest.TestCase):
         for marker in (
             "fixture_name = fixture.name",
             "isinstance(widget, Gtk.Label)",
-            "widget.get_label() == fixture_name",
+            "label == fixture_name",
             "app.table.queue_allocate()",
             "GTK fixture-cell pointer click=",
             "xdotool",
