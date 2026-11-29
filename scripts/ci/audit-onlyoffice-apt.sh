@@ -4,7 +4,7 @@ set -Eeuo pipefail
 out="${1:?evidence output directory required}"
 mkdir -p "$out"
 work="$(mktemp -d)"
-trap 'rm -rf -- "$work"; rm -f /usr/share/keyrings/onlyoffice.gpg /etc/apt/sources.list.d/onlyoffice-localzet-audit.list' EXIT
+trap 'rm -rf -- "$work"' EXIT
 key="$work/GPG-KEY-ONLYOFFICE"
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
   --connect-timeout 20 --max-time 120 \
@@ -13,26 +13,36 @@ key_metadata="$(gpg --batch --with-colons --show-keys "$key")"
 fingerprint="$(awk -F: '$1 == "fpr" && !seen { print toupper($10); seen=1 }' <<< "$key_metadata")"
 expected="E09CA29F6E178040EF22B4098320CA65CB2DE8E5"
 test "$fingerprint" = "$expected"
-printf '%s\\n' "$key_metadata" > "$out/key-metadata.colons"
+printf '%s\n' "$key_metadata" > "$out/key-metadata.colons"
 printf '%s\n' "$fingerprint" > "$out/key-fingerprint.txt"
 gpg --batch --dearmor --output "$work/onlyoffice.gpg" "$key"
-install -D -m 0644 "$work/onlyoffice.gpg" /usr/share/keyrings/onlyoffice.gpg
-cat > /etc/apt/sources.list.d/onlyoffice-localzet-audit.list <<'EOF'
-deb [arch=amd64 signed-by=/usr/share/keyrings/onlyoffice.gpg] https://download.onlyoffice.com/repo/debian squeeze main
-deb-src [arch=amd64 signed-by=/usr/share/keyrings/onlyoffice.gpg] https://download.onlyoffice.com/repo/debian squeeze main
+apt_root="$work/apt"
+mkdir -p "$apt_root/lists/partial" "$apt_root/cache/archives/partial"
+source_list="$work/onlyoffice.list"
+cat > "$source_list" <<EOF
+deb [arch=amd64 signed-by=$work/onlyoffice.gpg] https://download.onlyoffice.com/repo/debian squeeze main
+deb-src [arch=amd64 signed-by=$work/onlyoffice.gpg] https://download.onlyoffice.com/repo/debian squeeze main
 EOF
-# APT must validate the signed InRelease; no trusted=yes, insecure flags, or key bypass.
-apt-get -o Acquire::https::Verify-Peer=true \
+apt_options=(
+  -o "Dir::Etc::sourcelist=$source_list"
+  -o "Dir::Etc::sourceparts=-"
+  -o "Dir::State::lists=$apt_root/lists"
+  -o "Dir::Cache=$apt_root/cache"
+  -o "APT::Get::List-Cleanup=0"
+)
+# APT reads only this temporary source list and keyring. It still validates
+# the vendor InRelease signature; no global source, keyring or trust state is changed.
+apt-get "${apt_options[@]}" -o Acquire::https::Verify-Peer=true \
   -o Acquire::AllowInsecureRepositories=false \
   -o APT::Get::AllowUnauthenticated=false update > "$out/apt-update.log" 2>&1
-apt-cache policy onlyoffice-desktopeditors > "$out/apt-policy.txt"
-apt-cache madison onlyoffice-desktopeditors > "$out/apt-madison.txt"
+apt-cache "${apt_options[@]}" policy onlyoffice-desktopeditors > "$out/apt-policy.txt"
+apt-cache "${apt_options[@]}" madison onlyoffice-desktopeditors > "$out/apt-madison.txt"
 candidate="$(apt-cache policy onlyoffice-desktopeditors | awk '/Candidate:/ && !seen { print $2; seen=1 }')"
 test -n "$candidate" && test "$candidate" != "(none)"
 grep -Fq 'download.onlyoffice.com' "$out/apt-policy.txt"
 (
   cd "$work"
-  apt-get download onlyoffice-desktopeditors
+  apt-get "${apt_options[@]}" download onlyoffice-desktopeditors
 ) > "$out/apt-download.log" 2>&1
 deb="$(find "$work" -maxdepth 1 -type f -name 'onlyoffice-desktopeditors*.deb' -print -quit)"
 test -n "$deb"
@@ -45,7 +55,7 @@ printf 'version=%s\nsize=%s\nsha256=%s\n' "$version" "$size" "$sha" > "$out/repo
 # Record the exact source-package availability, but do not require it to test
 # the signed update channel. The binary/source mapping remains a separate gate.
 mkdir -p "$work/source"
-if (cd "$work/source" && apt-get source --download-only onlyoffice-desktopeditors) > "$out/apt-source.log" 2>&1; then
+if (cd "$work/source" && apt-get "${apt_options[@]}" source --download-only onlyoffice-desktopeditors) > "$out/apt-source.log" 2>&1; then
   find "$work/source" -maxdepth 1 -type f -printf '%f\n' | sort > "$out/source-package-files.txt"
   test -s "$out/source-package-files.txt"
 else
