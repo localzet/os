@@ -4,6 +4,7 @@ set -Eeuo pipefail
 out="${1:?evidence output directory required}"
 mkdir -p "$out"
 work="$(mktemp -d)"
+chmod 0755 "$work"
 trap 'rm -rf -- "$work"' EXIT
 key="$work/GPG-KEY-ONLYOFFICE"
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
@@ -18,11 +19,19 @@ printf '%s\n' "$fingerprint" > "$out/key-fingerprint.txt"
 gpg --batch --dearmor --output "$work/onlyoffice.gpg" "$key"
 apt_root="$work/apt"
 mkdir -p "$apt_root/lists/partial" "$apt_root/cache/archives/partial"
+chmod 0755 "$apt_root" "$apt_root/lists" "$apt_root/cache" "$apt_root/cache/archives"
+if id _apt >/dev/null 2>&1; then
+  chown _apt:root "$apt_root/lists/partial" "$apt_root/cache/archives/partial"
+  chmod 0700 "$apt_root/lists/partial" "$apt_root/cache/archives/partial"
+else
+  chmod 1777 "$apt_root/lists/partial" "$apt_root/cache/archives/partial"
+fi
 source_list="$work/onlyoffice.list"
 cat > "$source_list" <<EOF
 deb [arch=amd64 signed-by=$work/onlyoffice.gpg] https://download.onlyoffice.com/repo/debian squeeze main
 deb-src [arch=amd64 signed-by=$work/onlyoffice.gpg] https://download.onlyoffice.com/repo/debian squeeze main
 EOF
+chmod 0644 "$work/onlyoffice.gpg" "$source_list"
 apt_options=(
   -o "Dir::Etc::sourcelist=$source_list"
   -o "Dir::Etc::sourceparts=-"
@@ -40,11 +49,19 @@ apt-cache "${apt_options[@]}" madison onlyoffice-desktopeditors > "$out/apt-madi
 candidate="$(apt-cache "${apt_options[@]}" policy onlyoffice-desktopeditors | awk '/Candidate:/ && !seen { print $2; seen=1 }')"
 test -n "$candidate" && test "$candidate" != "(none)"
 grep -Fq 'download.onlyoffice.com' "$out/apt-policy.txt"
+download_dir="$work/download"
+mkdir -p "$download_dir"
+if id _apt >/dev/null 2>&1; then
+  chown _apt:root "$download_dir"
+  chmod 0700 "$download_dir"
+else
+  chmod 1777 "$download_dir"
+fi
 (
-  cd "$work"
+  cd "$download_dir"
   apt-get "${apt_options[@]}" download onlyoffice-desktopeditors
 ) > "$out/apt-download.log" 2>&1
-deb="$(find "$work" -maxdepth 1 -type f -name 'onlyoffice-desktopeditors*.deb' -print -quit)"
+deb="$(find "$download_dir" -maxdepth 1 -type f -name 'onlyoffice-desktopeditors*.deb' -print -quit)"
 test -n "$deb"
 test "$(dpkg-deb -f "$deb" Package)" = onlyoffice-desktopeditors
 test "$(dpkg-deb -f "$deb" Architecture)" = amd64
@@ -55,6 +72,12 @@ printf 'version=%s\nsize=%s\nsha256=%s\n' "$version" "$size" "$sha" > "$out/repo
 # Record the exact source-package availability, but do not require it to test
 # the signed update channel. The binary/source mapping remains a separate gate.
 mkdir -p "$work/source"
+if id _apt >/dev/null 2>&1; then
+  chown _apt:root "$work/source"
+  chmod 0700 "$work/source"
+else
+  chmod 1777 "$work/source"
+fi
 if (cd "$work/source" && apt-get "${apt_options[@]}" source --download-only onlyoffice-desktopeditors) > "$out/apt-source.log" 2>&1; then
   find "$work/source" -maxdepth 1 -type f -printf '%f\n' | sort > "$out/source-package-files.txt"
   test -s "$out/source-package-files.txt"
