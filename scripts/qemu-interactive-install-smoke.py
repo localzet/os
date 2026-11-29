@@ -1664,6 +1664,9 @@ for attempt in $(seq 1 45); do
         center_y=$((y + height / 2))
         timeout 2 xdotool windowraise "$candidate" || continue
         timeout 2 xdotool mousemove --sync "$center_x" "$center_y" || continue
+        # A real click is required for Mutter/Wayland to grant focus to the
+        # XWayland client; EWMH activation alone can be ignored without input.
+        timeout 2 xdotool click --clearmodifiers 1 || continue
         timeout 2 xdotool windowactivate --sync "$candidate" || continue
         timeout 2 xdotool windowfocus --sync "$candidate" || continue
         for poll in $(seq 1 10); do
