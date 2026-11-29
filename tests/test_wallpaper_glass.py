@@ -231,7 +231,8 @@ class WallpaperGlassTests(unittest.TestCase):
         block = qemu[start:end]
         self.assertIn('glass_probe_size_file="$glass_probe_dir/size"', block)
         self.assertIn("tr -d '[:space:]' < \"$glass_probe_size_file\"", block)
-        self.assertIn('cat "$glass_probe_raw" > "$glass_probe"', block)
+        self.assertIn('timeout 10s head -c "$glass_probe_size" "$glass_probe_raw" > "$glass_probe"', block)
+        self.assertNotIn('cat "$glass_probe_raw" > "$glass_probe"', block)
         self.assertIn('stat -c %s "$glass_probe"', block)
         self.assertIn('(( glass_probe_size > 1048576 ))', block)
         self.assertIn('od -An -tx1 -N3 "$glass_probe"', block)
