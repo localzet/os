@@ -17,6 +17,10 @@ audit_spec = importlib.util.spec_from_file_location("audit_usernet_licenses", RO
 license_audit = importlib.util.module_from_spec(audit_spec)
 audit_spec.loader.exec_module(license_audit)
 
+flutter_report_spec = importlib.util.spec_from_file_location("flutter_license_report", ROOT / "scripts/ci/flutter-license-report.py")
+flutter_license_report = importlib.util.module_from_spec(flutter_report_spec)
+flutter_report_spec.loader.exec_module(flutter_license_report)
+
 
 class UserNetTests(unittest.TestCase):
     def test_pin(self):
@@ -57,6 +61,10 @@ class UserNetTests(unittest.TestCase):
                 "url": "https://github.com/example/library/blob/v1/LICENSE",
             }])
 
+    def test_flutter_placeholder_license_is_not_treated_as_a_grant(self):
+        self.assertTrue(flutter_license_report.is_placeholder_license(b"TODO: Add your license here.\\n"))
+        self.assertFalse(flutter_license_report.is_placeholder_license(b"MIT License\\nPermission is hereby granted...\\n"))
+
     def test_metacubex_chacha_license_evidence_is_pinned_and_pending(self):
         manifest = json.loads((ROOT / "config/upstream/usernet-go-license-overrides.json").read_text())
         self.assertEqual(manifest["status"], "pending-manual-review")
@@ -66,6 +74,17 @@ class UserNetTests(unittest.TestCase):
         self.assertEqual(record["version"], "v0.1.5")
         self.assertEqual(record["license_commit_parent"], record["source_tag_commit"])
         self.assertEqual(record["license_commit_files"], ["LICENSE"])
+
+    def test_go_license_report_does_not_publish_unknown_as_a_source_url(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "go-licenses.csv"
+            with report.open("w", newline="", encoding="utf-8") as stream:
+                csv.writer(stream).writerow(["github.com/example/local", "Unknown", "GPL-3.0"])
+            self.assertEqual(license_audit.read_go_license_rows(report), [{
+                "package": "github.com/example/local",
+                "license": "GPL-3.0",
+                "url": None,
+            }])
 
     def test_classification_does_not_leak_addresses(self):
         self.assertEqual(classify("manual", [("127.0.0.1", 7890), ("::1", 7891),
