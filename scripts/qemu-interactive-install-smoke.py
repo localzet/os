@@ -499,7 +499,7 @@ def installation_script(password, boot_media, expect_foreign=False):
 set -Eeuo pipefail
 exec >/dev/ttyS0 2>&1
 # Preserve the failing command in CI so installed-session failures are actionable.
-trap 'status=$?; command=$BASH_COMMAND; printf "\nLOCALZET_CANDIDATE_FAILED line=%s status=%s command=%q\n" "$LINENO" "$status" "$command"' ERR
+trap 'status=$?; failed_command=$BASH_COMMAND; failed_line=\${BASH_LINENO[0]:-$LINENO}; printf "\nLOCALZET_CANDIDATE_FAILED line=%s status=%s command=%q\n" "$failed_line" "$status" "$failed_command"' ERR
 printf '\\nLOCALZET_CANDIDATE_INSTALL_STARTED\\n'
 pgrep -u localzet -f /usr/bin/localzet-installer >/dev/null
 findmnt --mountpoint /sys/firmware/efi/efivars || true
@@ -1615,7 +1615,11 @@ cmp /usr/share/doc/localzet-desktop/control-center.BUILD-COMMIT /usr/share/doc/l
         script += r"""
 # Verify the native lock in the installed, authenticated Wayland session.
 # No unlock bypass, no fake login UI and no password entered on camera.
+# Trace only this disposable optical probe so an early shell failure is actionable.
+set -x
+printf 'LOCALZET_GLASS_DIAG_STEP wallpaper-preflight\n'
 test -s /usr/share/backgrounds/localzet/executive-dusk.jpg
+printf 'LOCALZET_GLASS_DIAG_STEP wallpaper-present\n'
 test "$(runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" gsettings get org.gnome.desktop.background picture-uri-dark)" = "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
 test "$(runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" gsettings get org.gnome.desktop.interface color-scheme)" = "'prefer-dark'"
 runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" gsettings set org.gnome.desktop.session idle-delay 0
@@ -1627,7 +1631,13 @@ test "$(runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SE
 # Only this disposable QEMU rootfs is modified; the branded wallpaper is restored
 # before the lock-screen test and before the guest is shut down.
 glass_probe=/sys/firmware/qemu_fw_cfg/by_name/opt/localzet/glass-probe/raw
-test -s "$glass_probe"
+printf 'LOCALZET_GLASS_DIAG_STEP fwcfg-list\n'
+find /sys/firmware/qemu_fw_cfg/by_name/opt/localzet -maxdepth 2 -type f -printf '%p %s bytes\n' 2>&1 || true
+if [[ ! -s "$glass_probe" ]]; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE missing-fwcfg-glass-probe\n'
+    exit 1
+fi
+printf 'LOCALZET_GLASS_DIAG_STEP fwcfg-present size=%s\n' "$(stat -c %s "$glass_probe")"
 wallpaper=/usr/share/backgrounds/localzet/executive-dusk.jpg
 install -d -m 0700 /run/localzet-candidate-check
 wallpaper_backup=/run/localzet-candidate-check/executive-dusk.original
@@ -1712,6 +1722,7 @@ if ! grep -Fq "Localzet Glass: wallpaper compositor effect active launcher mode=
     exit 1
 fi
 printf '\nLOCALZET_CANDIDATE_GLASS_RESTORED\n'
+set +x
 sleep 3
 restore_glass_wallpaper
 trap - EXIT
