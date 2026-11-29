@@ -103,7 +103,7 @@ raise SystemExit(0 if module.meaningful(metrics) else 1)
 PY
     tesseract "$out/$stem.png" stdout -l eng+rus --psm 6 2>/dev/null > "$out/$stem-ocr.txt"
     normalize "$out/$stem-ocr.txt" "$marker"
-    printf '%s\n' "$window"
+    printf '%s\n' "$window" > "$out/$stem-window-id.txt"
 }
 
 close_document() {
@@ -126,7 +126,8 @@ for item in \
     "Localzet-offline-review.pdf|LOCALZET PDF RENDER"; do
     file="${item%%|*}"
     marker="${item#*|}"
-    window="$(open_document "$work/documents/$file" "$marker")"
+    open_document "$work/documents/$file" "$marker"
+    window="$(cat "$out/$file-window-id.txt")"
     if [[ "$file" == "Localzet-offline-review.docx" ]]; then
         roundtrip="LOCALZET OFFICE ROUNDTRIP"
         xdotool mousemove --window "$window" 520 520 click 1
