@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "status": "blocked-pending-upstream-resolution",
+  "base_project_license": "GPL-3.0-only",
+  "dependencies": [
+    {
+      "module": "github.com/rasky/go-lzo",
+      "version": "v0.0.0-20200203143853-96a758eda86e",
+      "go_licenses_expressions": [
+        "GPL-2.0",
+        "GPL-2.0-only"
+      ],
+      "normalized_license": "GPL-2.0-only",
+      "source_readme": "licenses/go/github.com/rasky/go-lzo/README.md",
+      "source_readme_sha256": "9029295e7aa6d7c546bcf2f28ee8b4a23ccda9b4e1ac273e853934df82c370bf",
+      "source_license": "licenses/go/github.com/rasky/go-lzo/LICENSE.gpl",
+      "source_license_sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+      "reason": "Upstream README explicitly says the project shares the original GPLv2 license and does not state an or-later grant.",
+      "resolution": "Obtain an explicit upstream permission/exception or replace the dependency with a GPL-3.0-compatible implementation; do not redistribute while unresolved."
+    }
+  ]
+}

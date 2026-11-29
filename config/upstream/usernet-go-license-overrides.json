@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "status": "pending-manual-review",
+  "overrides": [
+    {
+      "module": "github.com/metacubex/chacha",
+      "version": "v0.1.5",
+      "license": "MIT",
+      "license_file": "docs/third-party/licenses/metacubex-chacha-MIT.txt",
+      "license_sha256": "3fac516804d269e044c071507def0677d614793776ac506e630337c63f1dcb77",
+      "source_repository": "https://github.com/MetaCubeX/chacha",
+      "source_tag": "v0.1.5",
+      "source_tag_commit": "07294f500ca8384015f6cc21311de7b6f093607d",
+      "license_commit": "7b981d42c3baca5a004e7b0ecfb9b67ee20e583a",
+      "license_commit_parent": "07294f500ca8384015f6cc21311de7b6f093607d",
+      "license_commit_files": [
+        "LICENSE"
+      ],
+      "license_url": "https://github.com/MetaCubeX/chacha/blob/7b981d42c3baca5a004e7b0ecfb9b67ee20e583a/LICENSE",
+      "note": "The v0.1.5 tag tree contains no root LICENSE. Its direct child commit adds only LICENSE and declares MIT. This is supplemental evidence, not legal approval; the commit is unsigned and manual review remains required."
+    }
+  ]
+}

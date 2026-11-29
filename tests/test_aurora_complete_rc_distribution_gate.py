@@ -129,6 +129,17 @@ class AuroraCompleteRcDistributionGateTests(unittest.TestCase):
         self.assertIn("dist/localzet-aurora-complete-rc.iso.sha256", WORKFLOW)
         self.assertIn("The ISO artifact is enabled only when", (ROOT / "docs/design/ONLYOFFICE.md").read_text(encoding="utf-8"))
 
+    def test_default_complete_iso_keeps_unreviewed_clients_external(self):
+        self.assertIn("LOCALZET_EXPERIMENTAL_TELEGRAM=1", WORKFLOW)
+        self.assertNotIn("LOCALZET_EXPERIMENTAL_NETWORK=1", WORKFLOW)
+        self.assertNotIn("LOCALZET_EXPERIMENTAL_ONLYOFFICE=1", WORKFLOW)
+        self.assertNotIn("--expect-network-preload", WORKFLOW)
+        self.assertNotIn("--expect-office", WORKFLOW)
+        self.assertIn("cp config/upstream/netbird.json dist/netbird.json", WORKFLOW)
+        self.assertIn("cp config/upstream/usernet.json dist/usernet.json", WORKFLOW)
+        catalog = (ROOT / "src/localzet/app_catalog.py").read_text(encoding="utf-8")
+        self.assertIn('flatpak_id="org.onlyoffice.desktopeditors"', catalog)
+        self.assertIn('flatpak_id="org.telegram.desktop"', catalog)
 
 if __name__ == "__main__":
     unittest.main()
