@@ -48,7 +48,7 @@ PY
 openbox > "$out/openbox.log" 2>&1 &
 wm=$!
 sleep 2
-python3 "$repo/scripts/ci/office-fixture.py" "$work/documents/Localzet-offline-review.docx"
+python3 "$repo/scripts/ci/office-flatpak-docx-fixture.py" "$work/documents/Localzet-offline-review.docx"
 python3 "$repo/scripts/ci/office-formats-fixture.py" "$work/documents"
 
 normalize() {
