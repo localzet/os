@@ -54,6 +54,10 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertIn("URIs: https://security.ubuntu.com/ubuntu", customize)
         self.assertIn("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg", customize)
         self.assertIn("azure.archive.ubuntu.com", customize)
+        policy = customize.index("# The build VM may use the runner's Azure mirror")
+        self.assertGreater(policy, customize.index("install-onlyoffice-rootfs.sh"))
+        self.assertGreater(policy, customize.index("install-network-rootfs.sh"))
+        self.assertGreater(policy, customize.index("install-telegram-rootfs.sh"))
         self.assertNotIn("--allow-unauthenticated", rootfs + customize)
 
     def test_log_fixture_ocr_normalizes_only_separators(self):

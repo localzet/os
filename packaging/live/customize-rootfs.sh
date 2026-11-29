@@ -3,30 +3,6 @@
 set -euo pipefail
 root="$(realpath -e -- "$1")"
 [[ "$root" != / && -n "${LOCALZET_REPO:-}" && -f "${LOCALZET_DESKTOP_DEB:-}" ]] || exit 2
-# The build VM may use the runner's Azure mirror, but the installed OS must
-# keep canonical Ubuntu archive and security endpoints with the distro key.
-install -d -m 0755 "$root/etc/apt/sources.list.d"
-rm -f "$root/etc/apt/sources.list"
-find "$root/etc/apt/sources.list.d" -maxdepth 1 -type f -name '*.list' -delete
-find "$root/etc/apt/sources.list.d" -maxdepth 1 -type f -name '*.sources' -delete
-cat > "$root/etc/apt/sources.list.d/ubuntu.sources" <<'APT_SOURCES'
-Types: deb
-URIs: https://archive.ubuntu.com/ubuntu
-Suites: resolute resolute-updates resolute-backports
-Components: main restricted universe multiverse
-Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-
-Types: deb
-URIs: https://security.ubuntu.com/ubuntu
-Suites: resolute-security
-Components: main restricted universe multiverse
-Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-APT_SOURCES
-test -s "$root/usr/share/keyrings/ubuntu-archive-keyring.gpg"
-if grep -R -n -F 'azure.archive.ubuntu.com' "$root/etc/apt"; then
-    echo "Build-only Azure mirror leaked into installed APT sources" >&2
-    exit 2
-fi
 install -m 0644 "$LOCALZET_DESKTOP_DEB" "$root/tmp/localzet-desktop.deb"
 chroot "$root" dpkg -i /tmp/localzet-desktop.deb
 rm "$root/tmp/localzet-desktop.deb"
@@ -270,4 +246,31 @@ if [[ "${LOCALZET_INSTALLER:-0}" == 1 ]]; then
     if [[ "${LOCALZET_EXPERIMENTAL_HARDWARE_AUTO:-0}" == 1 ]]; then
         touch "$root/usr/lib/localzet/hardware-auto-enabled"
     fi
+fi
+
+# Normalize package sources only after every optional package hook has run.
+# Some engineering-only vendor installers still need the build mirror here.
+# The build VM may use the runner's Azure mirror, but the installed OS must
+# keep canonical Ubuntu archive and security endpoints with the distro key.
+install -d -m 0755 "$root/etc/apt/sources.list.d"
+rm -f "$root/etc/apt/sources.list"
+find "$root/etc/apt/sources.list.d" -maxdepth 1 -type f -name '*.list' -delete
+find "$root/etc/apt/sources.list.d" -maxdepth 1 -type f -name '*.sources' -delete
+cat > "$root/etc/apt/sources.list.d/ubuntu.sources" <<'APT_SOURCES'
+Types: deb
+URIs: https://archive.ubuntu.com/ubuntu
+Suites: resolute resolute-updates resolute-backports
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+Types: deb
+URIs: https://security.ubuntu.com/ubuntu
+Suites: resolute-security
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+APT_SOURCES
+test -s "$root/usr/share/keyrings/ubuntu-archive-keyring.gpg"
+if grep -R -n -F 'azure.archive.ubuntu.com' "$root/etc/apt"; then
+    echo "Build-only Azure mirror leaked into installed APT sources" >&2
+    exit 2
 fi
