@@ -146,7 +146,7 @@ def telegram_state(root: Path, directory: Path) -> bool:
     refs = []
     if refs_path.is_file():
         refs = [
-            row.split("\\t")
+            row.split("\t")
             for row in refs_path.read_text(encoding="utf-8").splitlines()
             if row.startswith("app/org.telegram.desktop/")
         ]
