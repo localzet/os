@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "config/upstream/usernet.json"
+      - "config/upstream/usernet-go-license-compatibility.json"
       - "patches/usernet/**"
       - "tests/test_usernet.py"
       - "scripts/ci/build-usernet-source-package.sh"
