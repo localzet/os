@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+# Install is tested separately; this script runs the signed Flathub app offline.
+# No permission overrides, sandbox-disabling flags, host network or root GUI.
+set -Eeuo pipefail
+[[ $EUID != 0 && ${LOCALZET_DISPOSABLE_VM:-} == 1 ]]
+: "${FLATPAK_USER_DIR:?a dedicated user Flatpak installation is required}"
+app_id="org.onlyoffice.desktopeditors"
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+out="$repo/out/office-flathub"
+work="$(mktemp -d)"
+pid=""
+wm=""
+cleanup() {
+    flatpak kill --user "$app_id" >/dev/null 2>&1 || true
+    if [[ -n "$pid" ]]; then kill -TERM -- "-$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+    if [[ -n "$wm" ]]; then kill "$wm" 2>/dev/null || true; wait "$wm" 2>/dev/null || true; fi
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
+mkdir -p "$out" "$work/home" "$work/config" "$work/data" "$work/cache" "$work/documents"
+export HOME="$work/home"
+export XDG_CONFIG_HOME="$work/config"
+export XDG_DATA_HOME="$work/data"
+export XDG_CACHE_HOME="$work/cache"
+export QT_QPA_PLATFORM=xcb GDK_BACKEND=x11 LANG=C.UTF-8 LC_ALL=C.UTF-8
+export FLATPAK_USER_DIR
+flatpak list --user --app --columns=application > "$out/installed-apps.txt"
+grep -Fx "$app_id" "$out/installed-apps.txt"
+flatpak info --user --show-commit "$app_id" > "$out/installed-commit.txt"
+flatpak info --user --show-permissions "$app_id" > "$out/permissions.txt"
+flatpak remotes --user --show-details > "$out/remotes.txt"
+python3 - "$out/permissions.txt" <<'PY'
+from pathlib import Path
+import sys
+
+lines = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+values = {}
+for line in lines:
+    if "=" in line and not line.startswith("["):
+        key, value = line.split("=", 1)
+        values[key.strip()] = {part for part in value.split(";") if part}
+if "network" not in values.get("shared", set()):
+    raise SystemExit("FAIL: upstream network permission is not disclosed in installed metadata")
+if "host" not in values.get("filesystems", set()):
+    raise SystemExit("FAIL: upstream host-filesystem permission is not disclosed in installed metadata")
+print("PASS: actual Flatpak permissions record network and host-filesystem access")
+PY
+openbox > "$out/openbox.log" 2>&1 &
+wm=$!
+sleep 2
+python3 "$repo/scripts/ci/office-fixture.py" "$work/documents/Localzet-offline-review.docx"
+python3 "$repo/scripts/ci/office-formats-fixture.py" "$work/documents"
+
+normalize() {
+    python3 - "$1" "$2" <<'PY'
+from pathlib import Path
+import re
+import sys
+text = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+normalize = lambda value: re.sub(r"[^A-Z0-9]", "", value.upper())
+if normalize(sys.argv[2]) not in normalize(text):
+    raise SystemExit(f"FAIL: rendered text not found: {sys.argv[2]}")
+print(f"PASS: OCR found {sys.argv[2]}")
+PY
+}
+
+open_document() {
+    local file="$1" marker="$2" stem window=""
+    stem="$(basename "$file")"
+    flatpak kill --user "$app_id" >/dev/null 2>&1 || true
+    setsid flatpak run --user "$app_id" "$file" > "$out/$stem.log" 2>&1 &
+    pid=$!
+    for attempt in $(seq 1 120); do
+        window="$(xdotool search --onlyvisible --name "$stem" 2>/dev/null | tail -n1 || true)"
+        [[ -n "$window" ]] && break
+        if ! kill -0 "$pid" 2>/dev/null; then
+            cat "$out/$stem.log"
+            return 1
+        fi
+        sleep 1
+    done
+    if [[ -z "$window" ]]; then
+        xwininfo -root -tree > "$out/$stem-window-tree.txt" || true
+        import -window root "$out/$stem-root.png" || true
+        cat "$out/$stem.log"
+        return 1
+    fi
+    xdotool windowactivate --sync "$window"
+    xdotool windowsize "$window" 1100 760
+    xdotool windowmove "$window" 80 60
+    xdotool getwindowname "$window" > "$out/$stem-window-title.txt"
+    import -window "$window" "$out/$stem.png"
+    python3 - "$repo" "$out/$stem.png" <<'PY' | tee "$out/visual-$stem.txt"
+import importlib.util
+from pathlib import Path
+import sys
+spec = importlib.util.spec_from_file_location("evidence", Path(sys.argv[1]) / "scripts/visual-evidence.py")
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+metrics = module.visual_metrics(Path(sys.argv[2]))
+print(metrics)
+raise SystemExit(0 if module.meaningful(metrics) else 1)
+PY
+    tesseract "$out/$stem.png" stdout -l eng+rus --psm 6 2>/dev/null > "$out/$stem-ocr.txt"
+    normalize "$out/$stem-ocr.txt" "$marker"
+    printf '%s\n' "$window"
+}
+
+close_document() {
+    local window="$1"
+    xdotool windowactivate --sync "$window" 2>/dev/null || true
+    xdotool key --clearmodifiers ctrl+q 2>/dev/null || true
+    sleep 3
+    flatpak kill --user "$app_id" >/dev/null 2>&1 || true
+    if [[ -n "$pid" ]]; then
+        kill -TERM -- "-$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
+    pid=""
+}
+
+for item in \
+    "Localzet-offline-review.docx|LOCALZET DOCX RENDER" \
+    "Localzet-offline-review.xlsx|LOCALZET XLSX RENDER" \
+    "Localzet-offline-review.pptx|LOCALZET PPTX RENDER" \
+    "Localzet-offline-review.pdf|LOCALZET PDF RENDER"; do
+    file="${item%%|*}"
+    marker="${item#*|}"
+    window="$(open_document "$work/documents/$file" "$marker")"
+    if [[ "$file" == "Localzet-offline-review.docx" ]]; then
+        roundtrip="LOCALZET OFFICE ROUNDTRIP"
+        xdotool mousemove --window "$window" 520 520 click 1
+        xdotool key --clearmodifiers ctrl+End
+        xdotool key --clearmodifiers Return
+        xdotool type --clearmodifiers --delay 35 "$roundtrip"
+        xdotool key --clearmodifiers ctrl+s
+        python3 - "$work/documents/$file" "$roundtrip" <<'PY'
+from pathlib import Path
+from zipfile import BadZipFile, ZipFile
+import sys
+import time
+
+path = Path(sys.argv[1])
+marker = sys.argv[2]
+for _ in range(45):
+    try:
+        with ZipFile(path) as archive:
+            document = archive.read("word/document.xml").decode("utf-8")
+        if marker in document:
+            print("PASS: Flathub ONLYOFFICE saved the edited DOCX payload")
+            break
+    except (BadZipFile, KeyError, OSError):
+        pass
+    time.sleep(1)
+else:
+    raise SystemExit("FAIL: edited DOCX marker was not persisted")
+PY
+        close_document "$window"
+        window="$(open_document "$work/documents/$file" "$marker")"
+        xdotool windowactivate --sync "$window"
+        sleep 2
+        import -window "$window" "$out/reopened-docx.png"
+        tesseract "$out/reopened-docx.png" stdout -l eng+rus --psm 6 2>/dev/null > "$out/reopened-docx-ocr.txt"
+        normalize "$out/reopened-docx-ocr.txt" "$roundtrip"
+        echo "PASS: Flathub ONLYOFFICE DOCX edit/save/reopen round-trip"
+    fi
+    close_document "$window"
+done
+
+echo "PASS: signed Flathub ONLYOFFICE opened DOCX/XLSX/PPTX/PDF offline; DOCX round-trip verified"
