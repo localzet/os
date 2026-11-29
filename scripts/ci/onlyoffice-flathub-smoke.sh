@@ -64,6 +64,54 @@ print(f"PASS: OCR found {sys.argv[2]}")
 PY
 }
 
+ocr_has_marker() {
+    python3 - "$1" "$2" <<'PY'
+from pathlib import Path
+import re
+import sys
+text = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+normalize = lambda value: re.sub(r"[^A-Z0-9]", "", value.upper())
+raise SystemExit(0 if normalize(sys.argv[2]) in normalize(text) else 1)
+PY
+}
+
+wait_for_rendered_document() {
+    local window="$1" marker="$2" stem="$3"
+    local pending_png="$out/.${stem}.pending.png"
+    local pending_ocr="$out/.${stem}.pending-ocr.txt"
+
+    # A mapped ONLYOFFICE window can still contain only its loading skeleton.
+    # Do not accept the window title or a nonblank screenshot as a render.
+    # Poll the actual drawable until the document marker is visible or the
+    # bounded two-minute deadline expires; preserve the final evidence either way.
+    for attempt in $(seq 1 120); do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            cat "$out/$stem.log"
+            echo "FAIL: ONLYOFFICE exited before rendering $stem" >&2
+            return 1
+        fi
+        if (( attempt == 1 || attempt % 3 == 0 )); then
+            if import -window "$window" "$pending_png" 2>/dev/null && [[ -s "$pending_png" ]]; then
+                tesseract "$pending_png" stdout -l eng+rus --psm 6 2>/dev/null > "$pending_ocr"
+                if ocr_has_marker "$pending_ocr" "$marker"; then
+                    mv "$pending_png" "$out/$stem.png"
+                    mv "$pending_ocr" "$out/$stem-ocr.txt"
+                    echo "PASS: actual ONLYOFFICE document content rendered: $marker"
+                    return 0
+                fi
+            fi
+        fi
+        sleep 1
+    done
+
+    [[ ! -s "$pending_png" ]] || mv "$pending_png" "$out/$stem.png"
+    [[ ! -s "$pending_ocr" ]] || mv "$pending_ocr" "$out/$stem-ocr.txt"
+    xwininfo -root -tree > "$out/$stem-window-tree.txt" 2>&1 || true
+    cat "$out/$stem.log"
+    echo "FAIL: rendered text not found after 120 seconds: $marker" >&2
+    return 1
+}
+
 open_document() {
     local file="$1" marker="$2" stem window=""
     stem="$(basename "$file")"
@@ -89,7 +137,7 @@ open_document() {
     xdotool windowsize "$window" 1100 760
     xdotool windowmove "$window" 80 60
     xdotool getwindowname "$window" > "$out/$stem-window-title.txt"
-    import -window "$window" "$out/$stem.png"
+    wait_for_rendered_document "$window" "$marker" "$stem"
     python3 - "$repo" "$out/$stem.png" <<'PY' | tee "$out/visual-$stem.txt"
 import importlib.util
 from pathlib import Path
@@ -101,9 +149,7 @@ metrics = module.visual_metrics(Path(sys.argv[2]))
 print(metrics)
 raise SystemExit(0 if module.meaningful(metrics) else 1)
 PY
-    tesseract "$out/$stem.png" stdout -l eng+rus --psm 6 2>/dev/null > "$out/$stem-ocr.txt"
-    normalize "$out/$stem-ocr.txt" "$marker"
-    printf '%s\n' "$window" > "$out/$stem-window-id.txt"
+    printf '%s\\n' "$window" > "$out/$stem-window-id.txt"
 }
 
 close_document() {
