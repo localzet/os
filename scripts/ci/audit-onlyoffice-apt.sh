@@ -10,7 +10,7 @@ curl --fail --silent --show-error --location --proto '=https' --proto-redir '=ht
   --connect-timeout 20 --max-time 120 \
   https://download.onlyoffice.com/GPG-KEY-ONLYOFFICE -o "$key"
 key_metadata="$(gpg --batch --with-colons --show-keys "$key")"
-fingerprint="$(awk -F: '$1 == "fpr" { print toupper($10); exit }' <<< "$key_metadata")"
+fingerprint="$(awk -F: '$1 == "fpr" && !seen { print toupper($10); seen=1 }' <<< "$key_metadata")"
 expected="E09CA29F6E178040EF22B4098320CA65CB2DE8E5"
 test "$fingerprint" = "$expected"
 printf '%s\\n' "$key_metadata" > "$out/key-metadata.colons"
@@ -27,7 +27,7 @@ apt-get -o Acquire::https::Verify-Peer=true \
   -o APT::Get::AllowUnauthenticated=false update > "$out/apt-update.log" 2>&1
 apt-cache policy onlyoffice-desktopeditors > "$out/apt-policy.txt"
 apt-cache madison onlyoffice-desktopeditors > "$out/apt-madison.txt"
-candidate="$(apt-cache policy onlyoffice-desktopeditors | awk '/Candidate:/ { print $2; exit }')"
+candidate="$(apt-cache policy onlyoffice-desktopeditors | awk '/Candidate:/ && !seen { print $2; seen=1 }')"
 test -n "$candidate" && test "$candidate" != "(none)"
 grep -Fq 'download.onlyoffice.com' "$out/apt-policy.txt"
 (
