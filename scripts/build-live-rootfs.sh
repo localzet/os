@@ -86,7 +86,7 @@ if [[ "${LOCALZET_INSTALL_TEST:-0}" == 1 && "${LOCALZET_INSTALLER:-0}" == 1 ]]; 
 fi
 if [[ "${LOCALZET_INSTALL_TEST:-0}" == 1 || "${LOCALZET_INSTALLER:-0}" == 1 ]]; then
     export LOCALZET_INSTALL_TEST LOCALZET_INSTALLER
-    packages+=",parted,dosfstools,e2fsprogs,squashfs-tools,grub-efi-amd64-bin,grub2-common,sudo"
+    packages+=",parted,dosfstools,e2fsprogs,squashfs-tools,grub-efi-amd64-bin,grub2-common,sudo,x11-utils"
 fi
 if [[ "${LOCALZET_WINDOWS:-0}" == 1 ]]; then
     packages+=",wine,wine64,fonts-wine"
