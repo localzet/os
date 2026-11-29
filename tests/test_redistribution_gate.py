@@ -70,7 +70,7 @@ class RedistributionGateTests(unittest.TestCase):
         result = self.evaluate()
         self.assertTrue(result["netbird_bundled"])
         self.assertFalse(result["allowed"])
-        self.assertTrue(any("NetBird DEBs are bundled" in item for item in result["blockers"]))
+        self.assertTrue(any("NetBird is installed or bundled" in item for item in result["blockers"]))
 
     def test_cached_netbird_requires_exact_complete_package_set(self):
         cache = self.root / "usr/share/localzet/network-preload/netbird"
