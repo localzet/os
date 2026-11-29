@@ -231,10 +231,7 @@ def evaluate(root: Path, inventory: dict, office: dict, usernet: dict,
             "and supported update channel are not verified."
         )
     if usernet_installed and not usernet_allowed:
-        blockers.append(
-            "UserNet Linux DEB has a pinned GPL-3.0 source tag, but its binary build-to-source "
-            "mapping, complete dependency notices, and redistribution review are not verified."
-        )
+        blockers.append(usernet_blocker_message(packages, usernet))
     if netbird_present and not netbird_allowed:
         blockers.append(
             "NetBird is installed or bundled in the offline cache; exact package hashes, corresponding "
