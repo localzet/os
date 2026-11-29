@@ -92,3 +92,11 @@ class UserNetTests(unittest.TestCase):
         self.assertIn('python3 "$repo_root/scripts/ci/audit-usernet-licenses.py"', script)
         self.assertNotIn('python3 "$(dirname "$0")/flutter-license-report.py"', script)
         self.assertNotIn('python3 "$(dirname "$0")/audit-usernet-licenses.py"', script)
+        for relative in (
+            "scripts/ci/build-usernet-source-package.sh",
+            "scripts/ci/audit-usernet-licenses.py",
+            "scripts/ci/flutter-license-report.py",
+            "config/upstream/usernet.json",
+        ):
+            self.assertIn('cp "$repo_root/' + relative + '"', script)
+        self.assertNotIn('cp "$(dirname "$0")/', script)
