@@ -119,6 +119,7 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertIn('path = self.screen.with_name(f"{self.screen.stem}-files.png")', source)
         self.assertIn('files_screen = installed.screen.with_name(f"{installed.screen.stem}-files.png")', source)
         self.assertIn("Installed Files window evidence", source)
+        self.assertIn('timeout 2 xdotool click --clearmodifiers 1 || continue', source)
 
     def test_minimal_candidate_is_unchanged(self):
         script = module.installed_script()
