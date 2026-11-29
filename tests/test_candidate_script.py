@@ -128,9 +128,7 @@ class CandidateScriptTests(unittest.TestCase):
 
     def test_interactive_installer_image_has_x11_window_inspection_tools(self):
         source = (ROOT / "scripts/build-live-rootfs.sh").read_text()
-        start = source.index('if [[ "${LOCALZET_INSTALL_TEST:-0}" == 1 || "${LOCALZET_INSTALLER:-0}" == 1 ]]; then')
-        block = source[start:source.index("\\nfi", start)]
-        self.assertIn("x11-utils", block)
+        self.assertIn('packages+=",parted,dosfstools,e2fsprogs,squashfs-tools,grub-efi-amd64-bin,grub2-common,sudo,x11-utils"', source)
         # The installed Files acceptance script uses xprop and xwininfo to
         # verify a real Nautilus drawable, so its guest image must provide them.
         script = module.installed_script("complete", native_files=True)
