@@ -72,7 +72,7 @@ cp "$localzet_patch_file" "$out_dir/0001-localzet-runtime-race-fixes.patch"
 export TZ=UTC
 export LC_ALL=C.UTF-8
 export SOURCE_DATE_EPOCH="$(git -C "$source_dir" show -s --format=%ct HEAD)"
-mkdir -p "$out_dir/licenses/go" "$out_dir/package-root" "$out_dir/control" "$out_dir/source"
+mkdir -p "$out_dir/licenses" "$out_dir/package-root" "$out_dir/control" "$out_dir/source"
 
 cd "$source_dir"
 
@@ -123,8 +123,11 @@ python3 "$repo_root/scripts/ci/flutter-license-report.py" \
 go install github.com/google/go-licenses@v1.6.0
 (
   cd core
-  go-licenses report ./... > "$out_dir/go-licenses.csv"
-  go-licenses save ./... --save_path "$out_dir/licenses/go"
+  # The first-party module is covered by the pinned UserNet GPL-3.0-only LICENSE.
+  # MetaCubeX/chacha v0.1.5 has supplemental post-tag MIT evidence in the manifest.
+  # --ignore excludes only those packages; dependencies imported by them remain checked.
+  go-licenses --ignore=core --ignore=github.com/metacubex/chacha report ./... > "$out_dir/go-licenses.csv"
+  go-licenses --ignore=core --ignore=github.com/metacubex/chacha save ./... --save_path "$out_dir/licenses/go"
 )
 
 python3 "$repo_root/scripts/ci/audit-usernet-licenses.py" \
@@ -135,7 +138,8 @@ python3 "$repo_root/scripts/ci/audit-usernet-licenses.py" \
   "$source_dir/services/helper" \
   "$out_dir/licenses" \
   "$source_dir/LICENSE" \
-  "$out_dir/flutter-license-review.json"
+  "$out_dir/flutter-license-review.json" \
+  "$repo_root/config/upstream/usernet-go-license-overrides.json"
 
 # This invokes the pinned Go and Rust build hooks and the upstream Linux DEB packager.
 dart setup.dart linux --env stable --targets deb --arch amd64
@@ -179,6 +183,7 @@ cp "$out_dir/licenses/license-review.json" "$doc_dir/third-party/license-review.
 cp "$out_dir/flutter-licenses.txt" "$doc_dir/third-party/flutter-licenses.txt"
 cp "$out_dir/flutter-license-review.json" "$doc_dir/third-party/flutter-license-review.json"
 cp "$out_dir/go-licenses.csv" "$doc_dir/third-party/go-licenses.csv"
+cp "$out_dir/licenses/go-license-overrides.json" "$doc_dir/third-party/go-license-overrides.json"
 cp "$out_dir/cargo-metadata.json" "$doc_dir/third-party/cargo-metadata.json"
 cp "$out_dir/flutter-deps.json" "$doc_dir/third-party/flutter-deps.json"
 cp "$out_dir/core-go.mod" "$doc_dir/third-party/core-go.mod"
