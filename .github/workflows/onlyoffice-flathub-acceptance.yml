@@ -13,6 +13,7 @@ on:
       - 'scripts/ci/office-flatpak-docx-fixture.py'
       - 'scripts/ci/office-formats-fixture.py'
       - 'scripts/ci/onlyoffice-flathub-smoke.sh'
+      - 'scripts/ci/office_ocr.py'
       - 'scripts/visual-evidence.py'
       - 'tests/test_onlyoffice_flatpak.py'
 permissions:
