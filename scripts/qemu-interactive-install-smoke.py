@@ -1212,6 +1212,23 @@ for unit in docker.service docker.socket containerd.service; do
         echo "Rootless test changed system Docker: $unit"; exit 2
     fi
 done
+# Close only the transient applications launched by this disposable guest.
+# The privacy/onboarding and Hardware Manager windows must not obscure the
+# actual Containers surface used by the installed-image visual assertion.
+runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+    systemctl --user stop \
+        localzet-candidate-ptyxis.service \
+        localzet-candidate-localzet-settings.service \
+        localzet-candidate-localzet-windows.service \
+        localzet-candidate-localzet-connect.service \
+        localzet-candidate-localzet-apps.service \
+        localzet-candidate-localzet-ai-workspace.service \
+        localzet-candidate-vlc.service \
+        localzet-candidate-qbittorrent.service \
+        localzet-candidate-localzet-network.service \
+        localzet-candidate-localzet-hardware-manager.service \
+        localzet-candidate-onlyoffice-desktopeditors.service >/dev/null 2>&1 || true
+sleep 2
 launch_app localzet-containers /usr/bin/localzet-containers
 cat > /run/localzet-candidate-check/containers-window.sh <<'CONTAINERSWINDOW'
 #!/bin/bash
@@ -1735,6 +1752,8 @@ test "$(runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SE
 # Verify actual Mutter BACKGROUND blur in the installed Wayland session.
 # Only this disposable QEMU rootfs is modified; the branded wallpaper is restored
 # before the lock-screen test and before the guest is shut down.
+# The installed kernel may not auto-load the QEMU firmware configuration driver.
+modprobe qemu_fw_cfg
 glass_probe=/sys/firmware/qemu_fw_cfg/by_name/opt/localzet/glassprobe/raw
 printf 'LOCALZET_GLASS_DIAG_STEP fwcfg-list\n'
 find -L /sys/firmware/qemu_fw_cfg/by_name/opt/localzet -maxdepth 2 -type f -printf '%p %s bytes\n' 2>&1 || true
