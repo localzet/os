@@ -3,12 +3,13 @@ on:
   workflow_dispatch:
   pull_request:
     branches:
+      - test/aurora-professional-acceptance-base
       - integration/aurora-professional-candidate
     paths:
       - '.github/workflows/onlyoffice-flathub-acceptance.yml'
       - 'config/upstream/onlyoffice-flathub.json'
       - 'scripts/ci/audit-onlyoffice-flathub.py'
-      - 'scripts/ci/office-fixture.py'
+      - 'scripts/ci/office-flatpak-docx-fixture.py'
       - 'scripts/ci/office-formats-fixture.py'
       - 'scripts/ci/onlyoffice-flathub-smoke.sh'
       - 'scripts/visual-evidence.py'
