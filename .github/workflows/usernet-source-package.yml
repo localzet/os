@@ -1,15 +1,11 @@
 name: UserNet source package audit
 
+# This is an isolated engineering audit. UserNet is not included in the
+# Complete ISO while its licensing and upstream test blockers remain open.
+# Keep the expensive source build manually runnable and scoped to its own RC
+# branch; the release candidate validates the external-client manifest/P0
+# policy without pretending that an unshippable DEB is part of the image.
 on:
-  pull_request:
-    paths:
-      - "config/upstream/usernet.json"
-      - "config/upstream/usernet-go-license-compatibility.json"
-      - "patches/usernet/**"
-      - "tests/test_usernet.py"
-      - "scripts/ci/build-usernet-source-package.sh"
-      - "scripts/ci/audit-usernet-licenses.py"
-      - ".github/workflows/usernet-source-package.yml"
   push:
     branches:
       - "build/usernet-source-package-rc"
