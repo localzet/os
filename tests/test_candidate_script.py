@@ -85,6 +85,11 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertIn(backup + "\n" + copy + "\n" + verify, script)
         self.assertNotIn(backup + "cp --", script)
         self.assertLess(script.index(copy), script.index("trap restore_glass_wallpaper EXIT"))
+        self.assertIn("candidate_app_regex='(^|/)(nautilus|localzet-containers", script)
+        self.assertIn('pkill -u "$uid" -f "$candidate_app_regex"', script)
+        self.assertIn('process_name="${process_name##*/}"', script)
+        self.assertIn('journal_after_cleanup="$(journalctl -b "_UID=$uid" --since "$cleanup_started"', script)
+        self.assertNotIn('pkill -u "$uid" -x "$app"', script)
         subprocess.run(["bash", "-n"], input=script, text=True, check=True)
 
     def test_installed_files_has_a_separate_real_screen_capture(self):
@@ -310,6 +315,8 @@ class CandidateScriptTests(unittest.TestCase):
     def test_interactive_files_capture_has_ocr_dependency(self):
         workflow = (ROOT / ".github/workflows/interactive-install-candidate.yml").read_text()
         self.assertIn("python3-pil tesseract-ocr", workflow)
+        control_center = (ROOT / ".github/workflows/control-center-package.yml").read_text()
+        self.assertIn("gcc-mingw-w64-x86-64 python3-pil", control_center)
         qemu = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
         self.assertIn('["tesseract", str(path), "stdout", "-l", "eng"]', qemu)
 
