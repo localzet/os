@@ -1,0 +1,35 @@
+name: ONLYOFFICE official APT provenance
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - integration/aurora-professional-candidate
+    paths:
+      - 'scripts/ci/audit-onlyoffice-apt.sh'
+      - 'tests/test_onlyoffice_apt.py'
+      - '.github/workflows/onlyoffice-apt-provenance.yml'
+permissions:
+  contents: read
+concurrency:
+  group: onlyoffice-apt-provenance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+jobs:
+  signed-repository:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install audit tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ca-certificates curl gnupg dpkg-dev
+      - name: Verify upstream key and signed repository
+        run: sudo bash scripts/ci/audit-onlyoffice-apt.sh "$RUNNER_TEMP/onlyoffice-apt-evidence"
+      - name: Upload signed-channel evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: onlyoffice-official-apt-provenance
+          path: "${{ runner.temp }}/onlyoffice-apt-evidence/"
+          if-no-files-found: warn
+          retention-days: 7
