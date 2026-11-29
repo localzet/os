@@ -1782,7 +1782,10 @@ if [[ ! "$glass_probe_size" =~ ^[1-9][0-9]{0,6}$ ]] || (( glass_probe_size > 104
 fi
 install -d -m 0700 /run/localzet-candidate-check
 glass_probe=/run/localzet-candidate-check/glass-probe.jpg
-cat "$glass_probe_raw" > "$glass_probe"
+if ! timeout 10s head -c "$glass_probe_size" "$glass_probe_raw" > "$glass_probe"; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE fwcfg-glass-probe-read-timeout\\n'
+    exit 1
+fi
 chown root:root "$glass_probe"
 chmod 0644 "$glass_probe"
 glass_probe_actual_size="$(stat -c %s "$glass_probe")"
