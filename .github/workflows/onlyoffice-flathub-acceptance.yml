@@ -50,8 +50,8 @@ jobs:
           grep -F 'Copyright (c) 2013 Steve Canny' "$RUNNER_TEMP/python-pptx/LICENSE"
           echo "PYTHONPATH=$RUNNER_TEMP/python-pptx/src" >> "$GITHUB_ENV"
           mkdir -p out/office-flathub
-          printf '%s\\n' "$pptx_tag" > out/office-flathub/python-pptx-tag.txt
-          printf '%s\\n' "$pptx_commit" > out/office-flathub/python-pptx-commit.txt
+          printf '%s\n' "$pptx_tag" > out/office-flathub/python-pptx-tag.txt
+          printf '%s\n' "$pptx_commit" > out/office-flathub/python-pptx-commit.txt
           cp "$RUNNER_TEMP/python-pptx/LICENSE" out/office-flathub/python-pptx-LICENSE.txt
       - name: Audit the pinned upstream Flathub manifest
         env:
