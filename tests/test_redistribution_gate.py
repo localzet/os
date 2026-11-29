@@ -53,6 +53,15 @@ class RedistributionGateTests(unittest.TestCase):
             "app/org.telegram.desktop/x86_64/stable\t" + "a" * 64 + "\tflathub\n",
             encoding="utf-8",
         )
+        installed_review = self.root / "usr/share/localzet/telegram-review"
+        installed_review.mkdir(parents=True)
+        (installed_review / "app-commit").write_text("a" * 64 + "\n", encoding="utf-8")
+        (installed_review / "refs.tsv").write_text(
+            (self.telegram / "refs.tsv").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        desktop = self.root / "var/lib/flatpak/exports/share/applications/org.telegram.desktop.desktop"
+        desktop.parent.mkdir(parents=True)
+        desktop.write_text("[Desktop Entry]\nName=Telegram\n", encoding="utf-8")
 
     def evaluate(self):
         return gate.evaluate(self.root, self.inventory, self.office, self.usernet,
@@ -127,6 +136,17 @@ class RedistributionGateTests(unittest.TestCase):
 
     def test_missing_copyright_blocks(self):
         self.inventory["copyright_review_required"] = ["example-package"]
+        self.assertFalse(self.evaluate()["allowed"])
+
+
+    def test_missing_installed_telegram_app_blocks_even_with_valid_review_metadata(self):
+        desktop = self.root / "var/lib/flatpak/exports/share/applications/org.telegram.desktop.desktop"
+        desktop.unlink()
+        self.assertFalse(self.evaluate()["allowed"])
+
+    def test_installed_telegram_commit_must_match_reviewed_commit(self):
+        commit = self.root / "usr/share/localzet/telegram-review/app-commit"
+        commit.write_text("b" * 64 + "\n", encoding="utf-8")
         self.assertFalse(self.evaluate()["allowed"])
 
     def test_missing_telegram_identity_blocks(self):
