@@ -119,3 +119,10 @@ class UserNetTests(unittest.TestCase):
         ):
             self.assertIn('cp "$repo_root/' + relative + '"', script)
         self.assertNotIn('cp "$(dirname "$0")/', script)
+
+    def test_source_package_copyright_globs_are_relative_to_package_root(self):
+        script = (ROOT / "scripts/ci/build-usernet-source-package.sh").read_text()
+        self.assertIn("Files: opt/UserNet/*", script)
+        self.assertNotIn("Files: /opt/UserNet/*", script)
+        self.assertIn("grep -nE '^Files: /'", script)
+        self.assertIn("Debian copyright contains an invalid absolute Files pattern", script)

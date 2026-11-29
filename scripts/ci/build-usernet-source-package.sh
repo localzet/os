@@ -216,7 +216,7 @@ License: GPL-3.0-only
  version 3 only. The complete license text follows.
 
 
-Files: /opt/UserNet/*
+Files: opt/UserNet/*
 Copyright: Various copyright holders
 License: mixed
  The bundled Flutter, Go and Rust dependencies are individually licensed.
@@ -224,6 +224,16 @@ License: mixed
  full license evidence is included in /usr/share/doc/usernet/third-party/.
 EOF
 sed 's/^/ /' "$source_dir/LICENSE" >> "$doc_dir/copyright"
+
+# DEP5 Files patterns are relative to the package root, never absolute.
+if grep -nE '^Files: /' "$doc_dir/copyright"; then
+  echo "Debian copyright contains an invalid absolute Files pattern" >&2
+  exit 1
+fi
+grep -Fxq 'Files: opt/UserNet/*' "$doc_dir/copyright" || {
+  echo "Debian copyright is missing the compiled application component mapping" >&2
+  exit 1
+}
 
 cargo_lock_sha_after="$(sha256sum "$source_dir/services/helper/Cargo.lock" | awk '{print $1}')"
 [[ "$cargo_lock_sha_before" == "$cargo_lock_sha_after" ]] || {
