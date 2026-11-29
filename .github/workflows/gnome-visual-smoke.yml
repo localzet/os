@@ -57,10 +57,11 @@ jobs:
           source_list="$RUNNER_TEMP/localzet-gnome.list"
           sudo install -d -m 0755 "$apt_root/lists/partial" "$apt_root/cache/archives/partial"
           sudo tee "$source_list" >/dev/null <<EOF
-          deb [signed-by=$keyring] https://archive.ubuntu.com/ubuntu $VERSION_CODENAME main universe
-          deb [signed-by=$keyring] https://archive.ubuntu.com/ubuntu $VERSION_CODENAME-updates main universe
-          deb [signed-by=$keyring] https://archive.ubuntu.com/ubuntu $VERSION_CODENAME-backports main universe
-          deb [signed-by=$keyring] https://security.ubuntu.com/ubuntu $VERSION_CODENAME-security main universe
+          # Azure is the same signed Ubuntu archive mirror used by this hosted runner.
+          deb [signed-by=$keyring] http://azure.archive.ubuntu.com/ubuntu $VERSION_CODENAME main universe
+          deb [signed-by=$keyring] http://azure.archive.ubuntu.com/ubuntu $VERSION_CODENAME-updates main universe
+          deb [signed-by=$keyring] http://azure.archive.ubuntu.com/ubuntu $VERSION_CODENAME-backports main universe
+          deb [signed-by=$keyring] http://azure.archive.ubuntu.com/ubuntu $VERSION_CODENAME-security main universe
           EOF
           apt_options=(
             -o "Dir::Etc::sourcelist=$source_list"
@@ -71,8 +72,8 @@ jobs:
           )
           # Isolate package indexes from unrelated runner repositories; every
           # package still requires a valid Ubuntu archive signature.
-          sudo apt-get "${apt_options[@]}" -o Acquire::Retries=2 update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" -o Acquire::Retries=2 install -y --no-install-recommends gnome-shell gnome-shell-extension-appindicator mutter-dev-bin xdotool xwayland xvfb dbus-x11 mesa-utils imagemagick python3-pil x11-utils pipewire wireplumber ptyxis libnotify-bin nautilus epiphany-browser gnome-control-center loupe gvfs budgie-wallpapers-resolute
+          sudo apt-get "${apt_options[@]}" -o Acquire::Retries=8 -o Acquire::http::Pipeline-Depth=0 update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" -o Acquire::Retries=8 -o Acquire::http::Pipeline-Depth=0 install -y --no-install-recommends gnome-shell gnome-shell-extension-appindicator mutter-dev-bin xdotool xwayland xvfb dbus-x11 mesa-utils imagemagick python3-pil x11-utils pipewire wireplumber ptyxis libnotify-bin nautilus epiphany-browser gnome-control-center loupe gvfs budgie-wallpapers-resolute
           gnome-shell --version
       - name: Install real Localzet applications for native system menu review
         run: |

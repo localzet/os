@@ -9,20 +9,19 @@ out="$repo/out/nautilus"
 mkdir -p "$out"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
-sudo tee /etc/apt/sources.list.d/localzet-nautilus-source.sources >/dev/null <<'EOF'
+ubuntu_mirror="${LOCALZET_UBUNTU_MIRROR:-http://azure.archive.ubuntu.com/ubuntu}"
+case "$ubuntu_mirror" in
+    http://archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|http://azure.archive.ubuntu.com/ubuntu|https://azure.archive.ubuntu.com/ubuntu) ;;
+    *) echo "Unsupported Ubuntu archive mirror: $ubuntu_mirror" >&2; exit 2 ;;
+esac
+sudo tee /etc/apt/sources.list.d/localzet-nautilus-source.sources >/dev/null <<EOF
 Types: deb-src
-URIs: https://archive.ubuntu.com/ubuntu
-Suites: resolute resolute-updates
-Components: main universe restricted multiverse
-Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-
-Types: deb-src
-URIs: https://security.ubuntu.com/ubuntu
-Suites: resolute-security
+URIs: $ubuntu_mirror
+Suites: resolute resolute-updates resolute-security
 Components: main universe restricted multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 EOF
-sudo apt-get -o Acquire::Retries=3 update
+sudo apt-get -o Acquire::Retries=8 -o Acquire::http::Pipeline-Depth=0 update
 version="$(apt-cache policy nautilus | awk '/Candidate:/{print $2}')"
 [[ "$version" =~ ^([0-9]+:)?50\. ]]
 printf 'Ubuntu source version: %s\n' "$version" | tee "$out/provenance.txt"

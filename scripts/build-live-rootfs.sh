@@ -15,6 +15,13 @@ for tool in mmdebstrap dpkg-deb chroot systemctl; do
 done
 keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
 [[ -r "$keyring" ]] || { echo "Missing Ubuntu archive keyring" >&2; exit 2; }
+# The hosted runner's Azure mirror is reachable from its build network; APT
+# still verifies every signed Release/InRelease with the Ubuntu archive key.
+ubuntu_mirror="${LOCALZET_UBUNTU_MIRROR:-http://azure.archive.ubuntu.com/ubuntu}"
+case "$ubuntu_mirror" in
+    http://archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|http://azure.archive.ubuntu.com/ubuntu|https://azure.archive.ubuntu.com/ubuntu) ;;
+    *) echo "Unsupported Ubuntu archive mirror: $ubuntu_mirror" >&2; exit 2 ;;
+esac
 build="$(mktemp -d)"
 trap 'rm -rf -- "$build"' EXIT
 export LOCALZET_REPO="$repo"
@@ -85,10 +92,12 @@ if [[ "${LOCALZET_WINDOWS:-0}" == 1 ]]; then
     packages+=",wine,wine64,fonts-wine"
 fi
 mmdebstrap --mode=root --variant=apt --format=directory --architectures=amd64 \
-    --keyring="$keyring" --aptopt=Acquire::Retries=5 --include="$packages" \
+    --keyring="$keyring" --aptopt=Acquire::Retries=8 \
+    --aptopt=Acquire::http::Pipeline-Depth=0 --aptopt=Acquire::https::Pipeline-Depth=0 \
+    --include="$packages" \
     --customize-hook='bash "$LOCALZET_REPO/packaging/live/customize-rootfs.sh" "$1"' \
     resolute "$root" \
-    "deb https://archive.ubuntu.com/ubuntu resolute main restricted universe multiverse" \
-    "deb https://archive.ubuntu.com/ubuntu resolute-updates main restricted universe multiverse" \
-    "deb https://security.ubuntu.com/ubuntu resolute-security main restricted universe multiverse"
+    "deb $ubuntu_mirror resolute main restricted universe multiverse" \
+    "deb $ubuntu_mirror resolute-updates main restricted universe multiverse" \
+    "deb $ubuntu_mirror resolute-security main restricted universe multiverse"
 echo "Prepared Live rootfs: $root"
