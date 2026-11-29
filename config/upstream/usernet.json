@@ -21,7 +21,7 @@
   "licensing": {
     "license_review_status": "unverified",
     "redistribution_status": "unverified",
-    "reason": "The pinned upstream source receives the documented Go security updates and two local race fixes: idempotent cache deletion and stale remote rule-set download invalidation. Source-build CI, complete dependency notices, license compatibility and redistribution review must still pass before the package can enter a distributable image."
+    "reason": "The pinned upstream source receives the documented Go security updates and two local race fixes: idempotent cache deletion and stale remote rule-set download invalidation. Source-build CI, complete dependency notices, license compatibility and redistribution review must still pass before the package can enter a distributable image. The Flutter/Dart audit flags placeholder TODO license files in plugins/proxy and plugins/rust_api; these require upstream clarification and block redistribution."
   },
   "license": "GPL-3.0-only",
   "source_build": {
