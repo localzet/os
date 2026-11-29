@@ -224,6 +224,20 @@ class WallpaperGlassTests(unittest.TestCase):
         self.assertIn("tail -n 40", qemu)
         self.assertIn("Installed compositor glass diagnostic failed", qemu)
 
+    def test_installed_glass_reads_fw_cfg_sysfs_size_not_raw_stat(self):
+        qemu = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
+        start = qemu.index("glass_probe_dir=/sys/firmware/qemu_fw_cfg")
+        end = qemu.index("wallpaper=/usr/share/backgrounds/localzet/executive-dusk.jpg", start)
+        block = qemu[start:end]
+        self.assertIn('glass_probe_size_file="$glass_probe_dir/size"', block)
+        self.assertIn("tr -d '[:space:]' < \"$glass_probe_size_file\"", block)
+        self.assertIn('cat "$glass_probe_raw" > "$glass_probe"', block)
+        self.assertIn('stat -c %s "$glass_probe"', block)
+        self.assertIn('(( glass_probe_size > 1048576 ))', block)
+        self.assertIn('od -An -tx1 -N3 "$glass_probe"', block)
+        self.assertNotIn('[[ ! -s "$glass_probe_raw" ]]', block)
+        self.assertIn('"name=opt/localzet/glassprobe,file={args.glass_fixture}"', qemu)
+
     def test_installed_high_contrast_fallback_is_captured_and_restored(self):
         qemu = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
         self.assertIn("gsettings_user set org.gnome.desktop.a11y.interface high-contrast true", qemu)

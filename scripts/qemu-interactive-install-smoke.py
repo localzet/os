@@ -1764,18 +1764,40 @@ test "$(runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SE
 # before the lock-screen test and before the guest is shut down.
 # The installed kernel may not auto-load the QEMU firmware configuration driver.
 modprobe qemu_fw_cfg
-glass_probe=/sys/firmware/qemu_fw_cfg/by_name/opt/localzet/glassprobe/raw
+glass_probe_dir=/sys/firmware/qemu_fw_cfg/by_name/opt/localzet/glassprobe
+glass_probe_raw="$glass_probe_dir/raw"
+glass_probe_size_file="$glass_probe_dir/size"
 printf 'LOCALZET_GLASS_DIAG_STEP fwcfg-list\n'
-find -L /sys/firmware/qemu_fw_cfg/by_name/opt/localzet -maxdepth 2 -type f -printf '%p %s bytes\n' 2>&1 || true
-if [[ ! -s "$glass_probe" ]]; then
+find -L /sys/firmware/qemu_fw_cfg/by_name/opt/localzet -maxdepth 2 -type f -printf '%p\n' 2>&1 || true
+# sysfs binary "raw" attributes report st_size=0 even when readable. The
+# sibling "size" attribute is authoritative; never use test -s on raw.
+if [[ ! -r "$glass_probe_raw" || ! -r "$glass_probe_size_file" ]]; then
     printf 'LOCALZET_GLASS_DIAG_FAILURE missing-fwcfg-glass-probe\n'
     exit 1
 fi
-printf 'LOCALZET_GLASS_DIAG_STEP fwcfg-present size=%s\n' "$(stat -c %s "$glass_probe")"
-wallpaper=/usr/share/backgrounds/localzet/executive-dusk.jpg
+glass_probe_size="$(tr -d '[:space:]' < "$glass_probe_size_file")"
+if [[ ! "$glass_probe_size" =~ ^[1-9][0-9]{0,6}$ ]] || (( glass_probe_size > 1048576 )); then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE invalid-fwcfg-glass-probe-size value=%s\n' "$glass_probe_size"
+    exit 1
+fi
 install -d -m 0700 /run/localzet-candidate-check
-wallpaper_backup=/run/localzet-candidate-check/executive-dusk.original
-cp -- "$wallpaper" "$wallpaper_backup"
+glass_probe=/run/localzet-candidate-check/glass-probe.jpg
+cat "$glass_probe_raw" > "$glass_probe"
+chown root:root "$glass_probe"
+chmod 0644 "$glass_probe"
+glass_probe_actual_size="$(stat -c %s "$glass_probe")"
+if [[ "$glass_probe_actual_size" != "$glass_probe_size" ]]; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE fwcfg-glass-probe-size-mismatch expected=%s actual=%s\n' "$glass_probe_size" "$glass_probe_actual_size"
+    exit 1
+fi
+glass_probe_magic="$(od -An -tx1 -N3 "$glass_probe" | tr -d '[:space:]')"
+if [[ "$glass_probe_magic" != ffd8ff ]]; then
+    printf 'LOCALZET_GLASS_DIAG_FAILURE invalid-fwcfg-glass-probe-jpeg\n'
+    exit 1
+fi
+printf 'LOCALZET_GLASS_DIAG_STEP fwcfg-present size=%s verified\n' "$glass_probe_actual_size"
+wallpaper=/usr/share/backgrounds/localzet/executive-dusk.jpg
+wallpaper_backup=/run/localzet-candidate-check/executive-dusk.originalcp -- "$wallpaper" "$wallpaper_backup"
 gsettings_user() {
     runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
         DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" gsettings "$@"
