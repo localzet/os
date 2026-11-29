@@ -135,6 +135,9 @@ class CandidateScriptTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text()
         build_line = next(line for line in workflow.splitlines() if "bash scripts/build-live-rootfs.sh" in line)
         self.assertIn("LOCALZET_CI_GUI_TEST=1", build_line)
+        interactive = (ROOT / ".github/workflows/interactive-install-candidate.yml").read_text()
+        interactive_build = next(line for line in interactive.splitlines() if "bash scripts/build-live-rootfs.sh" in line)
+        self.assertIn("LOCALZET_CI_GUI_TEST=1", interactive_build)
         # The installed Files acceptance script uses xprop and xwininfo to
         # verify a real Nautilus drawable, so its disposable guest must provide them.
         script = module.installed_script("complete", native_files=True)
