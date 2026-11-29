@@ -54,3 +54,10 @@ class UserNetTests(unittest.TestCase):
         self.assertIn("Настройки прокси недоступны", policy_notice("Connected", classify(None, ())))
         self.assertIn("Proxy Only не применяется", policy_notice("Idle", manual))
         self.assertIn("Proxy Only не применяется", policy_notice("Connected", classify("auto", ())))
+    def test_source_package_license_helpers_resolve_from_os_repo_after_chdir(self):
+        script = (ROOT / "scripts/ci/build-usernet-source-package.sh").read_text()
+        self.assertIn('repo_root="$(realpath "$(dirname "$0")/../..")"', script)
+        self.assertIn('python3 "$repo_root/scripts/ci/flutter-license-report.py"', script)
+        self.assertIn('python3 "$repo_root/scripts/ci/audit-usernet-licenses.py"', script)
+        self.assertNotIn('python3 "$(dirname "$0")/flutter-license-report.py"', script)
+        self.assertNotIn('python3 "$(dirname "$0")/audit-usernet-licenses.py"', script)
