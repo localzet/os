@@ -121,6 +121,7 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
             "flatpak info --user --show-permissions",
             "sudo unshare --net",
             "onlyoffice-flathub-offline-evidence",
+            "office_ocr.py",
             "scanny/python-pptx",
             "refs/tags/$pptx_tag:refs/tags/$pptx_tag",
             "PYTHONPATH=$RUNNER_TEMP/python-pptx/src",
