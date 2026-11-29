@@ -88,19 +88,24 @@ jobs:
           grep -F '[remote "flathub"]' "$remote_config"
           grep -E '^gpg-verify=true$' "$remote_config"
           grep -E '^url=https://(dl\.)?flathub.org/repo/$' "$remote_config"
-          flatpak remote-info --user --show-commit flathub "$APP_ID" | tee "$RUNNER_TEMP/flathub-remote-commit.raw"
-          remote_commit="$(grep -Eo '[0-9a-f]{64}' "$RUNNER_TEMP/flathub-remote-commit.raw" | tail -n1)"
-          [[ "$remote_commit" =~ ^[0-9a-f]{64}$ ]]
-          printf '%s\n' "$remote_commit" | tee "$RUNNER_TEMP/flathub-remote-commit.txt"
-          flatpak install --user --noninteractive --assumeyes --commit="$remote_commit" flathub "$APP_ID"
+          flatpak remote-info --user --show-commit flathub "$APP_ID" | tee "$RUNNER_TEMP/flathub-remote-commit-before.raw"
+          remote_commit_before="$(grep -Eo '[0-9a-f]{64}' "$RUNNER_TEMP/flathub-remote-commit-before.raw" | tail -n1)"
+          [[ "$remote_commit_before" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s\n' "$remote_commit_before" | tee "$RUNNER_TEMP/flathub-remote-commit-before.txt"
+          flatpak install --user --noninteractive --assumeyes flathub "$APP_ID"
           flatpak info --user --show-commit "$APP_ID" | tee "$RUNNER_TEMP/flathub-installed-commit.raw"
           installed_commit="$(grep -Eo '[0-9a-f]{64}' "$RUNNER_TEMP/flathub-installed-commit.raw" | tail -n1)"
-          test "$installed_commit" = "$remote_commit"
+          flatpak remote-info --user --show-commit flathub "$APP_ID" | tee "$RUNNER_TEMP/flathub-remote-commit-after.raw"
+          remote_commit_after="$(grep -Eo '[0-9a-f]{64}' "$RUNNER_TEMP/flathub-remote-commit-after.raw" | tail -n1)"
+          [[ "$remote_commit_after" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s\n' "$remote_commit_after" | tee "$RUNNER_TEMP/flathub-remote-commit-after.txt"
+          test "$installed_commit" = "$remote_commit_after"
           flatpak info --user --show-permissions "$APP_ID" | tee "$RUNNER_TEMP/flathub-permissions.txt"
           flatpak info --user --show-metadata "$APP_ID" > "$RUNNER_TEMP/flathub-installed-metadata.txt"
           mkdir -p out/office-flathub
-          cp "$RUNNER_TEMP/flathub-remotes.txt" "$RUNNER_TEMP/flathub-remote-commit.txt" \
-            "$RUNNER_TEMP/flathub-remote-commit.raw" "$RUNNER_TEMP/flathub-installed-commit.raw" \
+          cp "$RUNNER_TEMP/flathub-remotes.txt" "$RUNNER_TEMP/flathub-remote-commit-before.txt" \
+            "$RUNNER_TEMP/flathub-remote-commit-after.txt" "$RUNNER_TEMP/flathub-remote-commit-before.raw" \
+            "$RUNNER_TEMP/flathub-remote-commit-after.raw" "$RUNNER_TEMP/flathub-installed-commit.raw" \
             "$RUNNER_TEMP/flathub-permissions.txt" "$RUNNER_TEMP/flathub-installed-metadata.txt" \
             out/office-flathub/
       - name: Render DOCX, XLSX, PPTX and PDF with networking disabled
