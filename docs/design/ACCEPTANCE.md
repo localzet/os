@@ -37,6 +37,13 @@ readiness. See [physical-test rework](../PHYSICAL-TEST-REWORK.md).
   payload. The current upstream manifest grants host-filesystem and network
   access; this must remain visible to the user. After installation, editing is
   local and can work offline.
+- The default Complete ISO does not bundle the native ONLYOFFICE DEB,
+  UserNet DEB or NetBird DEB cache. ONLYOFFICE is installed from signed
+  Flathub after explicit consent; NetBird and UserNet are on-demand upstream
+  downloads requiring administrator authentication. Their binaries and
+  updates remain subject to the source, license and update reviews above.
+  UserNet's current GPL-2.0-only dependency conflict is unresolved; its client
+  and proxy integration are experimental, and Proxy Only is not enforced.
 - The profile planner remains read-only. A required application offer does not
   imply that its binary is preinstalled or that the profile is install-ready.
 - The original approved PNG reference is still absent from the repository and
