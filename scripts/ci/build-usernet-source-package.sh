@@ -41,10 +41,28 @@ if not lockfile.is_file() or lockfile.stat().st_size == 0:
     raise SystemExit("Generated Rust Cargo.lock is missing or empty")
 PY
 
-localzet_patch_file="$(realpath -e "$(dirname "$0")/../../patches/usernet/0001-idempotent-safe-delete.patch")"
+repo_root="$(realpath "$(dirname "$0")/../..")"
+localzet_patch_file="$repo_root/patches/usernet/0001-idempotent-safe-delete.patch"
+localzet_patch_manifest="$repo_root/config/upstream/usernet.json"
 localzet_patch_sha="$(sha256sum "$localzet_patch_file" | awk '{print $1}')"
-[[ "$localzet_patch_sha" == "2a261c37785fc95f0d59167bfbd651c016e53283ab84fc6c1f9d1c7b6e7fc118" ]] || {
-  echo "Unexpected Localzet UserNet source patch hash" >&2; exit 1;
+localzet_patch_expected_sha="$(python3 - "$localzet_patch_manifest" <<'PY'
+import json, re, sys
+from pathlib import Path
+manifest = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+records = manifest.get("source_build", {}).get("localzet_patches", [])
+matches = [row for row in records
+           if isinstance(row, dict) and row.get("file") == "patches/usernet/0001-idempotent-safe-delete.patch"]
+if len(matches) != 1:
+    raise SystemExit("Expected exactly one pinned Localzet UserNet patch in the source manifest")
+digest = matches[0].get("sha256", "")
+if not re.fullmatch(r"[a-f0-9]{64}", digest):
+    raise SystemExit("Localzet UserNet patch manifest SHA-256 is invalid")
+print(digest)
+PY
+)"
+[[ "$localzet_patch_sha" == "$localzet_patch_expected_sha" ]] || {
+  echo "Unexpected Localzet UserNet source patch hash: expected $localzet_patch_expected_sha, got $localzet_patch_sha" >&2
+  exit 1
 }
 git -C "$source_dir" apply --reverse --check "$localzet_patch_file"
 git -C "$source_dir" diff --check
