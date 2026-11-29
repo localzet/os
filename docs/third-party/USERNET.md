@@ -16,3 +16,19 @@ The Flutter/Dart inventory contains two nested package license files that are pl
 The Go license inventory uses the documented `package,url,license` CSV order. The `github.com/metacubex/chacha@v0.1.5` tag has no root license file; its direct child commit `7b981d42c3baca5a004e7b0ecfb9b67ee20e583a` adds only an MIT `LICENSE` file (the commit is unsigned). That exact text is pinned in `docs/third-party/licenses/metacubex-chacha-MIT.txt`, with SHA-256 `3fac516804d269e044c071507def0677d614793776ac506e630337c63f1dcb77`. It is supplemental evidence, not an automatic license approval.
 
 The package may be installed and tested in disposable engineering images. It must not be included in a published ISO until the build mapping, complete notices, license review and redistribution approval are verified. The unified RC workflow checks these conditions and fails closed.
+
+
+## Source-build result — 2026-11-29
+
+- Pinned source commit: `7f3e199846bffdfac58434640d009493fcc4c566`.
+- The source-build workflow produced `usernet 0.5.12.2026110805+localzet1` from that checkout and installed/launched the exact DEB in a disposable runner without account enrollment or TUN activation.
+- Build evidence: [source package run 46256000259](https://github.com/localzet/os/actions/runs/46256000259); [installed client smoke 46256000256](https://github.com/localzet/os/actions/runs/46256000256).
+- This verifies a source-build path for the tested artifact; it does not grant redistribution rights.
+
+## Blocking license-compatibility finding — 2026-11-29
+
+The generated Go inventory and the actual `FlClashCore` Go build metadata show that the binary includes `github.com/rasky/go-lzo v0.0.0-20200203143853-96a758eda86e`. Its pinned upstream README (SHA-256 `9029295e7aa6d7c546bcf2f28ee8b4a23ccda9b4e1ac273e853934df82c370bf`) explicitly says the project shares the original **GPLv2** license; it does not state “or any later version”. The included `LICENSE.gpl` text is SHA-256 `8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643`. The source-built binary's `go version -m` evidence is retained as `FlClashCore-buildinfo.txt`.
+
+UserNet itself is **GPL-3.0-only**. GPL-2.0-only is not compatible with GPL-3.0-only for this combined binary absent an explicit permission/exception or a compatible replacement. Do not relabel the dependency as “or later”, remove it from the report, or include this DEB in a redistributable ISO until the issue is resolved and independently reviewed.
+
+The two Flutter/Dart placeholder license files (`plugins/proxy/LICENSE` and `plugins/rust_api/LICENSE`) and the unsigned supplemental MetaCubeX/chacha MIT license commit remain additional manual-review items. The package remains engineering-only.
