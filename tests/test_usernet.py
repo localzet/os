@@ -62,8 +62,8 @@ class UserNetTests(unittest.TestCase):
             }])
 
     def test_flutter_placeholder_license_is_not_treated_as_a_grant(self):
-        self.assertTrue(flutter_license_report.is_placeholder_license(b"TODO: Add your license here.\\n"))
-        self.assertFalse(flutter_license_report.is_placeholder_license(b"MIT License\\nPermission is hereby granted...\\n"))
+        self.assertTrue(flutter_license_report.is_placeholder_license(b"TODO: Add your license here.\n"))
+        self.assertFalse(flutter_license_report.is_placeholder_license(b"MIT License\nPermission is hereby granted...\n"))
 
     def test_metacubex_chacha_license_evidence_is_pinned_and_pending(self):
         manifest = json.loads((ROOT / "config/upstream/usernet-go-license-overrides.json").read_text())
