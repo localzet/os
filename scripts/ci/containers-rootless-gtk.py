@@ -21,6 +21,7 @@ app = create_application()
 errors = []
 deadline = time.monotonic() + 90
 phase = 0
+pointer_click_sent = False
 cid = next(row.id for row in engine.inventory() if row.name == "localzet-rootless-ci")
 
 
@@ -43,6 +44,32 @@ def capture(label):
         text=True).splitlines()
     subprocess.run(["import", "-window", windows[0], str(out / (label + ".png"))],
                    check=True, timeout=10)
+
+
+def click_first_container_row():
+    windows = subprocess.check_output(
+        ["xdotool", "search", "--onlyvisible", "--name", "Localzet Containers"],
+        text=True).splitlines()
+    assert len(windows) == 1, f"Expected one Containers window, got {windows}"
+    window = windows[0]
+    geometry = subprocess.check_output(
+        ["xdotool", "getwindowgeometry", "--shell", window], text=True)
+    origin = dict(line.split("=", 1) for line in geometry.splitlines() if "=" in line)
+    bounds = app.table.compute_bounds(app.window)
+    if isinstance(bounds, tuple):
+        ok, bounds = bounds
+        assert ok, "Could not map the Container table to the application window"
+    x0 = bounds.get_x() if hasattr(bounds, "get_x") else bounds.origin.x
+    y0 = bounds.get_y() if hasattr(bounds, "get_y") else bounds.origin.y
+    width = bounds.get_width() if hasattr(bounds, "get_width") else bounds.size.width
+    height = bounds.get_height() if hasattr(bounds, "get_height") else bounds.size.height
+    assert width >= 500 and height >= 100, f"Unexpected table bounds: {width}x{height}"
+    x = int(origin["X"]) + round(x0 + width * 0.35)
+    # Gtk.ColumnView header plus the center of its first data row.
+    y = int(origin["Y"]) + round(y0 + 58)
+    subprocess.run(["xdotool", "windowactivate", "--sync", window], check=True, timeout=5)
+    subprocess.run(["xdotool", "mousemove", "--sync", str(x), str(y),
+                    "click", "--clearmodifiers", "1"], check=True, timeout=5)
 
 
 def click_response(dialog, label):
@@ -75,8 +102,18 @@ def advance():
         if phase == 0:
             app.engine_chosen(None, "rootless")
         elif phase == 1:
+            global pointer_click_sent
             assert not app.rootful and not app.last_error
-            select_fixture()
+            if not pointer_click_sent:
+                app.search.set_text("localzet-rootless-ci")
+                app.render()
+                click_first_container_row()
+                pointer_click_sent = True
+                return GLib.SOURCE_CONTINUE
+            assert app.selected() is not None and app.selected().id == cid, (
+                "A real pointer click did not select the rootless container row"
+            )
+            assert app.detail.get_label().startswith("localzet-rootless-ci"), app.detail.get_label()
             assert state() == "exited" and app.start_button.get_sensitive()
             app.start_button.emit("clicked")
         elif phase == 2:

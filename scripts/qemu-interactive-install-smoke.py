@@ -109,7 +109,7 @@ class Guest:
             "-device", "nvme,drive=target,serial=LZ_TEST_NVME",
             "-fw_cfg", f"name=opt/localzet/test,file={script}",
             "-fw_cfg", f"name=opt/localzet/fixture,file={args.fixture}",
-            "-fw_cfg", f"name=opt/localzet/glass-probe,file={args.glass_fixture}",
+            "-fw_cfg", f"name=opt/localzet/glassprobe,file={args.glass_fixture}",
         ]
         if not live and args.fixture32 is not None:
             command += ["-fw_cfg", f"name=opt/localzet/fixture32,file={args.fixture32}",
@@ -184,10 +184,15 @@ class Guest:
                 raise ValueError(f"Unsupported keyboard character {char!r}")
 
     def click(self, x, y):
+        # Keep the button-down and button-up in separate QMP transactions.
+        # Some tablet-backed guests coalesce a same-batch click into motion.
         self.qmp("input-send-event", {"events": [
             {"type": "abs", "data": {"axis": "x", "value": x}},
             {"type": "abs", "data": {"axis": "y", "value": y}},
             {"type": "btn", "data": {"down": True, "button": "left"}},
+        ]})
+        time.sleep(0.12)
+        self.qmp("input-send-event", {"events": [
             {"type": "btn", "data": {"down": False, "button": "left"}},
         ]})
         time.sleep(1)
@@ -1730,9 +1735,9 @@ test "$(runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SE
 # Verify actual Mutter BACKGROUND blur in the installed Wayland session.
 # Only this disposable QEMU rootfs is modified; the branded wallpaper is restored
 # before the lock-screen test and before the guest is shut down.
-glass_probe=/sys/firmware/qemu_fw_cfg/by_name/opt/localzet/glass-probe/raw
+glass_probe=/sys/firmware/qemu_fw_cfg/by_name/opt/localzet/glassprobe/raw
 printf 'LOCALZET_GLASS_DIAG_STEP fwcfg-list\n'
-find /sys/firmware/qemu_fw_cfg/by_name/opt/localzet -maxdepth 2 -type f -printf '%p %s bytes\n' 2>&1 || true
+find -L /sys/firmware/qemu_fw_cfg/by_name/opt/localzet -maxdepth 2 -type f -printf '%p %s bytes\n' 2>&1 || true
 if [[ ! -s "$glass_probe" ]]; then
     printf 'LOCALZET_GLASS_DIAG_FAILURE missing-fwcfg-glass-probe\n'
     exit 1
@@ -1925,7 +1930,10 @@ def main():
             base = (46, 36, 112) if x < 756 else (230, 120, 35)
             detail = ((x // 4) + (y // 4)) % 2
             pixels[x, y] = (255, 255, 255) if detail else base
-    probe.save(args.glass_fixture, format="JPEG", quality=100, subsampling=0)
+    probe.save(args.glass_fixture, format="JPEG", quality=85, subsampling=2)
+    if not 0 < args.glass_fixture.stat().st_size <= 1024 * 1024:
+        parser.error("glass probe must fit in the fw_cfg 1 MiB diagnostic budget")
+    print(f"Installed-session glass probe: {args.glass_fixture.stat().st_size} bytes", flush=True)
     args.fixture = args.fixture.resolve(strict=True)
     if not args.fixture.is_file():
         parser.error("fixture must be a regular file")
