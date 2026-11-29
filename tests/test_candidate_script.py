@@ -128,9 +128,15 @@ class CandidateScriptTests(unittest.TestCase):
 
     def test_interactive_installer_image_has_x11_window_inspection_tools(self):
         source = (ROOT / "scripts/build-live-rootfs.sh").read_text()
-        self.assertIn('packages+=",parted,dosfstools,e2fsprogs,squashfs-tools,grub-efi-amd64-bin,grub2-common,sudo,x11-utils"', source)
+        installer_block = source.split('if [[ "${LOCALZET_INSTALL_TEST:-0}" == 1 || "${LOCALZET_INSTALLER:-0}" == 1 ]]; then', 1)[1].split("\nfi", 1)[0]
+        self.assertNotIn("x11-utils", installer_block)
+        self.assertIn('if [[ "${LOCALZET_CI_GUI_TEST:-0}" == 1 ]]; then', source)
+        self.assertIn('packages+=",x11-utils,xdotool,imagemagick"', source)
+        workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text()
+        build_line = next(line for line in workflow.splitlines() if "bash scripts/build-live-rootfs.sh" in line)
+        self.assertIn("LOCALZET_CI_GUI_TEST=1", build_line)
         # The installed Files acceptance script uses xprop and xwininfo to
-        # verify a real Nautilus drawable, so its guest image must provide them.
+        # verify a real Nautilus drawable, so its disposable guest must provide them.
         script = module.installed_script("complete", native_files=True)
         self.assertIn("xprop", script)
         self.assertIn("xwininfo", script)
