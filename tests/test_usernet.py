@@ -126,3 +126,66 @@ class UserNetTests(unittest.TestCase):
         self.assertNotIn("Files: /opt/UserNet/*", script)
         self.assertIn("grep -nE '^Files: /'", script)
         self.assertIn("Debian copyright contains an invalid absolute Files pattern", script)
+
+
+    def test_gpl2_only_go_dependency_is_blocked_against_gpl3_only(self):
+        manifest = {
+            "schema": 1,
+            "status": "blocked-pending-upstream-resolution",
+            "base_project_license": "GPL-3.0-only",
+            "dependencies": [{
+                "module": "github.com/rasky/go-lzo",
+                "version": "v0.0.0-20200203143853-96a758eda86e",
+                "go_licenses_expressions": ["GPL-2.0", "GPL-2.0-only"],
+                "normalized_license": "GPL-2.0-only",
+                "reason": "Upstream README explicitly declares GPLv2 without an or-later grant.",
+                "source_readme_sha256": "9029295e7aa6d7c546bcf2f28ee8b4a23ccda9b4e1ac273e853934df82c370bf",
+                "source_license_sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
+            }]
+        }
+        rows = [{
+            "package": "github.com/rasky/go-lzo",
+            "license": "GPL-2.0",
+            "url": "https://github.com/rasky/go-lzo/blob/96a758eda86e/LICENSE.gpl"
+        }]
+        blockers = license_audit.go_license_compatibility_blockers(rows, manifest)
+        self.assertEqual(len(blockers), 1)
+        self.assertEqual(blockers[0]["compatibility"], "blocked")
+        self.assertEqual(blockers[0]["normalized_license"], "GPL-2.0-only")
+        self.assertEqual(blockers[0]["project_license"], "GPL-3.0-only")
+
+    def test_gpl2_or_later_is_not_misclassified_as_gpl2_only(self):
+        manifest = {
+            "schema": 1,
+            "status": "blocked-pending-upstream-resolution",
+            "base_project_license": "GPL-3.0-only",
+            "dependencies": [{
+                "module": "github.com/rasky/go-lzo",
+                "version": "v0.0.0-20200203143853-96a758eda86e",
+                "go_licenses_expressions": ["GPL-2.0-or-later"],
+                "normalized_license": "GPL-2.0-or-later",
+                "reason": "test",
+                "source_readme_sha256": "0" * 64,
+                "source_license_sha256": "0" * 64
+            }]
+        }
+        rows = [{
+            "package": "github.com/rasky/go-lzo",
+            "license": "GPL-2.0-or-later",
+            "url": "https://example.invalid/LICENSE"
+        }]
+        blockers = license_audit.go_license_compatibility_blockers(rows, manifest)
+        self.assertEqual(blockers, [])
+
+    def test_usernet_manifest_remains_blocked_until_license_issue_is_resolved(self):
+        manifest = json.loads((ROOT / "config/upstream/usernet.json").read_text())
+        self.assertEqual(manifest["source"]["build_mapping_status"], "verified")
+        self.assertEqual(manifest["licensing"]["license_review_status"], "blocked-license-compatibility")
+        self.assertEqual(manifest["licensing"]["redistribution_status"], "not-approved-license-incompatibility")
+        self.assertEqual(manifest["license"], "GPL-3.0-only")
+
+    def test_build_script_records_actual_flclashcore_linked_modules(self):
+        script = (ROOT / "scripts/ci/build-usernet-source-package.sh").read_text()
+        self.assertIn('go version -m "$core_binary"', script)
+        self.assertIn("dep github.com/rasky/go-lzo v0.0.0-20200203143853-96a758eda86e", script)
+        self.assertIn("FlClashCore-buildinfo.txt", script)
