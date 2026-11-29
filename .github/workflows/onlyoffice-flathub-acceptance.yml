@@ -42,6 +42,14 @@ jobs:
           git -C "$RUNNER_TEMP/onlyoffice-flathub-manifest" fetch --depth 1 origin "$MANIFEST_COMMIT"
           git -C "$RUNNER_TEMP/onlyoffice-flathub-manifest" -c advice.detachedHead=false checkout --detach "$MANIFEST_COMMIT"
           test "$(git -C "$RUNNER_TEMP/onlyoffice-flathub-manifest" rev-parse HEAD)" = "$MANIFEST_COMMIT"
+          manifest_blob="$(git -C "$RUNNER_TEMP/onlyoffice-flathub-manifest" rev-parse "$MANIFEST_COMMIT:org.onlyoffice.desktopeditors.json")"
+          metainfo_blob="$(git -C "$RUNNER_TEMP/onlyoffice-flathub-manifest" rev-parse "$MANIFEST_COMMIT:org.onlyoffice.desktopeditors.metainfo.xml")"
+          test "$manifest_blob" = "$(python3 -c 'import json; print(json.load(open("config/upstream/onlyoffice-flathub.json"))["manifest"]["git_blob_sha"])')"
+          test "$metainfo_blob" = "$(python3 -c 'import json; print(json.load(open("config/upstream/onlyoffice-flathub.json"))["manifest"]["metainfo_blob_sha"])')"
+          mkdir -p out/office-flathub
+          printf '%s\\n' "$MANIFEST_COMMIT" > out/office-flathub/manifest-commit.txt
+          printf '%s\\n' "$manifest_blob" > out/office-flathub/manifest-blob.txt
+          printf '%s\\n' "$metainfo_blob" > out/office-flathub/metainfo-blob.txt
           python3 scripts/ci/audit-onlyoffice-flathub.py \
             config/upstream/onlyoffice-flathub.json \
             "$RUNNER_TEMP/onlyoffice-flathub-manifest/org.onlyoffice.desktopeditors.json" \
@@ -82,7 +90,7 @@ jobs:
           runner_user="$(id -un)"
           sudo unshare --net -- runuser -u "$runner_user" -- env \
             FLATPAK_USER_DIR="$FLATPAK_USER_DIR" \
-            LOCALZET_DISPOSABLE_VM=1 PATH="$PATH" \
+            LOCALZET_DISPOSABLE_VM=1 LIBGL_ALWAYS_SOFTWARE=1 PATH="$PATH" \
             xvfb-run -a -s '-screen 0 1440x900x24' \
             dbus-run-session -- bash scripts/ci/onlyoffice-flathub-smoke.sh
       - uses: actions/upload-artifact@v4
