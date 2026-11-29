@@ -74,7 +74,7 @@ jobs:
             config/upstream/onlyoffice-flathub.json \
             "$RUNNER_TEMP/onlyoffice-flathub-manifest/org.onlyoffice.desktopeditors.json" \
             "$RUNNER_TEMP/onlyoffice-flathub-manifest/org.onlyoffice.desktopeditors.metainfo.xml"
-      - name: Add the official signed Flathub remote and pin the app commit
+      - name: Add the official signed Flathub remote and verify the installed commit
         env:
           FLATPAK_USER_DIR: ${{ runner.temp }}/onlyoffice-flatpak-user
           APP_ID: org.onlyoffice.desktopeditors
