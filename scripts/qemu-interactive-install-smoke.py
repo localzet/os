@@ -365,6 +365,12 @@ class Guest:
                 print("PASS: OCR confirms the actual populated GNOME Files drawable", flush=True)
                 self._files_drawable_captured = True
             if b"LOCALZET_CANDIDATE_CONTAINERS_CAPTURE_READY" in lines and not getattr(self, "_containers_qmp_captured", False):
+                # Earlier first-session probes can leave the GNOME Shell
+                # application launcher above the newly activated window. Close
+                # that transient surface before taking evidence; do not weaken
+                # the foreground OCR or resource-interaction assertions.
+                self.key("esc")
+                time.sleep(0.5)
                 self.wake_display()
                 time.sleep(2)
                 self.capture("containers-installed")
