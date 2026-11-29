@@ -1,4 +1,28 @@
+name: GNOME 50 visual smoke (experimental)
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - design/aurora-glass-installed-acceptance
+      - integration/aurora-professional-candidate
+    paths:
+      - '.github/workflows/gnome-visual-smoke.yml'
       - 'scripts/ci/gnome50-visual-smoke.sh'
+      - 'scripts/qemu-interactive-install-smoke.py'
+      - 'extensions/localzet-shell@localzet.com/**'
+      - 'assets/wallpapers/**'
+      - 'scripts/build-executive-wallpaper.py'
+      - 'assets/terminal/**'
+      - 'scripts/build-aurora-icons.py'
+      - 'scripts/build-desktop-deb.sh'
+      - 'src/localzet/network_app.py'
+      - 'packaging/com.localzet.Network.desktop'
+      - 'scripts/ci/check-nectarlink-tray.py'
+  pull_request:
+    paths:
+      - '.github/workflows/gnome-visual-smoke.yml'
+      - 'scripts/ci/gnome50-visual-smoke.sh'
+      - 'scripts/qemu-interactive-install-smoke.py'
       - 'extensions/localzet-shell@localzet.com/**'
       - 'assets/wallpapers/**'
       - 'scripts/build-executive-wallpaper.py'
