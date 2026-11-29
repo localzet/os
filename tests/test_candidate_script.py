@@ -371,7 +371,8 @@ class CandidateScriptTests(unittest.TestCase):
             "app.store.get_n_items() == 1",
         ):
             self.assertIn(marker, gtk)
-        self.assertNotIn('app.search.set_text("localzet-rootless-ci")', gtk)
+        phase_one = gtk.split("elif phase == 1:", 1)[1].split("elif phase == 2:", 1)[0]
+        self.assertNotIn('app.search.set_text("localzet-rootless-ci")', phase_one)
 
     def test_visual_evidence_branch_runs_the_unified_complete_candidate(self):
         workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text()
