@@ -55,6 +55,23 @@ def click_first_container_row():
     geometry = subprocess.check_output(
         ["xdotool", "getwindowgeometry", "--shell", window], text=True)
     origin = dict(line.split("=", 1) for line in geometry.splitlines() if "=" in line)
+    capture("rootless-before-pointer")
+
+    def rect(widget):
+        bounds = widget.compute_bounds(app.window)
+        if isinstance(bounds, tuple):
+            ok, bounds = bounds
+            assert ok, f"Could not map {type(widget).__name__} to the application window"
+        x = bounds.get_x() if hasattr(bounds, "get_x") else bounds.origin.x
+        y = bounds.get_y() if hasattr(bounds, "get_y") else bounds.origin.y
+        width = bounds.get_width() if hasattr(bounds, "get_width") else bounds.size.width
+        height = bounds.get_height() if hasattr(bounds, "get_height") else bounds.size.height
+        return float(x), float(y), float(width), float(height)
+
+    table_rect = rect(app.table)
+    print(f"GTK table pointer test: window={window} origin=({origin['X']},{origin['Y']}) "
+          f"table={table_rect} allocated={app.table.get_allocated_width()}x{app.table.get_allocated_height()} "
+          f"items={app.store.get_n_items()}", flush=True)
 
     def walk(widget):
         yield widget
@@ -63,24 +80,36 @@ def click_first_container_row():
             yield from walk(child)
             child = child.get_next_sibling()
 
-    rows = [widget for widget in walk(app.table)
-            if widget.get_css_name() == "row" and widget.get_mapped()]
-    assert rows, "Gtk.ColumnView exposes no mapped data row to the pointer test"
-    bounds = rows[0].compute_bounds(app.window)
-    if isinstance(bounds, tuple):
-        ok, bounds = bounds
-        assert ok, "Could not map the first container row to the application window"
-    x0 = bounds.get_x() if hasattr(bounds, "get_x") else bounds.origin.x
-    y0 = bounds.get_y() if hasattr(bounds, "get_y") else bounds.origin.y
-    width = bounds.get_width() if hasattr(bounds, "get_width") else bounds.size.width
-    height = bounds.get_height() if hasattr(bounds, "get_height") else bounds.size.height
-    assert width >= 300 and height >= 16, f"Unexpected row bounds: {width}x{height}"
-    x = int(origin["X"]) + round(x0 + width * 0.35)
-    y = int(origin["Y"]) + round(y0 + height * 0.5)
-    print(f"GTK row pointer test: window={window} origin=({origin['X']},{origin['Y']}) "
-          f"row=({x0:.1f},{y0:.1f},{width:.1f},{height:.1f}) click=({x},{y})",
-          flush=True)
-    capture("rootless-before-pointer")
+    row_rects = []
+    for widget in walk(app.table):
+        if widget.get_css_name() == "row" and widget.get_mapped():
+            row_rects.append((type(widget).__name__, rect(widget)))
+    print(f"GTK mapped row widgets: {row_rects}", flush=True)
+    valid = [item for item in row_rects if item[1][2] >= 300 and item[1][3] >= 16]
+    if valid:
+        _, (x0, y0, width, height) = valid[0]
+        x = int(origin["X"]) + round(x0 + width * 0.35)
+        y = int(origin["Y"]) + round(y0 + height * 0.5)
+    else:
+        # Gtk.ColumnView's row widget may not expose an allocation on every
+        # GTK build. Pick the first data-row surface from the real widget tree.
+        x0, y0, width, height = table_rect
+        local_x = max(80, min(width - 80, width * 0.35))
+        row_y = None
+        for candidate_y in range(max(1, int(height))):
+            widget = app.table.pick(local_x, candidate_y, Gtk.PickFlags.DEFAULT)
+            current = widget
+            while current is not None and current is not app.table:
+                if current.get_css_name() == "row":
+                    row_y = candidate_y
+                    break
+                current = current.get_parent()
+            if row_y is not None:
+                break
+        assert row_y is not None, f"No pickable data row in table; table={table_rect}"
+        x = int(origin["X"]) + round(x0 + local_x)
+        y = int(origin["Y"]) + round(y0 + row_y + 12)
+    print(f"GTK row pointer click=({x},{y})", flush=True)
     subprocess.run(["xdotool", "windowfocus", "--sync", window], check=True, timeout=5)
     subprocess.run(["xdotool", "mousemove", "--sync", str(x), str(y),
                     "click", "--clearmodifiers", "1"], check=True, timeout=5)
