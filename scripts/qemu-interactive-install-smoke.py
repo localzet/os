@@ -340,14 +340,46 @@ class Guest:
                     check=True, capture_output=True, text=True, timeout=30,
                 ).stdout.casefold()
                 required = (
+                    "containers",
+                    "localzet",
                     "localzet-candidate-visual-fixture",
                     "localzet-installed-rootless-fixture:ci",
                     "running",
-                    "compose",
                 )
                 missing = [token for token in required if token not in ocr]
+
+                # OCR on the full 1280x800 Wayland frame can split a centered
+                # two-line title or a small sidebar label. Inspect enlarged,
+                # independent crops instead of weakening the foreground check.
+                from PIL import Image
+                title_path = path.with_name(f"{path.stem}-title.png")
+                sidebar_path = path.with_name(f"{path.stem}-sidebar.png")
+                with Image.open(path) as screenshot:
+                    if screenshot.size != (1280, 800):
+                        raise RuntimeError(f"Unexpected installed Containers frame size: {screenshot.size}")
+                    title_crop = screenshot.crop((200, 30, 850, 85)).resize(
+                        (1300, 110), Image.Resampling.LANCZOS)
+                    sidebar_crop = screenshot.crop((0, 70, 220, 360)).resize(
+                        (660, 870), Image.Resampling.LANCZOS)
+                    title_crop.save(title_path)
+                    sidebar_crop.save(sidebar_path)
+                title_ocr = subprocess.run(
+                    ["tesseract", str(title_path), "stdout", "-l", "eng", "--psm", "6"],
+                    check=True, capture_output=True, text=True, timeout=30,
+                ).stdout.casefold()
+                sidebar_ocr = subprocess.run(
+                    ["tesseract", str(sidebar_path), "stdout", "-l", "eng", "--psm", "6"],
+                    check=True, capture_output=True, text=True, timeout=30,
+                ).stdout.casefold()
+                if "containers" not in title_ocr or "localzet os" not in title_ocr:
+                    missing.append("foreground Containers title and Localzet OS brand")
+                if "compose" not in sidebar_ocr:
+                    missing.append("Compose navigation entry")
                 if missing:
-                    raise RuntimeError(f"Installed Containers screenshot OCR is missing {missing}: {ocr[:1200]}")
+                    raise RuntimeError(
+                        f"Installed Containers foreground OCR mismatch; missing={missing}; "
+                        f"title={title_ocr[:300]!r}; sidebar={sidebar_ocr[:500]!r}; full={ocr[:1200]!r}"
+                    )
                 print("PASS: OCR confirms the actual populated rootless Containers window", flush=True)
                 self._containers_qmp_captured = True
             if b"LOCALZET_CANDIDATE_OFFICE_CAPTURE_READY" in lines and not getattr(self, "_office_qmp_captured", False):
