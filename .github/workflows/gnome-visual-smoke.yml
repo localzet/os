@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Install GNOME 50 devkit on disposable runner
+      - name: Install GNOME 50 devkit from isolated signed Ubuntu archive
         run: |
           set -Eeuo pipefail
           . /etc/os-release
@@ -35,33 +35,26 @@ jobs:
           fi
           keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
           test -s "$keyring"
-          sudo apt-get -o Acquire::Retries=2 update
-          candidate="$(apt-cache policy gnome-shell | awk '/Candidate:/ { print $2; exit }')"
-          if [[ -z "$candidate" || "$candidate" == "(none)" ]]; then
-            echo "Ubuntu GNOME packages are absent from the runner's active sources; adding the signed Resolute archive."
-            sudo tee /etc/apt/sources.list.d/localzet-gnome-devkit.sources >/dev/null <<EOF
-          Types: deb
-          URIs: https://archive.ubuntu.com/ubuntu
-          Suites: ${VERSION_CODENAME} ${VERSION_CODENAME}-updates ${VERSION_CODENAME}-backports
-          Components: main universe
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-
-          Types: deb
-          URIs: https://security.ubuntu.com/ubuntu
-          Suites: ${VERSION_CODENAME}-security
-          Components: main universe
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          apt_root="$RUNNER_TEMP/localzet-gnome-apt"
+          source_list="$RUNNER_TEMP/localzet-gnome.list"
+          sudo install -d -m 0755 "$apt_root/lists/partial" "$apt_root/cache/archives/partial"
+          sudo tee "$source_list" >/dev/null <<EOF
+          deb [signed-by=$keyring] https://archive.ubuntu.com/ubuntu $VERSION_CODENAME main universe
+          deb [signed-by=$keyring] https://archive.ubuntu.com/ubuntu $VERSION_CODENAME-updates main universe
+          deb [signed-by=$keyring] https://archive.ubuntu.com/ubuntu $VERSION_CODENAME-backports main universe
+          deb [signed-by=$keyring] https://security.ubuntu.com/ubuntu $VERSION_CODENAME-security main universe
           EOF
-            sudo apt-get -o Acquire::Retries=2 update
-            candidate="$(apt-cache policy gnome-shell | awk '/Candidate:/ { print $2; exit }')"
-          fi
-          if [[ -z "$candidate" || "$candidate" == "(none)" ]]; then
-            apt-cache policy gnome-shell
-            echo "No signed Ubuntu GNOME package candidate is available." >&2
-            exit 1
-          fi
-          apt-cache policy gnome-shell
-          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=2 install -y --no-install-recommends gnome-shell gnome-shell-extension-appindicator mutter-dev-bin xdotool xwayland xvfb dbus-x11 mesa-utils imagemagick python3-pil x11-utils pipewire wireplumber ptyxis libnotify-bin nautilus epiphany-browser gnome-control-center loupe gvfs budgie-wallpapers-resolute
+          apt_options=(
+            -o "Dir::Etc::sourcelist=$source_list"
+            -o "Dir::Etc::sourceparts=-"
+            -o "Dir::State::lists=$apt_root/lists"
+            -o "Dir::Cache=$apt_root/cache"
+            -o "APT::Get::List-Cleanup=0"
+          )
+          # Isolate package indexes from unrelated runner repositories; every
+          # package still requires a valid Ubuntu archive signature.
+          sudo apt-get "${apt_options[@]}" -o Acquire::Retries=2 update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" -o Acquire::Retries=2 install -y --no-install-recommends gnome-shell gnome-shell-extension-appindicator mutter-dev-bin xdotool xwayland xvfb dbus-x11 mesa-utils imagemagick python3-pil x11-utils pipewire wireplumber ptyxis libnotify-bin nautilus epiphany-browser gnome-control-center loupe gvfs budgie-wallpapers-resolute
           gnome-shell --version
       - name: Install real Localzet applications for native system menu review
         run: |
