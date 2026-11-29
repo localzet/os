@@ -23,10 +23,11 @@ class InstallerTestDependencyTests(unittest.TestCase):
         self.assertIn('"${LOCALZET_INSTALLER:-0}" == 1', ci_block)
         self.assertIn('"${LOCALZET_INSTALL_TEST:-0}" == 1', ci_block)
 
-    def test_complete_candidate_explicitly_requests_test_tools(self):
-        workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text(encoding="utf-8")
-        build_line = next(line for line in workflow.splitlines() if "bash scripts/build-live-rootfs.sh" in line)
-        self.assertIn("LOCALZET_CI_GUI_TEST=1", build_line)
+    def test_installed_image_workflows_explicitly_request_test_tools(self):
+        for name in ("aurora-complete-rc.yml", "interactive-install-candidate.yml"):
+            workflow = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+            build_line = next(line for line in workflow.splitlines() if "bash scripts/build-live-rootfs.sh" in line)
+            self.assertIn("LOCALZET_CI_GUI_TEST=1", build_line)
 
 
 if __name__ == "__main__":
