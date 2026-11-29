@@ -65,14 +65,7 @@ PY
 }
 
 ocr_has_marker() {
-    python3 - "$1" "$2" <<'PY'
-from pathlib import Path
-import re
-import sys
-text = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
-normalize = lambda value: re.sub(r"[^A-Z0-9]", "", value.upper())
-raise SystemExit(0 if normalize(sys.argv[2]) in normalize(text) else 1)
-PY
+    python3 "$repo/scripts/ci/office_ocr.py" "$1" "$2"
 }
 
 wait_for_rendered_document() {
