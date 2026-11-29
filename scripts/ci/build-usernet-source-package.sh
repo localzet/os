@@ -15,26 +15,30 @@ actual_commit="$(git -C "$source_dir" rev-parse HEAD)"
   exit 1
 }
 status="$(git -C "$source_dir" status --porcelain --untracked-files=all)"
-python3 - "$status" <<'PY'
+python3 - "$status" "$source_dir" <<'PY'
 import sys
+from pathlib import Path
+
 lines = sys.argv[1].splitlines()
-allowed = {
+source_dir = Path(sys.argv[2])
+tracked_expected = {
     " M core/go.mod",
     " M core/go.sum",
     " M lib/common/file.dart",
     " M test/common/file_test.dart",
-    "?? services/helper/Cargo.lock",
 }
-required = {
-    " M core/go.mod",
-    " M lib/common/file.dart",
-    " M test/common/file_test.dart",
-    "?? services/helper/Cargo.lock",
-}
-if not required.issubset(lines) or not set(lines).issubset(allowed):
-    print("Unexpected UserNet source modifications; only the pinned Go security patch and generated Cargo.lock are allowed:", file=sys.stderr)
+optional_generated = {"?? services/helper/Cargo.lock"}
+allowed = tracked_expected | optional_generated
+
+# Cargo ignores this generated lockfile in the pinned upstream tree. Its absence
+# from git status is therefore normal; validate the file itself independently.
+if set(lines) != tracked_expected and set(lines) != tracked_expected | optional_generated:
+    print("Unexpected UserNet source modifications; expected only the pinned Go manifests and the reviewed Localzet race fix:", file=sys.stderr)
     print("\\n".join(lines), file=sys.stderr)
     raise SystemExit(1)
+lockfile = source_dir / "services/helper/Cargo.lock"
+if not lockfile.is_file() or lockfile.stat().st_size == 0:
+    raise SystemExit("Generated Rust Cargo.lock is missing or empty")
 PY
 
 localzet_patch_file="$(realpath -e "$(dirname "$0")/../../patches/usernet/0001-idempotent-safe-delete.patch")"
