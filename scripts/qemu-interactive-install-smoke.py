@@ -1800,7 +1800,9 @@ if [[ "$glass_probe_magic" != ffd8ff ]]; then
 fi
 printf 'LOCALZET_GLASS_DIAG_STEP fwcfg-present size=%s verified\n' "$glass_probe_actual_size"
 wallpaper=/usr/share/backgrounds/localzet/executive-dusk.jpg
-wallpaper_backup=/run/localzet-candidate-check/executive-dusk.originalcp -- "$wallpaper" "$wallpaper_backup"
+wallpaper_backup=/run/localzet-candidate-check/executive-dusk.original
+cp -- "$wallpaper" "$wallpaper_backup"
+test -s "$wallpaper_backup"
 gsettings_user() {
     runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
         DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" gsettings "$@"
