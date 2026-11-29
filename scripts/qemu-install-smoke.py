@@ -39,6 +39,9 @@ def foreign_disk(scratch: Path, path: Path) -> None:
     esp = scratch / "foreign-esp.img"
     with esp.open("xb") as stream:
         stream.truncate(64 * mib)
+    # mtools expects an actual FAT volume, not a zero-filled raw file. Keep
+    # the FOREIGN label because the GRUB fixture locates this ESP by label.
+    subprocess.run(["mkfs.vfat", "-F", "32", "-n", "FOREIGN", str(esp)], check=True)
 
     windows_config = scratch / "windows-bootmgfw.cfg"
     windows_config.write_text(
@@ -73,8 +76,11 @@ def foreign_disk(scratch: Path, path: Path) -> None:
     loader = scratch / "foreign-bootx64.efi"
     subprocess.run(["grub-mkstandalone", "-O", "x86_64-efi", "-o", str(loader),
                     "boot/grub/grub.cfg=" + str(config)], check=True)
-    subprocess.run(["mmd", "-i", str(esp), "::/EFI", "::/EFI/BOOT", "::/EFI/Foreign",
-                    "::/EFI/Microsoft", "::/EFI/Microsoft/Boot"], check=True)
+    # Create each parent first; this is portable across mtools versions and
+    # makes failures identify the exact directory instead of masking a bad path.
+    for directory in ("::/EFI", "::/EFI/BOOT", "::/EFI/Foreign",
+                      "::/EFI/Microsoft", "::/EFI/Microsoft/Boot"):
+        subprocess.run(["mmd", "-i", str(esp), directory], check=True)
     subprocess.run(["mcopy", "-i", str(esp), str(loader), "::/EFI/BOOT/BOOTX64.EFI"], check=True)
     subprocess.run(["mcopy", "-i", str(esp), str(loader), "::/EFI/Foreign/foreign.efi"], check=True)
     subprocess.run(["mcopy", "-i", str(esp), str(windows_loader),
