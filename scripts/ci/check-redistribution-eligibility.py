@@ -21,8 +21,17 @@ def file_sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def office_state(root: Path, manifest: dict) -> tuple[bool, bool]:
-    installed = (
+def package_rows(packages: list, names: set[str]) -> list[dict]:
+    return [
+        row for row in packages
+        if isinstance(row, dict)
+        and (row.get("package") in names
+             or str(row.get("binary", "")).split(":", 1)[0] in names)
+    ]
+
+
+def office_state(root: Path, manifest: dict, packages: list) -> tuple[bool, bool]:
+    installed = bool(package_rows(packages, {"onlyoffice-desktopeditors"})) or (
         (root / "var/lib/dpkg/info/onlyoffice-desktopeditors.list").is_file()
         or (root / "opt/onlyoffice/desktopeditors").is_dir()
     )
@@ -41,37 +50,47 @@ def office_state(root: Path, manifest: dict) -> tuple[bool, bool]:
 
 
 def usernet_state(packages: list, manifest: dict) -> tuple[bool, bool]:
-    installed = any(isinstance(row, dict) and row.get("binary") == "usernet" for row in packages)
+    rows = package_rows(packages, {"usernet"})
+    installed = bool(rows)
     source = manifest.get("source")
     licensing = manifest.get("licensing")
+    source_build = manifest.get("source_build")
     source = source if isinstance(source, dict) else {}
     licensing = licensing if isinstance(licensing, dict) else {}
+    source_build = source_build if isinstance(source_build, dict) else {}
+    expected_version = source_build.get("debian_package_version")
+    version_match = bool(rows) and all(row.get("version") == expected_version for row in rows)
     allowed = not installed or (
-        source.get("build_mapping_status") == "verified"
+        version_match
+        and source.get("build_mapping_status") == "verified"
         and licensing.get("license_review_status") == "verified"
         and licensing.get("redistribution_status") == "verified"
     )
     return installed, allowed
 
 
-def netbird_state(root: Path, manifest: dict) -> tuple[bool, bool, list[str]]:
+def netbird_state(root: Path, manifest: dict, packages: list) -> tuple[bool, bool, bool, list[str]]:
+    installed_rows = package_rows(packages, {"netbird", "netbird-ui"})
+    installed = bool(installed_rows)
     preload = root / "usr/share/localzet/network-preload"
     cache = preload / "netbird"
     if cache.is_symlink() or preload.is_symlink():
-        return True, False, ["unsafe-symlink"]
+        names = [f"installed:{row.get('package')}@{row.get('version')}" for row in installed_rows]
+        return installed, True, False, sorted(names + ["unsafe-symlink"])
     candidates = []
     if preload.is_dir():
         candidates.extend(preload.glob("netbird*.deb"))
         candidates.extend(cache.glob("*.deb"))
     bundled = bool(candidates)
-    if not bundled:
-        return False, True, []
+    installed_names = [f"installed:{row.get('package')}@{row.get('version')}" for row in installed_rows]
+    if not bundled and not installed:
+        return False, False, True, []
 
     if any(path.is_symlink() or not path.is_file() for path in candidates):
-        return True, False, sorted(path.name for path in candidates)
+        return installed, bundled, False, sorted(installed_names + [path.name for path in candidates])
     assets = manifest.get("assets")
     if not isinstance(assets, dict):
-        return True, False, sorted(path.name for path in candidates)
+        return installed, bundled, False, sorted(installed_names + [path.name for path in candidates])
     expected = {
         spec.get("name"): spec
         for spec in assets.values()
@@ -89,6 +108,8 @@ def netbird_state(root: Path, manifest: dict) -> tuple[bool, bool, list[str]]:
                 digests_match = False
                 break
 
+    expected_version = manifest.get("version")
+    installed_match = not installed or all(row.get("version") == expected_version for row in installed_rows)
     source = manifest.get("source")
     licensing = manifest.get("licensing")
     updates = manifest.get("updates")
@@ -101,8 +122,8 @@ def netbird_state(root: Path, manifest: dict) -> tuple[bool, bool, list[str]]:
         and licensing.get("redistribution_status") == "verified"
         and updates.get("status") == "verified"
     )
-    return True, exact and digests_match and reviewed, sorted(actual_names)
-
+    allowed = bundled and exact and digests_match and installed_match and reviewed
+    return installed, bundled, allowed, sorted(actual_names | set(installed_names))
 
 def telegram_state(directory: Path) -> bool:
     info_path = directory / "app-info.txt"
@@ -142,9 +163,10 @@ def evaluate(root: Path, inventory: dict, office: dict, usernet: dict,
     if not isinstance(packages, list) or not isinstance(missing_copyright, list):
         raise ValueError("Package inventory is incomplete; refusing ISO publication")
 
-    office_installed, office_allowed = office_state(root, office)
+    office_installed, office_allowed = office_state(root, office, packages)
     usernet_installed, usernet_allowed = usernet_state(packages, usernet)
-    netbird_bundled, netbird_allowed, netbird_files = netbird_state(root, netbird)
+    netbird_installed, netbird_bundled, netbird_allowed, netbird_files = netbird_state(root, netbird, packages)
+    netbird_present = netbird_installed or netbird_bundled
     telegram_allowed = telegram_state(telegram_review)
 
     blockers = []
@@ -158,7 +180,7 @@ def evaluate(root: Path, inventory: dict, office: dict, usernet: dict,
             "UserNet Linux DEB has a pinned GPL-3.0 source tag, but its binary build-to-source "
             "mapping, complete dependency notices, and redistribution review are not verified."
         )
-    if netbird_bundled and not netbird_allowed:
+    if netbird_present and not netbird_allowed:
         blockers.append(
             "NetBird DEBs are bundled in the offline cache; exact package hashes, corresponding "
             "source/build mapping, license review, and supported update channel must all be verified."
@@ -177,7 +199,9 @@ def evaluate(root: Path, inventory: dict, office: dict, usernet: dict,
         "allowed": not blockers,
         "office_installed": office_installed,
         "usernet_installed": usernet_installed,
+        "netbird_installed": netbird_installed,
         "netbird_bundled": netbird_bundled,
+        "netbird_present": netbird_present,
         "netbird_files": netbird_files,
         "telegram_verified": telegram_allowed,
         "blockers": blockers,
@@ -207,7 +231,7 @@ def main() -> int:
     if output_path:
         with open(output_path, "a", encoding="utf-8") as output:
             for key in ("allowed", "office_installed", "usernet_installed",
-                        "netbird_bundled", "telegram_verified"):
+                        "netbird_installed", "netbird_bundled", "netbird_present", "telegram_verified"):
                 output.write(f"{key}={'true' if result[key] else 'false'}\n")
 
     if result["blockers"]:
