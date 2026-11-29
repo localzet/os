@@ -38,6 +38,61 @@ class AuroraCompleteRcDistributionGateTests(unittest.TestCase):
         self.assertIn("Installed packages missing a Debian copyright notice", GATE)
         self.assertIn("UserNet Linux DEB has a pinned GPL-3.0 source tag", GATE)
 
+
+    def test_usernet_blocker_reports_actual_gpl_incompatibility(self):
+        import importlib.util
+
+        path = ROOT / "scripts/ci/check-redistribution-eligibility.py"
+        spec = importlib.util.spec_from_file_location("redistribution_gate", path)
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+
+        manifest = {
+            "source": {"build_mapping_status": "verified"},
+            "source_build": {"debian_package_version": "0.5.12.2026110805+localzet1"},
+            "licensing": {
+                "license_review_status": "blocked-license-compatibility",
+                "redistribution_status": "not-approved-license-incompatibility",
+                "reason": (
+                    "FlClashCore links github.com/rasky/go-lzo under GPL-2.0-only; "
+                    "UserNet is GPL-3.0-only."
+                ),
+            },
+        }
+        packages = [{
+            "package": "usernet",
+            "version": "0.5.12.2026110805+localzet1",
+        }]
+        message = gate.usernet_blocker_message(packages, manifest)
+        self.assertIn("GPL-2.0-only", message)
+        self.assertIn("GPL-3.0-only", message)
+        self.assertNotIn("source/build mapping is not verified", message)
+        self.assertNotIn("pinned GPL-3.0 source tag", message)
+
+    def test_usernet_blocker_reports_version_and_mapping_failures(self):
+        import importlib.util
+
+        path = ROOT / "scripts/ci/check-redistribution-eligibility.py"
+        spec = importlib.util.spec_from_file_location("redistribution_gate", path)
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+
+        manifest = {
+            "source": {"build_mapping_status": "pending"},
+            "source_build": {"debian_package_version": "2.0"},
+            "licensing": {
+                "license_review_status": "pending",
+                "redistribution_status": "pending",
+            },
+        }
+        message = gate.usernet_blocker_message(
+            [{"package": "usernet", "version": "1.0"}],
+            manifest,
+        )
+        self.assertIn("does not match the pinned source-build version", message)
+        self.assertIn("source/build mapping is not verified", message)
+        self.assertIn("license and redistribution review are not verified", message)
+
     def test_telegram_flatpak_identity_license_origin_and_commit_are_checked(self):
         self.assertIn("--telegram-review dist/telegram-review", WORKFLOW)
         self.assertIn('fields.get("License") == "GPL-3.0"', GATE)
