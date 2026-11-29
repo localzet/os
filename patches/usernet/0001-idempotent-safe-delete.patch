@@ -1,7 +1,7 @@
 diff --git a/lib/common/file.dart b/lib/common/file.dart
 --- a/lib/common/file.dart
 +++ b/lib/common/file.dart
-@@ -68,10 +68,15 @@ extension FileSystemEntityExt on FileSystemEntity {
+@@ -68,7 +68,12 @@ extension FileSystemEntityExt on FileSystemEntity {
    Future<void> safeDelete({bool recursive = false}) async {
      if (!await exists()) {
        return;
@@ -18,7 +18,7 @@ diff --git a/lib/common/file.dart b/lib/common/file.dart
 diff --git a/test/common/file_test.dart b/test/common/file_test.dart
 --- a/test/common/file_test.dart
 +++ b/test/common/file_test.dart
-@@ -31,6 +31,17 @@ void main() {
+@@ -31,5 +31,17 @@ void main() {
      test('accepts a path that is already gone', () async {
        await expectLater(safeDeletePath(join(root.path, 'missing')), completes);
      });
