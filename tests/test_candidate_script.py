@@ -402,4 +402,12 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertGreaterEqual(workflow.count("github.head_ref == 'fix/aurora-complete-visual-evidence'"), 3)
         self.assertIn("github.base_ref == 'integration/aurora-professional-candidate'", workflow)
         self.assertIn("github.head_ref == 'design/aurora-glass-installed-acceptance'", workflow)
+    def test_installed_glass_cleanup_closes_office_window_before_process_stop(self):
+        script = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
+        close = script.index("xdotool key --clearmodifiers alt+F4")
+        stop = script.index('systemctl --user stop "$unit"', close)
+        kill = script.index('pkill -u "$uid" -f "$candidate_app_regex"', stop)
+        self.assertLess(close, stop)
+        self.assertLess(stop, kill)
+        self.assertIn("office-window-did-not-close-cleanly", script)
 

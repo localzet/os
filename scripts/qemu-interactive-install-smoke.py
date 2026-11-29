@@ -1843,6 +1843,25 @@ restore_glass_wallpaper() {
 trap restore_glass_wallpaper EXIT
 cleanup_started="$(date --iso-8601=seconds)"
 candidate_app_regex='(^|/)(nautilus|localzet-containers|localzet-settings|localzet-windows|localzet-connect|ptyxis|gnome-control-center|gnome-software|localzet-apps|localzet-ai-workspace|vlc|qbittorrent|onlyoffice-desktopeditors|DesktopEditors)([[:space:]]|$)'
+# Close the real ONLYOFFICE window as a user would before terminating any
+# remaining background process. SIGTERM against the native Qt process can
+# leave a stale X11 window actor, which correctly keeps wallpaper glass off.
+office_windows="$(xdotool search --onlyvisible --name 'Localzet-offline-review.docx' 2>/dev/null || true)"
+if [[ -n "$office_windows" ]]; then
+    while IFS= read -r window; do
+        [[ -n "$window" ]] || continue
+        xdotool windowactivate --sync "$window"
+        xdotool key --clearmodifiers alt+F4
+    done <<< "$office_windows"
+    for attempt in $(seq 1 30); do
+        if ! xdotool search --onlyvisible --name 'Localzet-offline-review.docx' >/dev/null 2>&1; then break; fi
+        sleep 1
+    done
+    if xdotool search --onlyvisible --name 'Localzet-offline-review.docx' >/dev/null 2>&1; then
+        printf 'LOCALZET_GLASS_DIAG_FAILURE office-window-did-not-close-cleanly\\n'
+        exit 1
+    fi
+fi
 # The comm name is limited to 15 bytes; use the full command line for the longer Localzet apps.
 candidate_units="$(runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
