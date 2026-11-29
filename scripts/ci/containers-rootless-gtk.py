@@ -22,7 +22,9 @@ errors = []
 deadline = time.monotonic() + 90
 phase = 0
 pointer_click_sent = False
-cid = next(row.id for row in engine.inventory() if row.name == "localzet-rootless-ci")
+fixture = next(row for row in engine.inventory() if row.name == "localzet-rootless-ci")
+cid = fixture.id
+fixture_name = fixture.name
 
 
 def state():
@@ -68,11 +70,6 @@ def click_first_container_row():
         height = bounds.get_height() if hasattr(bounds, "get_height") else bounds.size.height
         return float(x), float(y), float(width), float(height)
 
-    table_rect = rect(app.table)
-    print(f"GTK table pointer test: window={window} origin=({origin['X']},{origin['Y']}) "
-          f"table={table_rect} allocated={app.table.get_allocated_width()}x{app.table.get_allocated_height()} "
-          f"items={app.store.get_n_items()}", flush=True)
-
     def walk(widget):
         yield widget
         child = widget.get_first_child()
@@ -80,43 +77,45 @@ def click_first_container_row():
             yield from walk(child)
             child = child.get_next_sibling()
 
-    row_rects = []
-    for widget in walk(app.table):
-        if widget.get_css_name() == "row" and widget.get_mapped():
-            row_rects.append((type(widget).__name__, rect(widget)))
-    print(f"GTK mapped row widgets: {row_rects}", flush=True)
-    valid = [item for item in row_rects if item[1][2] >= 300 and item[1][3] >= 16]
-    if valid:
-        _, (x0, y0, width, height) = valid[0]
-        x = int(origin["X"]) + round(x0 + width * 0.35)
-        y = int(origin["Y"]) + round(y0 + height * 0.5)
-    else:
-        # Gtk.ColumnView's row widget may not expose an allocation on every
-        # GTK build. Pick the first data-row surface from the real widget tree.
-        x0, y0, width, height = table_rect
-        local_x = max(80, min(width - 80, width * 0.35))
-        row_y = None
-        for candidate_y in range(max(1, int(height))):
-            widget = app.table.pick(local_x, candidate_y, Gtk.PickFlags.DEFAULT)
-            current = widget
-            while current is not None and current is not app.table:
-                if current.get_css_name() == "row":
-                    row_y = candidate_y
-                    break
-                current = current.get_parent()
-            if row_y is not None:
+    # GtkColumnViewRowWidget can report a zero-width allocation under Xvfb
+    # even while its actual cell label is visible. Locate the real mapped
+    # fixture cell and click it; never synthesize selection through the model.
+    context = GLib.MainContext.default()
+    deadline = time.monotonic() + 8
+    cell_rect = None
+    labels = []
+    while time.monotonic() < deadline:
+        while context.pending():
+            context.iteration(False)
+        labels = []
+        for widget in walk(app.table):
+            if not isinstance(widget, Gtk.Label) or not widget.get_mapped():
+                continue
+            label = widget.get_label()
+            bounds = rect(widget)
+            labels.append((label, bounds))
+            if label == fixture_name and bounds[2] >= 8 and bounds[3] >= 8:
+                cell_rect = bounds
                 break
-        assert row_y is not None, f"No pickable data row in table; table={table_rect}"
-        x = int(origin["X"]) + round(x0 + local_x)
-        y = int(origin["Y"]) + round(y0 + row_y + 12)
-    print(f"GTK row pointer click=({x},{y})", flush=True)
+        if cell_rect is not None:
+            break
+        app.table.queue_allocate()
+        time.sleep(0.05)
+    if cell_rect is None:
+        raise AssertionError(
+            f"Visible rootless fixture cell was not allocated; "
+            f"table={rect(app.table)} labels={labels!r}"
+        )
+    x0, y0, width, height = cell_rect
+    x = int(origin["X"]) + round(x0 + width / 2)
+    y = int(origin["Y"]) + round(y0 + height / 2)
+    print(f"GTK fixture-cell pointer click=({x},{y}) rect={cell_rect}", flush=True)
     subprocess.run(["xdotool", "windowfocus", "--sync", window], check=True, timeout=5)
     subprocess.run(["xdotool", "mousemove", "--sync", str(x), str(y),
                     "click", "--clearmodifiers", "1"], check=True, timeout=5)
     pointer = subprocess.check_output(["xdotool", "getmouselocation", "--shell"], text=True)
     (out / "rootless-pointer-location.txt").write_text(pointer)
     capture("rootless-after-pointer")
-
 
 def click_response(dialog, label):
     # Activate the actual dialog button, not a synthetic response signal.
