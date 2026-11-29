@@ -205,11 +205,10 @@ PY
         close_document "$window"
         open_document "$work/documents/$file" "$marker"
         window="$(cat "$out/$file-window-id.txt")"
-        xdotool windowactivate --sync "$window"
-        sleep 2
-        import -window "$window" "$out/reopened-docx.png"
-        tesseract "$out/reopened-docx.png" stdout -l eng+rus --psm 6 2>/dev/null > "$out/reopened-docx-ocr.txt"
-        normalize "$out/reopened-docx-ocr.txt" "$roundtrip"
+        # open_document activates and captures the reopened drawable itself.
+        # Check the saved edit in that exact post-reopen OCR, without racing a
+        # second activation against a window that may already be closing.
+        normalize "$out/$file-ocr.txt" "$roundtrip"
         echo "PASS: Flathub ONLYOFFICE DOCX edit/save/reopen round-trip"
     fi
     close_document "$window"
