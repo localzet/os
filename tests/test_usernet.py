@@ -187,5 +187,7 @@ class UserNetTests(unittest.TestCase):
     def test_build_script_records_actual_flclashcore_linked_modules(self):
         script = (ROOT / "scripts/ci/build-usernet-source-package.sh").read_text()
         self.assertIn('go version -m "$core_binary"', script)
-        self.assertIn("dep github.com/rasky/go-lzo v0.0.0-20200203143853-96a758eda86e", script)
+        self.assertIn('go_lzo_module="github.com/rasky/go-lzo"', script)
+        self.assertIn('go_lzo_version="v0.0.0-20200203143853-96a758eda86e"', script)
+        self.assertIn('$1 == "dep" && $2 == module && $3 == version', script)
         self.assertIn("FlClashCore-buildinfo.txt", script)
