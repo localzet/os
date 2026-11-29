@@ -43,9 +43,50 @@ def read_go_license_rows(path: Path) -> list[dict[str, str | None]]:
     return rows
 
 
+def go_license_compatibility_blockers(
+    rows: list[dict[str, str | None]],
+    manifest: dict,
+) -> list[dict[str, str]]:
+    """Return pinned, source-evidenced GPL-2.0-only blockers for a GPL-3.0-only binary."""
+    if manifest.get("schema") != 1 or manifest.get("status") != "blocked-pending-upstream-resolution":
+        fail("Go license compatibility manifest is not the expected blocked schema")
+    if manifest.get("base_project_license") != "GPL-3.0-only":
+        fail("UserNet base project license changed; re-review compatibility policy")
+    dependencies = manifest.get("dependencies")
+    if not isinstance(dependencies, list) or len(dependencies) != 1:
+        fail("Expected exactly one pinned GPL-2.0-only Go dependency")
+    blockers = []
+    for dependency in dependencies:
+        module = dependency.get("module")
+        expressions = dependency.get("go_licenses_expressions")
+        if not isinstance(module, str) or not isinstance(expressions, list):
+            fail("Malformed Go license compatibility dependency record")
+        matches = [row for row in rows if row.get("package") == module]
+        if len(matches) != 1 or matches[0].get("license") not in expressions:
+            fail(f"Go license evidence for {module} no longer matches the pinned compatibility record")
+        expression = matches[0]["license"]
+        if expression in {"GPL-2.0", "GPL-2.0-only"}:
+            blockers.append({
+                "module": module,
+                "version": dependency["version"],
+                "go_licenses_expression": expression,
+                "normalized_license": dependency["normalized_license"],
+                "project_license": "GPL-3.0-only",
+                "compatibility": "blocked",
+                "reason": dependency["reason"],
+                "source_readme_sha256": dependency["source_readme_sha256"],
+                "source_license_sha256": dependency["source_license_sha256"],
+            })
+        elif expression == "GPL-2.0-or-later":
+            continue
+        else:
+            fail(f"Unexpected license expression for pinned compatibility dependency {module}: {expression}")
+    return blockers
+
+
 def main() -> None:
-    if len(sys.argv) != 10:
-        fail("usage: audit-usernet-licenses.py CARGO_METADATA GO_REPORT FLUTTER_LICENSES PUBSPEC_LOCK CARGO_ROOT OUT_DIR SOURCE_LICENSE FLUTTER_REVIEW_JSON GO_LICENSE_OVERRIDE_MANIFEST")
+    if len(sys.argv) != 11:
+        fail("usage: audit-usernet-licenses.py CARGO_METADATA GO_REPORT FLUTTER_LICENSES PUBSPEC_LOCK CARGO_ROOT OUT_DIR SOURCE_LICENSE FLUTTER_REVIEW_JSON GO_LICENSE_OVERRIDE_MANIFEST GO_LICENSE_COMPATIBILITY_MANIFEST")
 
     cargo_metadata = Path(sys.argv[1])
     go_report = Path(sys.argv[2])
@@ -56,8 +97,9 @@ def main() -> None:
     source_license = Path(sys.argv[7])
     flutter_review_path = Path(sys.argv[8])
     go_license_override_manifest = Path(sys.argv[9])
+    go_license_compatibility_manifest = Path(sys.argv[10])
 
-    for path in (cargo_metadata, go_report, flutter_licenses, pubspec_lock, source_license, flutter_review_path, go_license_override_manifest):
+    for path in (cargo_metadata, go_report, flutter_licenses, pubspec_lock, source_license, flutter_review_path, go_license_override_manifest, go_license_compatibility_manifest):
         if not path.is_file() or path.stat().st_size == 0:
             fail(f"required license evidence is missing or empty: {path}")
 
@@ -109,6 +151,23 @@ def main() -> None:
         })
 
     go_rows = read_go_license_rows(go_report)
+    compatibility_manifest = json.loads(go_license_compatibility_manifest.read_text(encoding="utf-8"))
+    compatibility_blockers = go_license_compatibility_blockers(go_rows, compatibility_manifest)
+    dependency = compatibility_manifest["dependencies"][0]
+    go_mod_path = out_dir.parent / "core-go.mod"
+    if not go_mod_path.is_file():
+        fail("Pinned Go module manifest is missing from the source-build evidence")
+    go_mod_lines = [line.split() for line in go_mod_path.read_text(encoding="utf-8").splitlines()]
+    if not any(len(parts) >= 2 and parts[0] == dependency["module"] and parts[1] == dependency["version"] for parts in go_mod_lines):
+        fail("GPL-2.0-only dependency version does not match the pinned core/go.mod")
+    go_lzo_dir = out_dir / "go" / "github.com" / "rasky" / "go-lzo"
+    readme = go_lzo_dir / "README.md"
+    license_text = go_lzo_dir / "LICENSE.gpl"
+    if not readme.is_file() or sha256(readme) != dependency["source_readme_sha256"]:
+        fail("go-lzo upstream README evidence is missing or has an unexpected SHA-256")
+    if not license_text.is_file() or sha256(license_text) != dependency["source_license_sha256"]:
+        fail("go-lzo GPLv2 license text is missing or has an unexpected SHA-256")
+    shutil.copyfile(go_license_compatibility_manifest, out_dir / "go-license-compatibility.json")
 
     # go-licenses cannot infer a license for this module at the exact v0.1.5
     # tag: the repository added its root MIT LICENSE in a direct child commit.
@@ -185,7 +244,8 @@ def main() -> None:
     shutil.copyfile(flutter_review_path, out_dir / "flutter-license-review.json")
 
     report = {
-        "status": "pending-manual-license-review",
+        "status": "blocked-license-compatibility" if compatibility_blockers else "pending-manual-license-review",
+        "license_compatibility_blockers": compatibility_blockers,
         "rust_dependencies": rust_rows,
         "rust_missing_license_expression": missing_rust_license,
         "rust_missing_license_text": missing_rust_text,
@@ -243,6 +303,17 @@ def main() -> None:
     ]
     for row in go_rows:
         lines.append(f"| {row['package']} | {row['license']} |")
+    lines += [
+        "",
+        "## License compatibility blockers",
+        "",
+    ]
+    for blocker in compatibility_blockers:
+        lines.append(
+            f"- {blocker['module']} {blocker['version']} is GPL-2.0-only, while UserNet is GPL-3.0-only. "
+            "The pinned upstream README explicitly declares GPLv2; do not redistribute the combined binary "
+            "without an upstream exception or a compatible replacement."
+        )
     lines += [
         "",
         "## Supplemental Go license evidence",
