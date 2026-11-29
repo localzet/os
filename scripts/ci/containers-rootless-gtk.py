@@ -67,7 +67,7 @@ def click_first_container_row():
     x = int(origin["X"]) + round(x0 + width * 0.35)
     # Gtk.ColumnView header plus the center of its first data row.
     y = int(origin["Y"]) + round(y0 + 58)
-    subprocess.run(["xdotool", "windowactivate", "--sync", window], check=True, timeout=5)
+    subprocess.run(["xdotool", "windowfocus", "--sync", window], check=True, timeout=5)
     subprocess.run(["xdotool", "mousemove", "--sync", str(x), str(y),
                     "click", "--clearmodifiers", "1"], check=True, timeout=5)
 
