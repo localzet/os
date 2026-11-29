@@ -50,11 +50,13 @@ class AuroraCompleteRcDistributionGateTests(unittest.TestCase):
         self.assertIn("--netbird config/upstream/netbird.json", WORKFLOW)
         self.assertIn("def netbird_state", GATE)
         self.assertIn("netbird_bundled", GATE)
+        self.assertIn("netbird_installed", GATE)
+        self.assertIn("netbird_present", GATE)
         self.assertIn('source.get("mapping_status") == "verified"', GATE)
         self.assertIn('licensing.get("license_review_status") == "verified"', GATE)
         self.assertIn('licensing.get("redistribution_status") == "verified"', GATE)
         self.assertIn('updates.get("status") == "verified"', GATE)
-        self.assertIn("NetBird DEBs are bundled in the offline cache", GATE)
+        self.assertIn("NetBird is installed or bundled in the offline cache", GATE)
 
     def test_legacy_cleanup_is_scoped_to_one_known_artifact(self):
         self.assertIn("actions: write", WORKFLOW)
