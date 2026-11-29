@@ -279,7 +279,7 @@ class Guest:
             if glass_failures:
                 raise RuntimeError("Installed compositor glass diagnostic failed: " +
                                    glass_failures[-1].decode("utf-8", "replace"))
-            if b"LOCALZET_CANDIDATE_FILES_CAPTURE_READY" in lines and not getattr(self, "_files_qmp_captured", False):
+            if b"LOCALZET_CANDIDATE_FILES_CAPTURE_READY" in lines and not getattr(self, "_files_drawable_captured", False):
                 # The guest already verified the real Nautilus drawable is active.
                 # Do not move the pointer: that could change hover/focus state in the captured window.
                 prefix = b"LOCALZET_CANDIDATE_FILES_PNG "
@@ -325,19 +325,7 @@ class Guest:
                         f"missing={missing}, OCR={ocr[:1000]}"
                     )
                 print("PASS: OCR confirms the actual populated GNOME Files drawable", flush=True)
-                ocr = subprocess.run(
-                    ["tesseract", str(path), "stdout", "-l", "eng"],
-                    check=True, capture_output=True, text=True, timeout=30,
-                ).stdout.casefold()
-                required = ("localzet visual fixture", "metrics.csv", "readme.md")
-                missing = [token for token in required if token not in ocr]
-                if missing or "localzet-test@" in ocr:
-                    raise RuntimeError(
-                        f"Installed Files screenshot is not the active populated Nautilus window; "
-                        f"missing={missing}, OCR={ocr[:1000]}"
-                    )
-                print("PASS: OCR confirms the actual populated GNOME Files window", flush=True)
-                self._files_qmp_captured = True
+                self._files_drawable_captured = True
             if b"LOCALZET_CANDIDATE_CONTAINERS_CAPTURE_READY" in lines and not getattr(self, "_containers_qmp_captured", False):
                 self.wake_display()
                 time.sleep(2)

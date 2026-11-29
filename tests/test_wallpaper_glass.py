@@ -115,12 +115,17 @@ class WallpaperGlassTests(unittest.TestCase):
     def test_installed_files_capture_checks_the_active_populated_window(self):
         qemu = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
         self.assertIn("Do not move the pointer", qemu)
-        self.assertIn('self.capture("files")', qemu)
-        self.assertIn('["tesseract", str(path), "stdout", "-l", "eng"]', qemu)
-        self.assertIn('"localzet visual fixture"', qemu)
-        self.assertIn('"metrics.csv"', qemu)
-        self.assertIn('"readme.md"', qemu)
-        self.assertIn("Installed Files screenshot is not the active populated Nautilus window", qemu)
+        self.assertIn('prefix = b"LOCALZET_CANDIDATE_FILES_PNG "', qemu)
+        self.assertIn("base64.b64decode(matches[0], validate=True)", qemu)
+        self.assertNotIn('self.capture("files")', qemu)
+        files_capture = qemu.split("if b\"LOCALZET_CANDIDATE_FILES_CAPTURE_READY\"", 1)[1].split(
+            "if b\"LOCALZET_CANDIDATE_CONTAINERS_CAPTURE_READY\"", 1
+        )[0]
+        self.assertEqual(files_capture.count('["tesseract", str(path), "stdout", "-l", "eng"]'), 1)
+        self.assertIn('"localzet visual fixture"', files_capture)
+        self.assertIn('"metrics.csv"', files_capture)
+        self.assertIn('"readme.md"', files_capture)
+        self.assertIn("Installed Files drawable is not the populated Nautilus window", files_capture)
 
     def test_interactive_candidate_installs_ocr_for_files_evidence(self):
         workflow = (ROOT / ".github/workflows/interactive-install-candidate.yml").read_text()
