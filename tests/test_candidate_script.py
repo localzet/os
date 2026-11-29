@@ -12,6 +12,15 @@ spec.loader.exec_module(module)
 
 
 class CandidateScriptTests(unittest.TestCase):
+    def test_log_fixture_ocr_normalizes_only_separators(self):
+        self.assertEqual(
+            module.compact_ocr_alnum("2026-11-29T05:06:01Z localzet log fixture"),
+            "20261129050601zlocalzetlogfixture",
+        )
+        self.assertEqual(
+            module.compact_ocr_alnum("LOCALZET_LOG_FIXTURE"),
+            "localzetlogfixture",
+        )
     def test_full_candidate_assertions_are_present(self):
         script = module.installed_script("complete", True, True, True, True)
         for marker in ("installed Executive Files window was active over a populated user fixture", "LOCALZET_CANDIDATE_FILES_CAPTURE_READY",
