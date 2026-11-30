@@ -168,6 +168,7 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
         source = SMOKE.read_text(encoding="utf-8")
         for required in (
             "wait_for_archive_marker",
+            'ocr_has_marker "$1" "$2"',
             "LOCALZET XLSX ROUNDTRIP",
             "LOCALZET PPTX ROUNDTRIP",
             "office-roundtrip-check.py",
