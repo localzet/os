@@ -125,81 +125,43 @@ def click_first_container_row():
 
 def click_response(dialog, label):
     # Activate the actual dialog button, not a synthetic response signal.
-    buttons = [widget for widget in walk_widgets(dialog)
+    def walk(widget):
+        yield widget
+        child = widget.get_first_child()
+        while child is not None:
+            yield from walk(child)
+            child = child.get_next_sibling()
+
+    buttons = [widget for widget in walk(dialog)
                if isinstance(widget, Gtk.Button)
                and widget.get_label() == label
                and widget.get_mapped() and widget.get_sensitive()]
     if not buttons:
+        # Adwaita may still be mapping the new dialog during its transition.
         return False
     assert len(buttons) == 1, f"Expected one visible response button: {label}"
     buttons[0].emit("clicked")
     return True
 
 
-def find_visible_response(label):
-    for root in reversed(widget_roots()):
-        buttons = [widget for widget in walk_widgets(root)
-                   if isinstance(widget, Gtk.Button)
-                   and widget.get_label() == label
-                   and widget.get_mapped() and widget.get_sensitive()]
-        if buttons:
-            assert len(buttons) == 1, f"Expected one visible response button: {label}"
-            return buttons[0]
-    return None
-
-
-def click_visible_response(label):
-    button = find_visible_response(label)
-    if button is None:
+def click_compose_response(label):
+    state = getattr(app, "_compose_state", None)
+    prompt = state.get("prompt") if state else None
+    if prompt is None:
         return False
-    button.emit("clicked")
-    return True
+    return click_response(prompt, label)
 
 
-def walk_widgets(widget, seen=None):
-    if widget is None:
-        return
-    if seen is None:
-        seen = set()
-    identity = id(widget)
-    if identity in seen:
-        return
-    seen.add(identity)
+def walk_widgets(widget):
     yield widget
-    children = []
     child = widget.get_first_child()
     while child is not None:
-        children.append(child)
+        yield from walk_widgets(child)
         child = child.get_next_sibling()
-    # Adw.Dialog and Gtk.Window expose their content through get_child();
-    # include it when it is not already part of the generic GTK child chain.
-    getter = getattr(widget, "get_child", None)
-    if callable(getter):
-        try:
-            child = getter()
-        except Exception:
-            child = None
-        if child is not None and all(child is not item for item in children):
-            children.append(child)
-    for child in children:
-        yield from walk_widgets(child, seen)
 
 
 def widget_roots():
     roots = [app.window] if app.window is not None else []
-    # Adwaita nested prompts may be separate GTK toplevels rather than
-    # descendants of the main window. Enumerate the actual mapped toplevels.
-    try:
-        model = Gtk.Window.get_toplevels()
-        if hasattr(model, "get_n_items"):
-            candidates = (model.get_item(i) for i in range(model.get_n_items()))
-        else:
-            candidates = iter(model)
-        for candidate in candidates:
-            if candidate is not None and candidate.get_mapped() and all(candidate is not root for root in roots):
-                roots.append(candidate)
-    except Exception:
-        pass
     index = 0
     while index < len(roots):
         getter = getattr(roots[index], "get_visible_dialog", None)
@@ -406,18 +368,18 @@ def advance():
             assert deploy is not None and deploy.get_sensitive()
             deploy.emit("clicked")
         elif phase == 16:
-            if not click_visible_response("Отмена"):
+            if not click_compose_response("Отмена"):
                 if time.monotonic() - last_wait_report >= 10:
                     last_wait_report = time.monotonic()
-                    roots = [(type(root).__name__, [w.get_label() for w in walk_widgets(root)
-                              if isinstance(w, Gtk.Button) and w.get_mapped()]) for root in widget_roots()]
-                    print(f"WAIT Compose cancel response; roots={roots!r}", flush=True)
+                    state = getattr(app, "_compose_state", None)
+                    prompt = state.get("prompt") if state else None
+                    print(f"WAIT Compose cancel prompt={type(prompt).__name__ if prompt else None}", flush=True)
                     capture("rootless-compose-confirm-cancel")
                 return GLib.SOURCE_CONTINUE
             assert compose_rows() == (), "Cancel must not create Compose containers"
             assert click_button("Развернуть"), "Compose deploy was not restored after cancel"
         elif phase == 17:
-            if not click_visible_response("Выполнить"):
+            if not click_compose_response("Выполнить"):
                 return GLib.SOURCE_CONTINUE
         elif phase == 18:
             rows = compose_rows()
@@ -425,36 +387,38 @@ def advance():
             capture("rootless-compose-running")
             assert click_button("Состояние сервисов")
         elif phase == 19:
-            button = find_visible_response("Закрыть")
-            if button is None:
+            state = getattr(app, "_compose_state", None)
+            prompt = state.get("prompt") if state else None
+            if prompt is None:
                 return GLib.SOURCE_CONTINUE
             capture("rootless-compose-inspect")
-            button.emit("clicked")
+            if not click_compose_response("Закрыть"):
+                return GLib.SOURCE_CONTINUE
         elif phase == 20:
             assert click_button("Стоп")
         elif phase == 21:
-            if not click_visible_response("Выполнить"):
+            if not click_compose_response("Выполнить"):
                 return GLib.SOURCE_CONTINUE
         elif phase == 22:
             rows = compose_rows()
             assert len(rows) == 1 and rows[0].state == "exited", rows
             assert click_button("Старт")
         elif phase == 23:
-            if not click_visible_response("Выполнить"):
+            if not click_compose_response("Выполнить"):
                 return GLib.SOURCE_CONTINUE
         elif phase == 24:
             rows = compose_rows()
             assert len(rows) == 1 and rows[0].state == "running", rows
             assert click_button("Рестарт")
         elif phase == 25:
-            if not click_visible_response("Выполнить"):
+            if not click_compose_response("Выполнить"):
                 return GLib.SOURCE_CONTINUE
         elif phase == 26:
             rows = compose_rows()
             assert len(rows) == 1 and rows[0].state == "running", rows
             assert click_button("Down")
         elif phase == 27:
-            if not click_visible_response("Выполнить"):
+            if not click_compose_response("Выполнить"):
                 return GLib.SOURCE_CONTINUE
         elif phase == 28:
             assert compose_rows() == (), "Compose Down left managed containers behind"
