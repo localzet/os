@@ -295,4 +295,4 @@ PY
     close_document "$window"
 done
 
-echo "PASS: signed Flathub ONLYOFFICE opened DOCX/XLSX/PPTX/PDF offline; DOCX round-trip verified"
+echo "PASS: signed Flathub ONLYOFFICE opened DOCX/XLSX/PPTX/PDF offline; DOCX/XLSX/PPTX edit-save-reopen verified; PDF print view opened (no printer in CI)"
