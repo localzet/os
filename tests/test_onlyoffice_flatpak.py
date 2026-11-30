@@ -165,6 +165,7 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_smoke_checks_edit_save_reopen_for_xlsx_and_pptx_and_pdf_print(self):
+        source = SMOKE.read_text(encoding="utf-8")
         for required in (
             "wait_for_archive_marker",
             "LOCALZET XLSX ROUNDTRIP",
@@ -176,7 +177,7 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         ):
-            self.assertIn(required, SMOKE)
+            self.assertIn(required, source)
 
     def test_fixtures_include_cyrillic_and_distinct_render_markers(self):
         docx = (ROOT / "scripts/ci/office-flatpak-docx-fixture.py").read_text(encoding="utf-8")
