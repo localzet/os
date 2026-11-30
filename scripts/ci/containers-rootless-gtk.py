@@ -371,8 +371,8 @@ def advance():
             if not click_compose_response("Отмена"):
                 if time.monotonic() - last_wait_report >= 10:
                     last_wait_report = time.monotonic()
-                    state = getattr(app, "_compose_state", None)
-                    prompt = state.get("prompt") if state else None
+                    compose_state = getattr(app, "_compose_state", None)
+                    prompt = compose_state.get("prompt") if compose_state else None
                     print(f"WAIT Compose cancel prompt={type(prompt).__name__ if prompt else None}", flush=True)
                     capture("rootless-compose-confirm-cancel")
                 return GLib.SOURCE_CONTINUE
@@ -387,8 +387,8 @@ def advance():
             capture("rootless-compose-running")
             assert click_button("Состояние сервисов")
         elif phase == 19:
-            state = getattr(app, "_compose_state", None)
-            prompt = state.get("prompt") if state else None
+            compose_state = getattr(app, "_compose_state", None)
+            prompt = compose_state.get("prompt") if compose_state else None
             if prompt is None:
                 return GLib.SOURCE_CONTINUE
             capture("rootless-compose-inspect")
@@ -416,7 +416,7 @@ def advance():
         elif phase == 26:
             rows = compose_rows()
             assert len(rows) == 1 and rows[0].state == "running", rows
-            assert click_button("Down")
+            assert click_button("Удалить")
         elif phase == 27:
             if not click_compose_response("Выполнить"):
                 return GLib.SOURCE_CONTINUE

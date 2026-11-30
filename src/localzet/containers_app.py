@@ -911,9 +911,9 @@ def create_application():
                           margin_top=12, margin_bottom=12, margin_start=12, margin_end=12)
             box.append(Gtk.Label(label="JSON-подмножество YAML · services → image (полный локальный SHA-256 ID). Проверка и управление собственными проектами.",
                                  wrap=True, xalign=0))
-            editor = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.NONE)
+            editor = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
             editor.get_buffer().set_text('{\n  "services": {\n    "app": {\n      "image": "sha256:..."\n    }\n  }\n}')
-            preview = Gtk.TextView(monospace=True, editable=False, cursor_visible=False)
+            preview = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR, editable=False, cursor_visible=False)
             panels = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, vexpand=True, wide_handle=True)
             for setter, view in ((panels.set_start_child, editor), (panels.set_end_child, preview)):
                 scroll = Gtk.ScrolledWindow(hexpand=True, vexpand=True, min_content_width=250)
@@ -978,7 +978,7 @@ def create_application():
             actions = Gtk.Box(spacing=6)
             buttons = []
             for action, caption in (("up", "Развернуть"), ("start", "Старт"), ("stop", "Стоп"),
-                                    ("restart", "Рестарт"), ("down", "Down")):
+                                    ("restart", "Рестарт"), ("down", "Удалить")):
                 button = Gtk.Button(label=caption, sensitive=False)
                 button.connect("clicked", lambda _, action=action: confirm(action))
                 actions.append(button)
@@ -1041,8 +1041,9 @@ def create_application():
                 if source is None or self.busy or state["closed"]:
                     return
                 revision = state["revision"]
-                prompt = Adw.AlertDialog(heading="Выполнить Compose " + action + "?",
-                    body="Только проект с отпечатком этой конфигурации. Down удаляет контейнеры и их записываемые слои; тома не удаляются.")
+                prompt = Adw.AlertDialog(
+                    heading="Удалить контейнеры проекта?" if action == "down" else "Выполнить Compose " + action + "?",
+                    body="Операция затрагивает только контейнеры с отпечатком этой конфигурации. Удаление остановит и удалит их записываемые слои; тома сохраняются.")
                 prompt.add_response("cancel", "Отмена")
                 prompt.add_response("confirm", "Выполнить")
                 prompt.set_default_response("cancel")
