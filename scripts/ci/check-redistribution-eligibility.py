@@ -219,8 +219,68 @@ def resolve_flatpak_payload_file(files_root: Path, path: Path, kind: str) -> Pat
         return None
 
 
+EMPTY_BUILD_LICENSE_PLACEHOLDER = (
+    "runtime/org.gnome.Platform/x86_64/51",
+    "8aba85f0de529e165481ae5e7162643aae8b85ef3522e09680b7fb7fa277dcac",
+    "share/licenses/freedesktop-sdk/zstd/build/LICENSE",
+)
+
+
+def empty_build_license_placeholder(files_root: Path, path: Path, kind: str,
+                                    ref: str, commit: str) -> bool:
+    """Accept one pinned zero-byte BuildStream placeholder only beside real component license text."""
+    try:
+        relative = path.relative_to(files_root).as_posix()
+        if (ref, commit, relative) != EMPTY_BUILD_LICENSE_PLACEHOLDER:
+            return False
+        parts = path.relative_to(files_root).parts
+        if (len(parts) != 6
+                or parts[:3] != ("share", "licenses", "freedesktop-sdk")
+                or parts[4:] != ("build", "LICENSE")
+                or path.is_symlink()):
+            return False
+        if not stat.S_ISREG(path.lstat().st_mode) or path.stat().st_size != 0:
+            return False
+        cursor = files_root
+        for component in parts[:4]:
+            cursor = cursor / component
+            if cursor.is_symlink() or not cursor.is_dir():
+                return False
+        component_root = files_root.joinpath(*parts[:4])
+
+        def onerror(error):
+            raise error
+
+        for current, directories, filenames in os.walk(
+            component_root, topdown=True, followlinks=False, onerror=onerror
+        ):
+            base = Path(current)
+            for name in directories:
+                directory = base / name
+                if directory.is_symlink() or not directory.is_dir():
+                    return False
+            directories[:] = [name for name in directories if name != "build"]
+            for name in filenames:
+                candidate = base / name
+                if candidate == path:
+                    continue
+                mode = candidate.lstat().st_mode
+                if stat.S_ISLNK(mode):
+                    resolved = resolve_flatpak_payload_file(files_root, candidate, kind)
+                elif stat.S_ISREG(mode) and candidate.stat().st_size > 0:
+                    resolved = candidate
+                else:
+                    continue
+                if resolved is not None and resolved.is_file() and resolved.stat().st_size > 0:
+                    return True
+        return False
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def safe_license_target(files_root: Path, path: Path, entry_type: str,
-                        link_target: str, kind: str) -> Path | None:
+                        link_target: str, kind: str, ref: str,
+                        commit: str) -> Path | None:
     """Verify exact link text and resolve its target inside this Flatpak ref."""
     try:
         if files_root.is_symlink() or not files_root.is_dir():
@@ -231,8 +291,14 @@ def safe_license_target(files_root: Path, path: Path, entry_type: str,
             if cursor.is_symlink():
                 return None
         mode = path.lstat().st_mode
+        if entry_type == "empty-placeholder":
+            if link_target or not empty_build_license_placeholder(
+                files_root, path, kind, ref, commit
+            ):
+                return None
+            return path
         if entry_type == "file":
-            if link_target or not stat.S_ISREG(mode):
+            if link_target or not stat.S_ISREG(mode) or path.stat().st_size <= 0:
                 return None
         elif entry_type == "symlink":
             if (not stat.S_ISLNK(mode) or not link_target
@@ -246,8 +312,9 @@ def safe_license_target(files_root: Path, path: Path, entry_type: str,
         return None
 
 
-def license_inventory(files_root: Path, license_root: Path, kind: str) -> set[str] | None:
-    """Return all non-empty file and safe in-ref symlink paths; reject all other entries."""
+def license_inventory(files_root: Path, license_root: Path, kind: str,
+                      ref: str, commit: str) -> set[str] | None:
+    """Return all license entries plus the one explicitly pinned empty build placeholder."""
     if license_root.is_symlink() or not license_root.is_dir():
         return None
     entries: set[str] = set()
@@ -273,9 +340,14 @@ def license_inventory(files_root: Path, license_root: Path, kind: str) -> set[st
                     entry_type = "symlink"
                     target = os.readlink(path)
                 else:
-                    entry_type = "file"
                     target = ""
-                if safe_license_target(files_root, path, entry_type, target, kind) is None:
+                    mode = path.lstat().st_mode
+                    if not stat.S_ISREG(mode):
+                        return None
+                    entry_type = "empty-placeholder" if path.stat().st_size == 0 else "file"
+                if safe_license_target(
+                    files_root, path, entry_type, target, kind, ref, commit
+                ) is None:
                     return None
                 entries.add(relative)
     except (OSError, RuntimeError, ValueError):
@@ -456,7 +528,7 @@ def telegram_state(root: Path, directory: Path) -> bool:
             / "files"
         )
         license_file = files_root / "share/licenses" / relative
-        resolved = safe_license_target(files_root, license_file, entry_type, target, kind)
+        resolved = safe_license_target(files_root, license_file, entry_type, target, kind, ref, commit_id)
         if resolved is None or file_sha256(resolved) != digest:
             return False
         if relative in license_paths[ref]:
@@ -481,7 +553,7 @@ def telegram_state(root: Path, directory: Path) -> bool:
             / "files"
         )
         license_root = payload_root / "share/licenses"
-        actual_license_paths = license_inventory(payload_root, license_root, kind)
+        actual_license_paths = license_inventory(payload_root, license_root, kind, ref, commit_id)
         if actual_license_paths is None or actual_license_paths != license_paths[ref]:
             return False
 

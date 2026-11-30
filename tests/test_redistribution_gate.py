@@ -45,9 +45,11 @@ class RedistributionGateTests(unittest.TestCase):
         self.telegram = Path(self.temp.name) / "telegram"
         self.telegram.mkdir()
         app_ref = "app/org.telegram.desktop/x86_64/stable"
-        runtime_ref = "runtime/org.freedesktop.Platform/x86_64/24.08"
+        runtime_ref = "runtime/org.gnome.Platform/x86_64/51"
         app_commit = "a" * 64
-        runtime_commit = "b" * 64
+        runtime_commit = "8aba85f0de529e165481ae5e7162643aae8b85ef3522e09680b7fb7fa277dcac"
+        self.runtime_ref = runtime_ref
+        self.runtime_commit = runtime_commit
         refs = [
             (app_ref, app_commit, "6.2.0", "GPL-3.0", "LICENSE", b"Telegram GPL-3.0 fixture\n"),
             (runtime_ref, runtime_commit, "24.08", "MIT", "COPYING", b"Runtime MIT fixture\n"),
@@ -352,6 +354,34 @@ class RedistributionGateTests(unittest.TestCase):
         for name in ("licenses.tsv", "provenance.tsv"):
             (installed / name).write_bytes((self.telegram / name).read_bytes())
 
+    def add_empty_build_license_placeholder(self, ref, with_sibling_license=True):
+        payload = self.telegram_payloads[ref]
+        component = payload / "share/licenses/freedesktop-sdk/zstd"
+        if with_sibling_license:
+            component.mkdir(parents=True, exist_ok=True)
+            (component / "LICENSE").write_bytes(b"Zstandard BSD license fixture\n")
+        placeholder = component / "build/LICENSE"
+        placeholder.parent.mkdir(parents=True, exist_ok=True)
+        placeholder.write_bytes(b"")
+        relative = "freedesktop-sdk/zstd/build/LICENSE"
+        empty_sha = hashlib.sha256(b"").hexdigest()
+        with (self.telegram / "licenses.tsv").open("a", encoding="utf-8") as stream:
+            stream.write(f"{ref}\t{relative}\tempty-placeholder\t\t{empty_sha}\n")
+        provenance = self.telegram / "provenance.tsv"
+        rows = provenance.read_text(encoding="utf-8").splitlines()
+        for index, row in enumerate(rows):
+            fields = row.split("\t")
+            if len(fields) == 7 and fields[0] == ref:
+                fields[6] = str(int(fields[6]) + 1)
+                rows[index] = "\t".join(fields)
+                break
+        else:
+            raise AssertionError(f"Missing provenance row for {ref}")
+        provenance.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        installed = self.root / "usr/share/localzet/telegram-review"
+        for name in ("licenses.tsv", "provenance.tsv"):
+            (installed / name).write_bytes((self.telegram / name).read_bytes())
+
     def evaluate(self):
         return gate.evaluate(self.root, self.inventory, self.office, self.usernet,
                              self.netbird, self.telegram)
@@ -447,7 +477,7 @@ class RedistributionGateTests(unittest.TestCase):
         self.assertFalse(self.evaluate()["allowed"])
 
     def test_flatpak_runtime_absolute_license_symlink_is_resolved_inside_usr_mount(self):
-        ref = "runtime/org.freedesktop.Platform/x86_64/24.08"
+        ref = "runtime/org.gnome.Platform/x86_64/51"
         payload = self.telegram_payloads[ref]
         target = payload / "share/doc/SDL3_ttf/copyright"
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -510,6 +540,43 @@ class RedistributionGateTests(unittest.TestCase):
         self.assertFalse(self.evaluate()["allowed"])
 
 
+    def test_pinned_gnome_runtime_empty_build_placeholder_is_recorded_with_real_license(self):
+        self.add_empty_build_license_placeholder(self.runtime_ref)
+        self.assertTrue(self.evaluate()["allowed"])
+
+    def test_empty_build_placeholder_without_component_license_blocks(self):
+        self.add_empty_build_license_placeholder(self.runtime_ref, with_sibling_license=False)
+        self.assertFalse(self.evaluate()["allowed"])
+
+    def test_empty_build_placeholder_is_bound_to_exact_runtime_commit(self):
+        self.add_empty_build_license_placeholder(self.runtime_ref)
+        payload = self.telegram_payloads[self.runtime_ref]
+        placeholder = payload / "share/licenses/freedesktop-sdk/zstd/build/LICENSE"
+        self.assertIsNone(gate.safe_license_target(
+            payload, placeholder, "empty-placeholder", "", "runtime",
+            self.runtime_ref, "f" * 64,
+        ))
+
+    def test_empty_license_outside_pinned_build_path_blocks(self):
+        payload = self.telegram_payloads[self.runtime_ref]
+        empty = payload / "share/licenses/EMPTY-LICENSE"
+        empty.write_bytes(b"")
+        self.assertFalse(gate.empty_build_license_placeholder(
+            payload, empty, "runtime", self.runtime_ref, self.runtime_commit
+        ))
+
+    def test_empty_build_placeholder_symlink_blocks(self):
+        payload = self.telegram_payloads[self.runtime_ref]
+        component = payload / "share/licenses/freedesktop-sdk/zstd"
+        component.mkdir(parents=True, exist_ok=True)
+        (component / "LICENSE").write_bytes(b"Zstandard BSD license fixture\n")
+        placeholder = component / "build/LICENSE"
+        placeholder.parent.mkdir(parents=True, exist_ok=True)
+        placeholder.symlink_to("../LICENSE")
+        self.assertFalse(gate.empty_build_license_placeholder(
+            payload, placeholder, "runtime", self.runtime_ref, self.runtime_commit
+        ))
+
     def test_gl_extension_source_commit_must_match_signed_subject(self):
         slug = "runtime_org_freedesktop_Platform_GL_default_x86_64_26_08"
         info = self.telegram / "infos" / f"{slug}.txt"
@@ -567,7 +634,7 @@ class RedistributionGateTests(unittest.TestCase):
         self.assertFalse(self.evaluate()["allowed"])
 
     def test_telegram_payload_manifest_must_match_reviewed_source(self):
-        payload = self.telegram_payloads["runtime/org.freedesktop.Platform/x86_64/24.08"]
+        payload = self.telegram_payloads["runtime/org.gnome.Platform/x86_64/51"]
         (payload / "manifest.json").write_text("{}", encoding="utf-8")
         self.assertFalse(self.evaluate()["allowed"])
 

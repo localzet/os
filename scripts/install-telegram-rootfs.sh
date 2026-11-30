@@ -190,7 +190,7 @@ PY
             cp -- "$manifest" "$receipt/manifests/$slug.json"
             manifest_sha="$(sha256sum "$manifest" | awk '{print $1}')"
         fi
-        license_count="$(python3 - "$files_root" "$license_root" "$ref" "$receipt/licenses.tsv" <<'PY'
+        license_count="$(python3 - "$files_root" "$license_root" "$ref" "$resolved" "$receipt/licenses.tsv" <<'PY'
 import hashlib
 import os
 import stat
@@ -200,7 +200,8 @@ from pathlib import Path
 files_root = Path(sys.argv[1])
 license_root = Path(sys.argv[2])
 ref = sys.argv[3]
-receipt = Path(sys.argv[4])
+commit = sys.argv[4]
+receipt = Path(sys.argv[5])
 ref_kind = ref.split("/", 1)[0]
 mount_prefix = "/app" if ref_kind == "app" else "/usr" if ref_kind == "runtime" else None
 if mount_prefix is None:
@@ -278,6 +279,60 @@ def resolve_payload_file(path):
             f"Cannot safely resolve Flatpak license entry {relative!r}: {error}"
         )
 
+
+EMPTY_BUILD_LICENSE_PLACEHOLDER = (
+    "runtime/org.gnome.Platform/x86_64/51",
+    "8aba85f0de529e165481ae5e7162643aae8b85ef3522e09680b7fb7fa277dcac",
+    "share/licenses/freedesktop-sdk/zstd/build/LICENSE",
+)
+
+
+def empty_build_license_placeholder(path):
+    try:
+        relative = path.relative_to(files_root).as_posix()
+        if (ref, commit, relative) != EMPTY_BUILD_LICENSE_PLACEHOLDER:
+            return False
+        parts = path.relative_to(files_root).parts
+        if (len(parts) != 6
+                or parts[:3] != ("share", "licenses", "freedesktop-sdk")
+                or parts[4:] != ("build", "LICENSE")
+                or path.is_symlink()):
+            return False
+        if not stat.S_ISREG(path.lstat().st_mode) or path.stat().st_size != 0:
+            return False
+        cursor = files_root
+        for component in parts[:4]:
+            cursor = cursor / component
+            if cursor.is_symlink() or not cursor.is_dir():
+                return False
+        component_root = files_root.joinpath(*parts[:4])
+        for current, directories, filenames in os.walk(
+            component_root, topdown=True, followlinks=False, onerror=onerror
+        ):
+            base = Path(current)
+            for name in directories:
+                directory = base / name
+                if directory.is_symlink() or not directory.is_dir():
+                    return False
+            directories[:] = [name for name in directories if name != "build"]
+            for name in filenames:
+                candidate = base / name
+                if candidate == path:
+                    continue
+                mode = candidate.lstat().st_mode
+                if stat.S_ISLNK(mode):
+                    candidate_resolved = resolve_payload_file(candidate)
+                elif stat.S_ISREG(mode) and candidate.stat().st_size > 0:
+                    candidate_resolved = candidate
+                else:
+                    continue
+                if (candidate_resolved is not None and candidate_resolved.is_file()
+                        and candidate_resolved.stat().st_size > 0):
+                    return True
+        return False
+    except (OSError, RuntimeError, ValueError):
+        return False
+
 for current, directories, filenames in os.walk(
     license_root, topdown=True, followlinks=False, onerror=onerror
 ):
@@ -300,19 +355,33 @@ for current, directories, filenames in os.walk(
             if not target or "\t" in target or "\n" in target:
                 raise SystemExit(f"Malformed Flatpak license symlink: {relative}")
             entry_type = "symlink"
+            resolved = resolve_payload_file(path)
         elif stat.S_ISREG(mode):
             target = ""
-            entry_type = "file"
+            if path.stat().st_size == 0:
+                if not empty_build_license_placeholder(path):
+                    raise SystemExit(
+                        f"Empty Flatpak license file is not an allowed pinned build placeholder: {relative}"
+                    )
+                entry_type = "empty-placeholder"
+                resolved = path
+            else:
+                entry_type = "file"
+                resolved = resolve_payload_file(path)
         else:
             raise SystemExit(f"Non-regular Flatpak license entry: {relative}")
-        resolved = resolve_payload_file(path)
         digest = hashlib.sha256(resolved.read_bytes()).hexdigest()
         entries.append((relative, entry_type, target, digest))
 
 if not entries:
     raise SystemExit("Flatpak ref has no non-empty license inventory")
 symlink_count = sum(1 for _, entry_type, _, _ in entries if entry_type == "symlink")
-print(f"Verified {len(entries)} license entries ({symlink_count} in-ref file symlinks)", file=sys.stderr)
+placeholder_count = sum(1 for _, entry_type, _, _ in entries if entry_type == "empty-placeholder")
+print(
+    f"Verified {len(entries)} license entries ({symlink_count} in-ref file symlinks, "
+    f"{placeholder_count} pinned empty build placeholders)",
+    file=sys.stderr,
+)
 with receipt.open("a", encoding="utf-8") as output:
     for relative, entry_type, target, digest in sorted(entries):
         output.write("\t".join((ref, relative, entry_type, target, digest)) + "\n")

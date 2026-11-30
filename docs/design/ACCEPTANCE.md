@@ -91,3 +91,20 @@ parity or physical-hardware certification; rootless remote contexts,
 installed-image Compose/volume administration, host variation and final
 accessibility review remain open. The system daemon stays disabled and
 Containers remains opt-in.
+
+
+
+## Telegram Flatpak empty build-placeholder exception
+
+The signed Flathub GNOME Platform 51 ref currently contains one zero-byte
+BuildStream placeholder at
+\`share/licenses/freedesktop-sdk/zstd/build/LICENSE\`. It is not treated as
+license text. The preloader records it as \`empty-placeholder\` only for the
+pinned ref \`runtime/org.gnome.Platform/x86_64/51\` at commit
+\`8aba85f0de529e165481ae5e7162643aae8b85ef3522e09680b7fb7fa277dcac\`, when the entry is a regular zero-byte file and the same
+component contains a non-empty license file outside its \`build\` directory.
+The installed-image gate rechecks the exact path, ref, commit, file type, size,
+empty-file digest and sibling license text. Every other empty license entry,
+changed runtime commit, symlink substitution or missing component license
+remains a hard failure. A runtime update therefore requires a fresh review;
+this exception does not omit or replace the actual Zstandard license.
