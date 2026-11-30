@@ -371,5 +371,12 @@ class RedistributionGateTests(unittest.TestCase):
         (payload / "manifest.json").write_text("{}", encoding="utf-8")
         self.assertFalse(self.evaluate()["allowed"])
 
+    def test_preload_flatpak_info_is_written_as_snapshot_not_copied_as_path(self):
+        script = (ROOT / "scripts/install-telegram-rootfs.sh").read_text(encoding="utf-8")
+        self.assertIn('info="$(flatpak info --system "$ref")"', script)
+        self.assertIn('printf \'%s\\n\' "$info" > "$receipt/infos/$slug.txt"', script)
+        self.assertNotIn('cp -- "$info" "$receipt/infos/$slug.txt"', script)
+
+
 if __name__ == "__main__":
     unittest.main()
