@@ -129,7 +129,10 @@ Wallpaper-only surfaces (dock, launcher and native menus) are eligible only
 with the exact bundled Aurora wallpaper in zoom mode, one monitor at scale
 factor 1, an empty active workspace, a visible unlocked user session, and no
 overview or high-contrast mode. The panel retains its native background
-effect. `LOCALZET_DISABLE_GLASS=1`, unsupported geometry, missing allocations,
+effect. The GNOME reduced-motion preference (`enable-animations=false`) also
+disables compositor blur on the panel, dock and wallpaper-only popups; toggling
+animations back on restores the effect without rebuilding or replacing native
+menus. `LOCALZET_DISABLE_GLASS=1`, unsupported geometry, missing allocations,
 effect errors and accessibility/performance fallback restore opaque Violet
 surfaces. Effects are removed on state changes and actor disposal. No window
 contents, passwords or screen pixels are captured by Localzet code.

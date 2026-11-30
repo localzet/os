@@ -192,6 +192,27 @@ PY
   sleep 2
   grep -F "Localzet Launcher: results=0" "$OUT/gnome-shell.log" || exit 1
   import -window root "$OUT/aurora-glass-empty.png" || exit 1
+  # Reduced-motion is a live compositor preference, not a startup-only theme.
+  # Keep the launcher open so all three wallpaper-only surfaces are exercised.
+  dock_glass_before="$(grep -c -F 'Localzet Dock: material=compositor' "$OUT/gnome-shell.log" || true)"
+  panel_glass_before="$(grep -c -F 'Localzet Glass: panel background effect active' "$OUT/gnome-shell.log" || true)"
+  launcher_glass_before="$(grep -c -F 'Localzet Glass: wallpaper compositor effect active launcher' "$OUT/gnome-shell.log" || true)"
+  gsettings set org.gnome.desktop.interface enable-animations false || exit 1
+  sleep 3
+  grep -F "Localzet Dock: opaque fallback reason=animations-disabled" "$OUT/gnome-shell.log" || exit 1
+  grep -F "Localzet Glass: panel opaque fallback reason=animations-disabled" "$OUT/gnome-shell.log" || exit 1
+  grep -F "Localzet Glass: opaque fallback launcher reason=animations-disabled" "$OUT/gnome-shell.log" || exit 1
+  import -window root "$OUT/aurora-glass-reduced-motion.png" || exit 1
+  gsettings set org.gnome.desktop.interface enable-animations true || exit 1
+  sleep 3
+  dock_glass_after="$(grep -c -F 'Localzet Dock: material=compositor' "$OUT/gnome-shell.log" || true)"
+  panel_glass_after="$(grep -c -F 'Localzet Glass: panel background effect active' "$OUT/gnome-shell.log" || true)"
+  launcher_glass_after="$(grep -c -F 'Localzet Glass: wallpaper compositor effect active launcher' "$OUT/gnome-shell.log" || true)"
+  (( dock_glass_after > dock_glass_before )) || { echo "Dock blur did not restore after reduced-motion fallback" >&2; exit 1; }
+  (( panel_glass_after > panel_glass_before )) || { echo "Panel blur did not restore after reduced-motion fallback" >&2; exit 1; }
+  (( launcher_glass_after > launcher_glass_before )) || { echo "Launcher blur did not restore after reduced-motion fallback" >&2; exit 1; }
+  import -window root "$OUT/aurora-glass-restored.png" || exit 1
+  echo "PASS: reduced-motion disables and restores panel, dock and launcher compositor blur"
   bounds="$(sed -n 's/.*Localzet Launcher: bounds=\([0-9]*,[0-9]*,[0-9]*,[0-9]*\).*/\1/p' "$OUT/gnome-shell.log" | tail -n 1)"
   test -n "$bounds" || exit 1
   # Measure the 4 px checkerboard and the broad violet/orange wallpaper split.

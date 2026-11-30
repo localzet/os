@@ -48,6 +48,7 @@ export class AuroraPanel {
         };
         watch(this._background, 'changed');
         watch(this._interface, 'changed::color-scheme');
+        watch(this._interface, 'changed::enable-animations');
         watch(global.display, 'window-created');
         watch(global.display, 'window-closed');
         watch(global.display, 'notify::focus-window');
