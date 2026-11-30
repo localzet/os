@@ -150,7 +150,7 @@ export class AuroraPanel {
                     if (open)
                         console.log('Localzet Surfaces: opened ' + name);
                 }) : 0;
-                const glass = this._glassEnabled && menu.box ? new WallpaperGlass(menu, name) : null;
+                const glass = this._glassEnabled ? new WallpaperGlass(menu, name) : null;
                 this._surfaces.push({actor: menu.actor, menu, signal, glass});
             }
         }
