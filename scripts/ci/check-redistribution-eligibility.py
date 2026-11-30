@@ -292,9 +292,12 @@ def telegram_state(root: Path, directory: Path) -> bool:
             return False
         kind, app_id, arch, branch = parts
         commit_id = provenance[ref]["commit"]
+        # The deployment's files/ directory maps to /app (app refs) or
+        # /usr (runtime refs) inside the sandbox. On disk, the manifest and
+        # share/licenses are directly under files/ for both ref kinds.
         payload_root = (
             root / "var/lib/flatpak" / kind / app_id / arch / branch / commit_id
-            / "files" / ("app" if kind == "app" else "usr")
+            / "files"
         )
         license_file = payload_root / "share/licenses" / rel
         if (not safe_root_file(root, license_file)
@@ -313,9 +316,12 @@ def telegram_state(root: Path, directory: Path) -> bool:
             return False
         kind, app_id, arch, branch = parts
         commit_id = receipt["commit"]
+        # The deployment's files/ directory maps to /app (app refs) or
+        # /usr (runtime refs) inside the sandbox. On disk, the manifest and
+        # share/licenses are directly under files/ for both ref kinds.
         payload_root = (
             root / "var/lib/flatpak" / kind / app_id / arch / branch / commit_id
-            / "files" / ("app" if kind == "app" else "usr")
+            / "files"
         )
         payload_manifest = payload_root / "manifest.json"
         license_root = payload_root / "share/licenses"

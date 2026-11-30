@@ -95,7 +95,7 @@ class RedistributionGateTests(unittest.TestCase):
             kind, app_id, arch, ref_branch = ref.split("/")
             payload_root = (
                 self.root / "var/lib/flatpak" / kind / app_id / arch / ref_branch / commit
-                / "files" / ("app" if kind == "app" else "usr")
+                / "files"
             )
             payload_root.mkdir(parents=True)
             (payload_root / "manifest.json").write_bytes(manifest_bytes)

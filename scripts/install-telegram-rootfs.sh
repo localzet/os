@@ -69,18 +69,16 @@ for kind in app runtime; do
         [[ "$location" == /var/lib/flatpak/* && "$location" != *"/../"* && "$location" != *"/.." ]]
         files_root="$root$location/files"
         [[ -d "$files_root" ]]
-        if [[ "$kind" == app ]]; then
-            payload_root="$files_root/app"
-        else
-            payload_root="$files_root/usr"
-        fi
+        # The deployment's files/ directory is the payload root: it maps to
+        # /app for application refs and /usr for runtime refs inside the sandbox.
+        # On disk, manifest.json and share/licenses live directly beneath files/.
+        payload_root="$files_root"
         manifest="$payload_root/manifest.json"
         license_root="$payload_root/share/licenses"
         if [[ ! -s "$manifest" || ! -d "$license_root" ]]; then
-            printf "Flatpak provenance payload incomplete: ref=%s location=%s payload_root=%s manifest=%s license_root=%s\\n" \
-                "$ref" "$location" "$payload_root" "$manifest" "$license_root" >&2
-            find "$files_root" -maxdepth 6 \
-                \( -name manifest.json -o -path "*/share/licenses/*" \) -print 2>/dev/null | head -n 100 >&2 || true
+            printf 'Flatpak provenance payload incomplete: ref=%s manifest_present=%s license_dir_present=%s\\n' \
+                "$ref" "$([[ -s "$manifest" ]] && echo yes || echo no)" \
+                "$([[ -d "$license_root" ]] && echo yes || echo no)" >&2
             exit 2
         fi
         if find "$license_root" -type l -print -quit | grep -q .; then
