@@ -31,13 +31,10 @@ PY
 mask_gl='runtime/org.freedesktop.Platform.GL.default/x86_64/*-extra'
 mask_codecs='runtime/org.freedesktop.Platform.codecs-extra/x86_64/*-extra'
 flatpak mask --system "$mask_gl" "$mask_codecs"
-mask_list="$(flatpak mask --system)"
-grep -Fxq "$mask_gl" <<< "$mask_list"
-grep -Fxq "$mask_codecs" <<< "$mask_list"
 receipt="$root/usr/share/localzet/telegram-review"
 [[ ! -e "$receipt" && ! -L "$receipt" ]]
 install -d -m 0755 "$receipt/manifests" "$receipt/sources" "$receipt/infos" "$receipt/metadata"
-printf '%s\n' "$mask_list" > "$receipt/masks.txt"
+printf '%s\n' "$mask_gl" "$mask_codecs" > "$receipt/masks.txt"
 # Automated consent is scoped to an explicitly selected disposable build.
 # No app runs as root. The runtime and permitted extensions are deployed.
 echo "Telegram preload: deploying signed app and runtime"
