@@ -64,7 +64,7 @@ for kind in app runtime; do
         info="$(flatpak info --system "$ref")"
         version="$(awk -F: '$1 ~ /^[[:space:]]*Version[[:space:]]*$/ {sub(/^[[:space:]]*/, "", $2); print $2; exit}' <<< "$info")"
         license="$(awk -F: '$1 ~ /^[[:space:]]*License[[:space:]]*$/ {sub(/^[[:space:]]*/, "", $2); print $2; exit}' <<< "$info")"
-        [[ -n "$version" ]] || version="\${ref##*/}"
+        [[ -n "$version" ]] || version="${ref##*/}"
         [[ -n "$license" && "$license" != "unknown" && "$license" != "Unknown" ]]
         location="$(flatpak info --system --show-location "$ref")"
         [[ "$location" == /var/lib/flatpak/* && "$location" != *"/../"* && "$location" != *"/.." ]]
@@ -80,7 +80,7 @@ for kind in app runtime; do
         manifest=""
         manifest_sha=""
         if [[ "$ref" == runtime/org.freedesktop.Platform.GL.default/x86_64/* ]]; then
-            branch="\${ref##*/}"
+            branch="${ref##*/}"
             case "$branch" in
                 *-extra) element_path="elements/flatpak-images/mesa-extra.bst" ;;
                 *) element_path="elements/flatpak-images/mesa.bst" ;;
@@ -90,7 +90,7 @@ for kind in app runtime; do
                 printf 'Mesa extension has no pinned Freedesktop SDK source commit: %s\n' "$ref" >&2
                 exit 2
             fi
-            source_commit="\${BASH_REMATCH[1]}"
+            source_commit="${BASH_REMATCH[1]}"
             api_base="https://gitlab.com/api/v4/projects/freedesktop-sdk%2Ffreedesktop-sdk"
             tmp_source="$(mktemp -d)"
             curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
@@ -103,7 +103,7 @@ from pathlib import Path
 data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 assert data.get("id") == sys.argv[2], "Freedesktop SDK commit identity mismatch"
 PY
-            encoded_element="\${element_path//\//%2F}"
+            encoded_element="${element_path//\//%2F}"
             manifest="$receipt/manifests/$slug.bst"
             curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
                 --max-time 45 "$api_base/repository/files/$encoded_element/raw?ref=$source_commit" \
@@ -175,7 +175,7 @@ PY
         fi
         license_count=0
         while IFS= read -r -d '' license_file; do
-            relative="\${license_file#"$license_root"/}"
+            relative="${license_file#"$license_root"/}"
             [[ -n "$relative" && "$relative" != *$'\t'* && "$relative" != *$'\n'* &&
                "$relative" != /* && "$relative" != .. && "$relative" != ../* &&
                "$relative" != *"/../"* && "$relative" != */.. ]]
