@@ -1,6 +1,8 @@
 name: GNOME 50 visual smoke (experimental)
 on:
   workflow_dispatch:
+  push:
+    branches: [design/aurora-compositor-glass-rc]
   pull_request:
     paths:
       - '.github/workflows/gnome-visual-smoke.yml'

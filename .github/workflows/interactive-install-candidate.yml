@@ -6,6 +6,8 @@ on:
         description: "Install partial Complete archive with experimental Containers"
         type: boolean
         default: false
+  push:
+    branches: [design/aurora-compositor-glass-rc]
   pull_request:
     paths:
       - 'packaging/installer/**'
