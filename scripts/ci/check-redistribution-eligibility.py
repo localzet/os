@@ -180,7 +180,7 @@ def telegram_state(root: Path, directory: Path) -> bool:
         for line in lines[1:]:
             if not line:
                 continue
-            fields = line.split("\\t")
+            fields = line.split("\t")
             if len(fields) != width:
                 return None
             result.append(fields)
@@ -210,13 +210,13 @@ def telegram_state(root: Path, directory: Path) -> bool:
             fields[key.strip()] = value.strip()
     commit = fields.get("Commit", "")
     runtime = fields.get("Runtime", "")
-    ref_rows = rows(refs_path, "ref\\tcommit\\torigin", 3)
+    ref_rows = rows(refs_path, "\t".join(("ref", "commit", "origin")), 3)
     provenance_rows = rows(
         provenance_path,
-        "ref\\tcommit\\torigin\\tversion\\tlicense\\tmanifest_sha256\\tlicense_file_count",
+        "\t".join(("ref", "commit", "origin", "version", "license", "manifest_sha256", "license_file_count")),
         7,
     )
-    license_rows = rows(licenses_path, "ref\\tpath\\tsha256", 3)
+    license_rows = rows(licenses_path, "\t".join(("ref", "path", "sha256")), 3)
     if ref_rows is None or provenance_rows is None or license_rows is None:
         return False
     if not ref_rows or not provenance_rows or not license_rows:
@@ -280,6 +280,7 @@ def telegram_state(root: Path, directory: Path) -> bool:
         return False
 
     license_counts = {ref: 0 for ref in refs}
+    license_paths = {ref: set() for ref in refs}
     for ref, relative, digest in license_rows:
         if ref not in provenance or re.fullmatch(r"[a-f0-9]{64}", digest) is None:
             return False
@@ -299,15 +300,43 @@ def telegram_state(root: Path, directory: Path) -> bool:
         if (not safe_root_file(root, license_file)
                 or file_sha256(license_file) != digest):
             return False
+        if relative in license_paths[ref]:
+            return False
+        license_paths[ref].add(relative)
         license_counts[ref] += 1
 
     for ref, receipt in provenance.items():
         if license_counts[ref] != receipt["license_file_count"]:
             return False
+        parts = ref.split("/")
+        if len(parts) != 4:
+            return False
+        kind, app_id, arch, branch = parts
+        commit_id = receipt["commit"]
+        payload_root = (
+            root / "var/lib/flatpak" / kind / app_id / arch / branch / commit_id
+            / "files" / ("app" if kind == "app" else "usr")
+        )
+        payload_manifest = payload_root / "manifest.json"
+        license_root = payload_root / "share/licenses"
+        if (not safe_root_file(root, payload_manifest)
+                or file_sha256(payload_manifest) != receipt["manifest_sha256"]
+                or license_root.is_symlink()
+                or not license_root.is_dir()):
+            return False
+        actual_license_paths = set()
+        for path in license_root.rglob("*"):
+            if path.is_symlink():
+                return False
+            if path.is_file() and path.stat().st_size > 0:
+                actual_license_paths.add(path.relative_to(license_root).as_posix())
+        if actual_license_paths != license_paths[ref]:
+            return False
         slug = ref.translate(str.maketrans({"/": "_", ".": "_"}))
         manifest = manifest_dir / f"{slug}.json"
         installed_manifest = installed_manifest_dir / f"{slug}.json"
-        if (not manifest.is_file() or not safe_root_file(root, installed_manifest)
+        if (manifest.is_symlink() or not manifest.is_file()
+                or not safe_root_file(root, installed_manifest)
                 or file_sha256(manifest) != receipt["manifest_sha256"]
                 or file_sha256(installed_manifest) != receipt["manifest_sha256"]):
             return False

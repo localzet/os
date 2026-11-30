@@ -95,15 +95,19 @@ class AuroraCompleteRcDistributionGateTests(unittest.TestCase):
 
     def test_telegram_flatpak_identity_license_origin_and_commit_are_checked(self):
         self.assertIn("--telegram-review dist/telegram-review", WORKFLOW)
-        self.assertIn('fields.get("License") == "GPL-3.0"', GATE)
-        self.assertIn('fields.get("Origin") == "flathub"', GATE)
-        self.assertIn('fields.get("ID") == "org.telegram.desktop"', GATE)
-        self.assertIn('fields.get("Ref") == "app/org.telegram.desktop/x86_64/stable"', GATE)
+        self.assertIn('fields.get("License") != "GPL-3.0"', GATE)
+        self.assertIn('fields.get("Origin") != "flathub"', GATE)
+        self.assertIn('fields.get("ID") != "org.telegram.desktop"', GATE)
+        self.assertIn('fields.get("Ref") != app_ref', GATE)
+        self.assertIn('refs.get(app_ref) != (commit, "flathub")', GATE)
+        self.assertIn('provenance[app_ref]["license"] != "GPL-3.0"', GATE)
         self.assertIn('re.fullmatch(r"[a-f0-9]{64}", commit)', GATE)
         self.assertIn("def safe_root_file", GATE)
         self.assertIn('installed_review = root / "usr/share/localzet/telegram-review"', GATE)
-        self.assertIn('installed_commit = installed_review / "app-commit"', GATE)
-        self.assertIn("var/lib/flatpak/exports/share/applications/org.telegram.desktop.desktop", GATE)
+        self.assertIn('receipt_names = ("app-commit"', GATE)
+        self.assertIn('file_sha256(source) != file_sha256(installed)', GATE)
+        self.assertIn('payload_manifest = payload_root / "manifest.json"', GATE)
+        self.assertIn("licenses.tsv", GATE)
 
     def test_cached_netbird_debs_require_source_license_and_update_review(self):
         self.assertIn("--netbird config/upstream/netbird.json", WORKFLOW)

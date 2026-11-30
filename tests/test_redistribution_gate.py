@@ -1,5 +1,6 @@
 import hashlib
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -41,24 +42,83 @@ class RedistributionGateTests(unittest.TestCase):
         }
         self.telegram = Path(self.temp.name) / "telegram"
         self.telegram.mkdir()
-        (self.telegram / "app-info.txt").write_text(
+        app_ref = "app/org.telegram.desktop/x86_64/stable"
+        runtime_ref = "runtime/org.freedesktop.Platform/x86_64/24.08"
+        app_commit = "a" * 64
+        runtime_commit = "b" * 64
+        refs = [
+            (app_ref, app_commit, "6.2.0", "GPL-3.0", "LICENSE", b"Telegram GPL-3.0 fixture\n"),
+            (runtime_ref, runtime_commit, "24.08", "MIT", "COPYING", b"Runtime MIT fixture\n"),
+        ]
+        runtime_value = runtime_ref.removeprefix("runtime/")
+        app_info = (
             "ID: org.telegram.desktop\n"
-            "Ref: app/org.telegram.desktop/x86_64/stable\n"
+            f"Ref: {app_ref}\n"
             "License: GPL-3.0\n"
             "Origin: flathub\n"
-            "Commit: " + "a" * 64 + "\n",
-            encoding="utf-8",
+            f"Commit: {app_commit}\n"
+            f"Runtime: {runtime_value}\n"
         )
-        (self.telegram / "refs.tsv").write_text(
-            "app/org.telegram.desktop/x86_64/stable\t" + "a" * 64 + "\tflathub\n",
-            encoding="utf-8",
-        )
+        (self.telegram / "app-info.txt").write_text(app_info, encoding="utf-8")
+        (self.telegram / "app-commit").write_text(app_commit + "\n", encoding="utf-8")
+        (self.telegram / "permissions.txt").write_text("shared=network;filesystem=host;\n", encoding="utf-8")
+        manifest_dir = self.telegram / "manifests"
+        manifest_dir.mkdir()
         installed_review = self.root / "usr/share/localzet/telegram-review"
         installed_review.mkdir(parents=True)
-        (installed_review / "app-commit").write_text("a" * 64 + "\n", encoding="utf-8")
-        (installed_review / "refs.tsv").write_text(
-            (self.telegram / "refs.tsv").read_text(encoding="utf-8"), encoding="utf-8"
-        )
+        installed_manifest_dir = installed_review / "manifests"
+        installed_manifest_dir.mkdir()
+        ref_rows = ["\t".join(("ref", "commit", "origin"))]
+        provenance_rows = [
+            "\t".join(("ref", "commit", "origin", "version", "license", "manifest_sha256", "license_file_count"))
+        ]
+        license_rows = ["\t".join(("ref", "path", "sha256"))]
+        self.telegram_payloads = {}
+        for ref, commit, version, license_id, license_path, license_bytes in refs:
+            ref_rows.append("\t".join((ref, commit, "flathub")))
+            manifest = {
+                "id": ref,
+                "modules": [{
+                    "name": "fixture",
+                    "sources": [{
+                        "type": "archive",
+                        "url": "https://example.invalid/source.tar.gz",
+                        "sha256": "c" * 64,
+                    }],
+                }],
+            }
+            manifest_bytes = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+            slug = ref.translate(str.maketrans({"/": "_", ".": "_"}))
+            (manifest_dir / f"{slug}.json").write_bytes(manifest_bytes)
+            (installed_manifest_dir / f"{slug}.json").write_bytes(manifest_bytes)
+            kind, app_id, arch, ref_branch = ref.split("/")
+            payload_root = (
+                self.root / "var/lib/flatpak" / kind / app_id / arch / ref_branch / commit
+                / "files" / ("app" if kind == "app" else "usr")
+            )
+            payload_root.mkdir(parents=True)
+            (payload_root / "manifest.json").write_bytes(manifest_bytes)
+            license_root = payload_root / "share/licenses"
+            license_root.mkdir(parents=True)
+            (license_root / license_path).write_bytes(license_bytes)
+            self.telegram_payloads[ref] = payload_root
+            license_sha = hashlib.sha256(license_bytes).hexdigest()
+            license_rows.append("\t".join((ref, license_path, license_sha)))
+            provenance_rows.append("\t".join((
+                ref, commit, "flathub", version, license_id, manifest_sha, "1"
+            )))
+        for name, rows in (
+            ("refs.tsv", ref_rows),
+            ("provenance.tsv", provenance_rows),
+            ("licenses.tsv", license_rows),
+        ):
+            (self.telegram / name).write_text("\n".join(rows) + "\n", encoding="utf-8")
+        for name in ("app-commit", "app-info.txt", "permissions.txt", "refs.tsv",
+                     "provenance.tsv", "licenses.tsv"):
+            (installed_review / name).write_bytes((self.telegram / name).read_bytes())
+        for path in manifest_dir.iterdir():
+            (installed_manifest_dir / path.name).write_bytes(path.read_bytes())
         desktop = self.root / "var/lib/flatpak/exports/share/applications/org.telegram.desktop.desktop"
         desktop.parent.mkdir(parents=True)
         desktop.write_text("[Desktop Entry]\nName=Telegram\n", encoding="utf-8")
@@ -153,6 +213,15 @@ class RedistributionGateTests(unittest.TestCase):
         (self.telegram / "refs.tsv").write_text("", encoding="utf-8")
         self.assertFalse(self.evaluate()["allowed"])
 
+    def test_telegram_payload_license_hash_mismatch_blocks(self):
+        payload = self.telegram_payloads["app/org.telegram.desktop/x86_64/stable"]
+        (payload / "share/licenses/LICENSE").write_bytes(b"tampered license\n")
+        self.assertFalse(self.evaluate()["allowed"])
+
+    def test_telegram_payload_manifest_must_match_reviewed_source(self):
+        payload = self.telegram_payloads["runtime/org.freedesktop.Platform/x86_64/24.08"]
+        (payload / "manifest.json").write_text("{}", encoding="utf-8")
+        self.assertFalse(self.evaluate()["allowed"])
 
 if __name__ == "__main__":
     unittest.main()
