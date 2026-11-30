@@ -385,9 +385,6 @@ def telegram_state(root: Path, directory: Path) -> bool:
                 if ref_branch.endswith("-extra")
                 else "elements/flatpak-images/mesa.bst"
             )
-        elif ref.startswith("runtime/org.freedesktop.Platform.codecs-extra/x86_64/"):
-            extension_id = "org.freedesktop.Platform.codecs-extra"
-            expected_element = "elements/flatpak-images/platform-codecs-extra.bst"
 
         if extension_id is not None:
             manifest_name = f"{slug}.bst"
