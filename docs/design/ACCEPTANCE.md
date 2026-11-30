@@ -20,6 +20,27 @@ readiness. See [physical-test rework](../PHYSICAL-TEST-REWORK.md).
 | NectarLink | Actual upstream tray menu, Android pairing, revoke/reconnect, real status and permission-aware actions. |
 | Release | Signed update/build provenance, redistribution review, boot/recovery/physical QA, owner review of fresh installed screenshots and feature matrix. |
 
+## ONLYOFFICE Flathub runtime verification — 2026-11-30
+
+The disposable Ubuntu 26.04 run [46334088871](https://github.com/localzet/os/actions/runs/46334088871)
+installed org.onlyoffice.desktopeditors from the official signed Flathub
+remote, checked the pinned manifest and exact installed/remote OSTree commit,
+recorded upstream permissions, and ran the editor in a network namespace
+without networking. Actual GUI captures and OOXML payload checks verified
+DOCX, XLSX and PPTX edit/save/reopen. The PDF opened with visible content and
+the print view exposed printer selection, page range and close controls.
+The CI image had no printer, so no physical print job is claimed. The
+exported desktop entries advertise DOCX/XLSX/PPTX MIME handlers; user default
+associations were not changed. Evidence artifact SHA-256:
+89ac7e4a80b129fac863e2a12e4e6c82c6a5be844e69bafe192d236027845c5f.
+
+This closes the offline document-editing smoke gate for the external
+user-confirmed Flathub path. It does not prove physical printing, PDF export,
+installed-ISO file associations, physical GPU behavior or final installed
+candidate acceptance. The upstream app requests broad host-filesystem and
+network permissions; the App Center must disclose both before consent.
+The Flatpak payload remains outside the Localzet ISO.
+
 ## Current distribution boundary
 
 - The native ONLYOFFICE DEB \`10.0.0-169\` remains engineering-only until
