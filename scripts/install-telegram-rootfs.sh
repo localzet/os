@@ -37,7 +37,7 @@ grep -Fxq "$mask_codecs" <<< "$mask_list"
 receipt="$root/usr/share/localzet/telegram-review"
 [[ ! -e "$receipt" && ! -L "$receipt" ]]
 install -d -m 0755 "$receipt/manifests" "$receipt/sources" "$receipt/infos" "$receipt/metadata"
-printf '%s\\n' "$mask_list" > "$receipt/masks.txt"
+printf '%s\n' "$mask_list" > "$receipt/masks.txt"
 # Automated consent is scoped to an explicitly selected disposable build.
 # No app runs as root. The runtime and permitted extensions are deployed.
 echo "Telegram preload: deploying signed app and runtime"
@@ -48,7 +48,10 @@ commit="$(flatpak info --system --show-commit "$app")"
 runtime="$(flatpak info --system --show-runtime "$app")"
 [[ "$runtime" =~ ^[a-zA-Z0-9._-]+/x86_64/[a-zA-Z0-9._-]+$ ]]
 flatpak info --system "$runtime" >/dev/null
-extra_refs="$(flatpak list --system --runtime --columns=ref | grep -E '^(org\\.freedesktop\\.Platform\\.GL\\.default|org\\.freedesktop\\.Platform\\.codecs-extra)/x86_64/.*-extraprintf 'ref\tcommit\torigin\n' > "$receipt/refs.tsv"
+extra_refs="$(flatpak list --system --runtime --columns=ref | grep -E '^(org\.freedesktop\.Platform\.GL\.default|org\.freedesktop\.Platform\.codecs-extra)/x86_64/.*-extra$' || true)"
+[[ -z "$extra_refs" ]] || { printf 'Patent-restricted Flatpak extensions were installed despite masks:\n%s\n' "$extra_refs" >&2; exit 2; }
+chroot "$root" test -f "/var/lib/flatpak/exports/share/applications/$app.desktop"
+printf 'ref\tcommit\torigin\n' > "$receipt/refs.tsv"
 printf 'ref\tcommit\torigin\tversion\tlicense\tmanifest_sha256\tlicense_file_count\n' > "$receipt/provenance.tsv"
 printf 'ref\tpath\tsha256\n' > "$receipt/licenses.tsv"
 # Record every deployed app/runtime/extension, not just Telegram's top-level
