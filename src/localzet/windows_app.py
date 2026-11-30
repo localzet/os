@@ -254,6 +254,9 @@ def main() -> int:
             self.save_button.set_sensitive(False)
             self.backup_button.set_sensitive(False)
             self.restore_button.set_sensitive(False)
+            self.profile.set_sensitive(not self.busy)
+            self.name.set_sensitive(not self.busy)
+            self.trusted.set_sensitive(not self.busy)
             if self.busy:
                 return
             profile = self.profile.get_text()
@@ -349,6 +352,8 @@ def main() -> int:
             self.update()
             future = self.pool.submit(operation)
             def finished():
+                if self.window is None:
+                    return GLib.SOURCE_REMOVE
                 self.busy = False
                 try:
                     result = future.result()
@@ -428,7 +433,11 @@ def main() -> int:
                 prompt.set_default_response("cancel")
                 prompt.set_close_response("cancel")
                 def confirmed(_, choice):
+                    self.restore_prompt = None
                     if choice != "restore":
+                        return
+                    if self.window is None or self.profile.get_text() != profile:
+                        self.archive_status.set_label("Имя профиля изменилось; откройте восстановление ещё раз.")
                         return
                     data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
                     self._run_archive("Проверка и восстановление профиля Wine…",

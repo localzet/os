@@ -19,7 +19,7 @@ Ubuntu 26.04 LTS, GNOME 50 и Wayland. Русский язык — первый 
 - Localzet Components: нативный каталог компонентов и краткая сводка системы на GTK4/libadwaita; системные настройки открываются в GNOME Control Center.
 - [NectarLink](https://github.com/thtbee/nectarlink) от thtbee: интеграция оригинального клиента и проверка закреплённого DEB
   (сопряжение с Android и включение клиента в образ ещё не проверены).
-- Windows Runtime: запуск доверенных EXE/MSI через отдельные Wine-профили;
+- Windows Runtime: запуск доверенных EXE/MSI через отдельные Wine-профили; локальное резервное копирование и восстановление в новый профиль (архивы не зашифрованы и не подписаны).
   64-битная тестовая программа Wine успешно выполнена в CI.
 - Сборка системного DEB, Ubuntu rootfs, Casper Live ISO, GRUB BIOS/UEFI.
 - Проверенные загрузки Live GNOME Wayland в обоих режимах.

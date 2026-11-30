@@ -132,6 +132,50 @@ class PrefixArchiveTests(unittest.TestCase):
             restore_prefix(self.data, archive, "corrupt")
         self.assertFalse((self.data / "localzet/windows/prefixes/corrupt").exists())
 
+
+    def test_restore_rejects_a_symlink_chain_through_wine_z_drive(self):
+        archive = self.root / "host-link.tar.gz"
+        manifest = {
+            "schema": 1,
+            "profile": "game",
+            "created_utc": "2026-11-30T00:00:00+00:00",
+            "entries": [
+                {"path": "dosdevices", "type": "dir", "mode": 0o700, "size": 0, "mtime": 0},
+                {"path": "dosdevices/z:", "type": "symlink", "mode": 0o777,
+                 "size": 0, "mtime": 0, "target": "/"},
+                {"path": "host-file", "type": "symlink", "mode": 0o777,
+                 "size": 0, "mtime": 0, "target": "dosdevices/z:/etc/passwd"},
+                {"path": "system.reg", "type": "file", "mode": 0o600,
+                 "size": 1, "mtime": 0, "sha256": "0" * 64},
+                {"path": "user.reg", "type": "file", "mode": 0o600,
+                 "size": 1, "mtime": 0, "sha256": "0" * 64}
+            ],
+            "total_bytes": 2
+        }
+        with tarfile.open(archive, "w:gz") as tar:
+            encoded = json.dumps(manifest).encode()
+            info = tarfile.TarInfo("manifest.json")
+            info.size = len(encoded)
+            tar.addfile(info, io.BytesIO(encoded))
+            directory = tarfile.TarInfo("prefix/dosdevices")
+            directory.type = tarfile.DIRTYPE
+            tar.addfile(directory)
+            for name, target in (
+                ("prefix/dosdevices/z:", "/"),
+                ("prefix/host-file", "dosdevices/z:/etc/passwd")
+            ):
+                info = tarfile.TarInfo(name)
+                info.type = tarfile.SYMTYPE
+                info.linkname = target
+                tar.addfile(info)
+            for name in ("system.reg", "user.reg"):
+                info = tarfile.TarInfo("prefix/" + name)
+                info.size = 1
+                tar.addfile(info, io.BytesIO(b"x"))
+        with self.assertRaisesRegex(ValueError, "escapes"):
+            restore_prefix(self.data, archive, "unsafe")
+        self.assertFalse((self.data / "localzet/windows/prefixes/unsafe").exists())
+
     def test_invalid_profile_and_relative_data_home_are_rejected(self):
         with self.assertRaises(ValueError):
             backup_prefix(self.data, "../escape", self.root / "bad.tar.gz")
