@@ -174,7 +174,8 @@ def main() -> int:
             archive_warning = Gtk.Label(
                 label="Архив включает данные приложений и может содержать пароли и токены. "
                       "Он не зашифрован и не подписан: храните его локально и не загружайте в облако. "
-                      "Перед копированием закройте Windows-приложения.",
+                      "Перед копированием закройте Windows-приложения. " 
+                      "Привязки COM к устройствам /dev/ttyS* не входят в архив и на новом компьютере настраиваются отдельно.",
                 wrap=True, xalign=0)
             archive_warning.add_css_class("warning")
             page.append(archive_warning)
@@ -357,14 +358,17 @@ def main() -> int:
                 self.busy = False
                 try:
                     result = future.result()
+                    omitted = int(result.get("omitted_device_links", 0))
                     if result.get("operation") == "backup":
+                        suffix = f" · COM-сопоставлений не сохранено: {omitted}" if omitted else ""
                         self.archive_status.set_label(
                             f"Резервная копия сохранена: {result['path']} · "
-                            f"{result['entries']} объектов · {result['bytes']} байт")
+                            f"{result['entries']} объектов · {result['bytes']} байт{suffix}")
                     else:
+                        suffix = f" COM-сопоставлений не восстановлено: {omitted}." if omitted else ""
                         self.archive_status.set_label(
                             f"Профиль {result['profile']} восстановлен в {result['path']}. "
-                            "Приложения не запускались.")
+                            "Приложения не запускались." + suffix)
                 except Exception as error:
                     self.archive_status.set_label(f"Операция с профилем не выполнена: {error}")
                 self.update()
@@ -426,7 +430,7 @@ def main() -> int:
                     heading="Восстановить в новый профиль?",
                     body=("Будет создан отдельный профиль Wine «" + profile +
                           "». Существующий профиль не перезаписывается. Архив не зашифрован; "
-                          "он может содержать учётные данные. Windows-приложения не запускаются автоматически."))
+                          "он может содержать учётные данные. COM-сопоставления с устройствами хоста не восстанавливаются; Windows-приложения не запускаются автоматически."))
                 prompt.add_response("cancel", "Отмена")
                 prompt.add_response("restore", "Восстановить")
                 prompt.set_response_appearance("restore", Adw.ResponseAppearance.DESTRUCTIVE)
