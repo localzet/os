@@ -416,7 +416,7 @@ def advance():
         elif phase == 26:
             rows = compose_rows()
             assert len(rows) == 1 and rows[0].state == "running", rows
-            assert click_button("Down")
+            assert click_button("Удалить")
         elif phase == 27:
             if not click_compose_response("Выполнить"):
                 return GLib.SOURCE_CONTINUE
