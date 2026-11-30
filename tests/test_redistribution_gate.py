@@ -324,7 +324,14 @@ class RedistributionGateTests(unittest.TestCase):
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to(target)
         if digest is None:
-            resolved = payload / target.lstrip("/") if os.path.isabs(target) else link.parent / target
+            kind = ref.split("/", 1)[0]
+            mount_prefix = "/app" if kind == "app" else "/usr"
+            if os.path.isabs(target):
+                if target != mount_prefix and not target.startswith(mount_prefix + "/"):
+                    raise AssertionError("Fixture absolute symlink is outside its Flatpak mount")
+                resolved = payload / target[len(mount_prefix):].lstrip("/")
+            else:
+                resolved = link.parent / target
             digest = hashlib.sha256(resolved.resolve(strict=True).read_bytes()).hexdigest()
         with (self.telegram / "licenses.tsv").open("a", encoding="utf-8") as stream:
             stream.write(f"{ref}\t{relative}\tsymlink\t{target}\t{digest}\n")
@@ -439,16 +446,39 @@ class RedistributionGateTests(unittest.TestCase):
         )
         self.assertFalse(self.evaluate()["allowed"])
 
-    def test_flatpak_absolute_license_symlink_is_resolved_inside_payload(self):
-        ref = "app/org.telegram.desktop/x86_64/stable"
+    def test_flatpak_runtime_absolute_license_symlink_is_resolved_inside_usr_mount(self):
+        ref = "runtime/org.freedesktop.Platform/x86_64/24.08"
         payload = self.telegram_payloads[ref]
-        target = payload / "usr/share/doc/SDL3_ttf/copyright"
+        target = payload / "share/doc/SDL3_ttf/copyright"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(b"SDL3_ttf license text\n")
         self.add_license_symlink(
             ref, "SDL3_ttf/LICENSE.txt", "/usr/share/doc/SDL3_ttf/copyright"
         )
         self.assertTrue(self.evaluate()["allowed"])
+
+    def test_flatpak_app_absolute_license_symlink_is_resolved_inside_app_mount(self):
+        ref = "app/org.telegram.desktop/x86_64/stable"
+        payload = self.telegram_payloads[ref]
+        target = payload / "share/doc/SDL3_ttf/copyright"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"SDL3_ttf app license text\n")
+        self.add_license_symlink(
+            ref, "SDL3_ttf/LICENSE.txt", "/app/share/doc/SDL3_ttf/copyright"
+        )
+        self.assertTrue(self.evaluate()["allowed"])
+
+    def test_flatpak_absolute_license_symlink_cannot_cross_ref_mounts(self):
+        ref = "app/org.telegram.desktop/x86_64/stable"
+        payload = self.telegram_payloads[ref]
+        target = payload / "share/doc/copyright"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"cross mount license text\n")
+        self.add_license_symlink(
+            ref, "CROSS-MOUNT", "/usr/share/doc/copyright",
+            hashlib.sha256(target.read_bytes()).hexdigest(),
+        )
+        self.assertFalse(self.evaluate()["allowed"])
 
     def test_flatpak_license_symlink_target_is_pinned(self):
         ref = "app/org.telegram.desktop/x86_64/stable"
