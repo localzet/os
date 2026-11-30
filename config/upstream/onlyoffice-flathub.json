@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "app_id": "org.onlyoffice.desktopeditors",
-  "status": "runtime-acceptance-pending",
+  "status": "partial-verified: signed Flathub install; offline DOCX/XLSX/PPTX/PDF rendering; DOCX edit-save-reopen; XLSX/PPTX edit-save, PDF export/print and installed-ISO review remain pending",
   "distribution": {
     "channel": "Flathub stable",
     "remote_name": "flathub",
@@ -31,18 +31,51 @@
     }
   },
   "upstream_permissions": {
-    "shared": ["ipc", "network"],
-    "sockets": ["x11", "wayland", "pulseaudio"],
-    "devices": ["dri"],
-    "filesystems": ["host", "~/.local/share/gtk-3.0", "/tmp", "xdg-run/gvfs", "xdg-run/gvfsd"],
-    "talk_names": ["org.gtk.vfs.*"],
-    "environment": ["LC_ALL=C.UTF-8"]
+    "shared": [
+      "ipc",
+      "network"
+    ],
+    "sockets": [
+      "x11",
+      "wayland",
+      "pulseaudio"
+    ],
+    "devices": [
+      "dri"
+    ],
+    "filesystems": [
+      "host",
+      "~/.local/share/gtk-3.0",
+      "/tmp",
+      "xdg-run/gvfs",
+      "xdg-run/gvfsd"
+    ],
+    "talk_names": [
+      "org.gtk.vfs.*"
+    ],
+    "environment": [
+      "LC_ALL=C.UTF-8"
+    ]
   },
   "review": {
     "host_filesystem_access": "broad; disclose before installation",
-    "network_access": "enabled by upstream manifest; offline rendering must be tested with network namespace disabled",
+    "network_access": "enabled by upstream manifest; offline rendering was verified with the app in a network namespace without networking",
     "automatic_updates": "managed by Flatpak/Flathub after user installation",
     "localzet_permission_overrides": false,
     "redistribution": "The Flatpak payload is not included in the Localzet ISO; the user installs it from the signed Flathub remote after explicit consent."
+  },
+  "last_verified": {
+    "date": "2026-11-30",
+    "workflow_run": 46329611125,
+    "artifact_sha256": "8683939016b2eb2af4bc60b3ef2a084a7ec58195b7d6b15a3f430d7ae7b4f6c1",
+    "scope": "Signed Flathub OSTree install; offline DOCX/XLSX/PPTX/PDF visible-content render; DOCX edit/save/reopen",
+    "not_verified": [
+      "XLSX edit/save/reopen",
+      "PPTX edit/save/reopen",
+      "PDF export",
+      "printing",
+      "installed candidate ISO",
+      "physical GPU"
+    ]
   }
 }
