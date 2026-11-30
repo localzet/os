@@ -279,18 +279,16 @@ PY
         sleep 3
         import -window root "$out/pdf-print-dialog.png" || exit 1
         tesseract "$out/pdf-print-dialog.png" stdout -l eng+rus --psm 6 2>/dev/null > "$out/pdf-print-dialog-ocr.txt"
-        grep -Eiq 'print|печать' "$out/pdf-print-dialog-ocr.txt" || {
+        grep -Eiq 'print' "$out/pdf-print-dialog-ocr.txt" &&
+            grep -Eiq 'printer' "$out/pdf-print-dialog-ocr.txt" &&
+            grep -Eiq 'print range|all pages' "$out/pdf-print-dialog-ocr.txt" &&
+            grep -Eiq 'close' "$out/pdf-print-dialog-ocr.txt" || {
             xwininfo -root -tree > "$out/pdf-print-window-tree.txt" 2>&1 || true
-            echo "FAIL: ONLYOFFICE PDF print interface did not appear" >&2
+            echo "FAIL: ONLYOFFICE PDF print view did not expose printer, range and close controls" >&2
             cat "$out/pdf-print-dialog-ocr.txt" >&2
             exit 1
         }
-        grep -Eiq 'cancel|отмена|save as pdf|save to pdf' "$out/pdf-print-dialog-ocr.txt" || {
-            echo "FAIL: PDF print dialog has no visible cancel or PDF destination control" >&2
-            cat "$out/pdf-print-dialog-ocr.txt" >&2
-            exit 1
-        }
-        echo "PASS: PDF print dialog opened and exposed a safe cancel/PDF destination"
+        echo "PASS: PDF print view opened; CI has no printer, so physical print output remains untested"
         xdotool key --clearmodifiers Escape
         sleep 1
     fi
