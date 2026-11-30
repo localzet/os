@@ -136,17 +136,17 @@ def create_application():
         def set_disk_options(self, plans):
             self._setting_disk_model = True
             self.plans = list(plans)
-            options = [
+            options = ["— выберите SSD вручную —"] + [
                 f'{plan["target"]["model"] or "SSD"} · '
                 f'{plan["target"]["size_bytes"] / 1024**3:.1f} GiB · '
                 f'{plan["selected_identity"]}'
                 for plan in self.plans
             ]
             self.disk_select.set_model(Gtk.StringList.new(options))
-            # Gtk.DropDown selects the first item when a model is assigned.
-            # Explicitly clear that implicit selection before enabling input.
-            self.disk_select.set_selected(Gtk.INVALID_LIST_POSITION)
-            self.disk_select.set_sensitive(bool(options))
+            # Index 0 is a non-target placeholder. Gtk.DropDown must never
+            # select a real disk merely because it is the first model item.
+            self.disk_select.set_selected(0)
+            self.disk_select.set_sensitive(bool(self.plans))
             self._setting_disk_model = False
             self.plan = None
             self.disk_info.set_title("Накопитель не выбран")
@@ -157,7 +157,7 @@ def create_application():
             if self._setting_disk_model or self.running:
                 return
             selected = self.disk_select.get_selected()
-            if selected == Gtk.INVALID_LIST_POSITION or selected >= len(self.plans):
+            if selected == Gtk.INVALID_LIST_POSITION or selected == 0 or selected > len(self.plans):
                 self.plan = None
                 self.disk_info.set_title("Накопитель не выбран")
                 self.disk_info.set_subtitle("")
@@ -165,7 +165,7 @@ def create_application():
                 self.status.set_label("Выберите целевой SSD вручную. Ничего не выбрано.")
                 self.update()
                 return
-            self.plan = self.plans[selected]
+            self.plan = self.plans[selected - 1]
             target = self.plan["target"]
             self.disk_info.set_title(target["model"] or "SSD")
             self.disk_info.set_subtitle(
