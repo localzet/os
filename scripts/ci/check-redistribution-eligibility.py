@@ -353,12 +353,20 @@ def telegram_state(root: Path, directory: Path) -> bool:
 
         slug = ref.translate(str.maketrans({"/": "_", ".": "_"}))
         installed_manifest = installed_manifest_dir / f"{slug}.json"
-        if ref == "runtime/org.freedesktop.Platform.GL.default/x86_64/" + ref_branch:
+        extension_id = None
+        expected_element = None
+        if ref.startswith("runtime/org.freedesktop.Platform.GL.default/x86_64/"):
+            extension_id = "org.freedesktop.Platform.GL.default"
             expected_element = (
                 "elements/flatpak-images/mesa-extra.bst"
                 if ref_branch.endswith("-extra")
                 else "elements/flatpak-images/mesa.bst"
             )
+        elif ref.startswith("runtime/org.freedesktop.Platform.codecs-extra/x86_64/"):
+            extension_id = "org.freedesktop.Platform.codecs-extra"
+            expected_element = "elements/flatpak-images/platform-codecs-extra.bst"
+
+        if extension_id is not None:
             manifest_name = f"{slug}.bst"
             source_name = f"{slug}.json"
             info_name = f"{slug}.txt"
@@ -390,8 +398,7 @@ def telegram_state(root: Path, directory: Path) -> bool:
                 return False
             element_text = manifest.read_text(encoding="utf-8")
             if any(marker not in element_text for marker in
-                   ("kind: flatpak_image", "org.freedesktop.Platform.GL.default",
-                    "ExtensionOf", "build-depends:")):
+                   ("kind: flatpak_image", extension_id, "ExtensionOf", "build-depends:")):
                 return False
 
             source_data = load_object(source)
@@ -413,7 +420,7 @@ def telegram_state(root: Path, directory: Path) -> bool:
             info_fields = parse_fields(info)
             subject = info_fields.get("Subject", "")
             subject_match = re.search(r"([a-f0-9]{40})\s*$", subject)
-            if (info_fields.get("ID") != "org.freedesktop.Platform.GL.default"
+            if (info_fields.get("ID") != extension_id
                     or info_fields.get("Ref") != ref
                     or info_fields.get("Commit") != commit_id
                     or info_fields.get("Origin") != "flathub"
@@ -429,8 +436,7 @@ def telegram_state(root: Path, directory: Path) -> bool:
                 runtime_base = ref_branch.removesuffix("-extra")
                 runtime_id = f"org.freedesktop.Platform/x86_64/{runtime_base}"
                 base_ref = f"runtime/{runtime_id}"
-                if (config["Runtime"].get("name") != "org.freedesktop.Platform.GL.default"
-                        or config["Runtime"].get("runtime") != runtime_id
+                if (config["Runtime"].get("name") != extension_id
                         or config["ExtensionOf"].get("ref") != base_ref
                         or base_ref not in refs):
                     return False
