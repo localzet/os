@@ -129,6 +129,7 @@ grep -Fqx "$(printf 'app/%s/x86_64/stable\t%s\tflathub' "$app" "$commit")" "$rec
 grep -Fqx "$(printf 'runtime/%s' "$runtime")" <(cut -f1 "$receipt/refs.tsv")
 flatpak info --system --show-permissions "$app" > "$receipt/permissions.txt"
 flatpak info --system "$app" > "$receipt/app-info.txt"
+printf '%s\n' "$commit" > "$receipt/app-commit"
 cat "$receipt/refs.tsv"
 echo "Recorded $(($(wc -l < "$receipt/provenance.tsv") - 1)) signed Flatpak refs with source manifests and license inventories"
 du -sh "$root/var/lib/flatpak"
