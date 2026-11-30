@@ -3,6 +3,10 @@ from __future__ import annotations
 import json
 from unittest.mock import patch
 
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk
+
 from localzet.installer import app
 
 
@@ -41,10 +45,14 @@ def main():
         wizard = app.create_application()
         assert wizard.register(None)
         wizard.activate()
-        assert wizard.plan["selected_identity"] == "serial:FIXTURE-SSD"
+        assert wizard.plan is None
+        assert wizard.disk_select.get_selected() == 0
         assert not wizard.install.get_sensitive()
         wizard.start()
         spawn.assert_not_called()
+        wizard.disk_select.set_selected(1)
+        assert wizard.plan["selected_identity"] == "serial:FIXTURE-SSD"
+        assert not wizard.install.get_sensitive()
         wizard.username.set_text("tester")
         wizard.password.set_text("fixture-password")
         wizard.repeat.set_text("wrong-password")
@@ -77,12 +85,16 @@ def main():
         assert wizard.running
         fake.callback(fake, None)
         assert not wizard.running and wizard.plan is None
+        assert wizard.disk_select.get_selected() == 0
         assert not wizard.install.get_sensitive()
         assert wizard.refresh_button.get_sensitive()
         assert not wizard.backup.get_active()
         assert wizard.confirm.get_text() == ""
         # A failed spawn also discards the reviewed plan and unlocks the form.
         wizard.refresh()
+        assert wizard.plan is None
+        assert wizard.disk_select.get_selected() == 0
+        wizard.disk_select.set_selected(1)
         wizard.password.set_text("fixture-password")
         wizard.repeat.set_text("fixture-password")
         wizard.confirm.set_text("INSTALL serial:FIXTURE-SSD")
@@ -99,6 +111,7 @@ def main():
             name="nvme1n1", path="/dev/nvme1n1", serial="OTHER"))
         wizard.refresh()
         assert wizard.plan is None
+        assert wizard.disk_select.get_selected() == 0
         assert not wizard.install.get_sensitive()
         wizard.window.destroy()
         wizard.quit()

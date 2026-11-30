@@ -33,6 +33,8 @@ def create_application():
             super().__init__(application_id="com.localzet.Installer",
                              flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
             self.plan = None
+            self.plans = []
+            self._setting_disk_model = False
             self.running = False
             self.window = None
 
@@ -78,6 +80,15 @@ def create_application():
             refresh.connect("clicked", self.refresh)
             page.append(self.disk_group)
             page.append(refresh)
+            select_hint = Gtk.Label(
+                label="Выберите целевой SSD вручную. По умолчанию накопитель не выбран.",
+                wrap=True, xalign=0)
+            page.append(select_hint)
+            self.disk_select = Gtk.DropDown()
+            self.disk_select.set_hexpand(True)
+            self.disk_select.set_model(Gtk.StringList.new([]))
+            self.disk_select.connect("notify::selected", self.select_target)
+            page.append(self.disk_select)
             self.diagnostics = Gtk.Label(wrap=True, selectable=True, xalign=0)
             self.diagnostics.add_css_class("dim-label")
             page.append(self.diagnostics)
@@ -122,10 +133,52 @@ def create_application():
             self.refresh()
             self.window.present()
 
+        def set_disk_options(self, plans):
+            self._setting_disk_model = True
+            self.plans = list(plans)
+            options = ["— выберите SSD вручную —"] + [
+                f'{plan["target"]["model"] or "SSD"} · '
+                f'{plan["target"]["size_bytes"] / 1024**3:.1f} GiB · '
+                f'{plan["selected_identity"]}'
+                for plan in self.plans
+            ]
+            self.disk_select.set_model(Gtk.StringList.new(options))
+            # Index 0 is a non-target placeholder. Gtk.DropDown must never
+            # select a real disk merely because it is the first model item.
+            self.disk_select.set_selected(0)
+            self.disk_select.set_sensitive(bool(self.plans))
+            self._setting_disk_model = False
+            self.plan = None
+            self.disk_info.set_title("Накопитель не выбран")
+            self.disk_info.set_subtitle("")
+            self.phrase.set_label("")
+
+        def select_target(self, *_):
+            if self._setting_disk_model or self.running:
+                return
+            selected = self.disk_select.get_selected()
+            if selected == Gtk.INVALID_LIST_POSITION or selected == 0 or selected > len(self.plans):
+                self.plan = None
+                self.disk_info.set_title("Накопитель не выбран")
+                self.disk_info.set_subtitle("")
+                self.phrase.set_label("")
+                self.status.set_label("Выберите целевой SSD вручную. Ничего не выбрано.")
+                self.update()
+                return
+            self.plan = self.plans[selected - 1]
+            target = self.plan["target"]
+            self.disk_info.set_title(target["model"] or "SSD")
+            self.disk_info.set_subtitle(
+                f'{self.plan["selected_identity"]} · '
+                f'{target["size_bytes"] / 1024**3:.1f} GiB · {target["path"]}')
+            self.phrase.set_label(confirmation_for(self.plan))
+            self.status.set_label("Проверьте модель и идентификатор SSD, затем подтвердите резервную копию.")
+            self.update()
+
         def refresh(self, *_):
             if self.running:
                 return
-            self.plan = None
+            self.set_disk_options([])
             self.confirm.set_text("")
             self.backup.set_active(False)
             self.diagnostics.set_label("")
@@ -149,15 +202,10 @@ def create_application():
                         errors.append(str(error))
                 if len(plans) != 1:
                     raise ValueError(errors[0] if errors else "Не найден единственный подходящий пустой SSD.")
-                # Detection is not consent. The user must explicitly type the
-                # stable identity and acknowledge backups before proceeding.
-                self.plan = plans[0]
-                target = self.plan["target"]
-                self.disk_info.set_title(target["model"] or "SSD")
-                self.disk_info.set_subtitle(
-                    f'{self.plan["selected_identity"]} · {target["size_bytes"] / 1024**3:.1f} GiB · {target["path"]}')
-                self.phrase.set_label(confirmation_for(self.plan))
-                self.status.set_label("Введите данные учётной записи и подтвердите целевой диск.")
+                # The only eligible disk is shown, never selected implicitly.
+                # A user must make a separate selection before consent is valid.
+                self.set_disk_options(plans)
+                self.status.set_label("Выберите целевой SSD вручную. Автоматического выбора нет.")
             except Exception as error:
                 self.plan = None
                 self.disk_info.set_title("Установка недоступна")
@@ -204,7 +252,7 @@ def create_application():
             try:
                 self.running = True
                 self.install.set_sensitive(False)
-                for widget in (self.refresh_button, self.username, self.password,
+                for widget in (self.refresh_button, self.disk_select, self.username, self.password,
                                self.repeat, self.confirm, self.backup, self.automatic_hardware):
                     widget.set_sensitive(False)
                 self.spinner.start()
@@ -223,7 +271,7 @@ def create_application():
         def reset_review(self):
             # Require a fresh read-only review and clear consent on any
             # backend attempt, including an exception during launch.
-            self.plan = None
+            self.set_disk_options([])
             self.confirm.set_text("")
             self.backup.set_active(False)
             self.automatic_hardware.set_active(False)
@@ -233,6 +281,7 @@ def create_application():
             self.disk_info.set_title("Требуется повторная проверка SSD")
             self.disk_info.set_subtitle("")
             self.refresh_button.set_sensitive(True)
+            self.disk_select.set_sensitive(bool(self.plans))
             for widget in (self.username, self.password, self.repeat, self.confirm, self.backup, self.automatic_hardware):
                 widget.set_sensitive(True)
             self.update()
