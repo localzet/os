@@ -77,14 +77,25 @@ for kind in app runtime; do
             exit 2
         fi
         slug="$(printf '%s' "$ref" | tr '/.' '__')"
+        extension_id=""
+        element_path=""
+        case "$ref" in
+            runtime/org.freedesktop.Platform.GL.default/x86_64/*)
+                extension_id="org.freedesktop.Platform.GL.default"
+                branch="${ref##*/}"
+                case "$branch" in
+                    *-extra) element_path="elements/flatpak-images/mesa-extra.bst" ;;
+                    *) element_path="elements/flatpak-images/mesa.bst" ;;
+                esac
+                ;;
+            runtime/org.freedesktop.Platform.codecs-extra/x86_64/*)
+                extension_id="org.freedesktop.Platform.codecs-extra"
+                element_path="elements/flatpak-images/platform-codecs-extra.bst"
+                ;;
+        esac
         manifest=""
         manifest_sha=""
-        if [[ "$ref" == runtime/org.freedesktop.Platform.GL.default/x86_64/* ]]; then
-            branch="${ref##*/}"
-            case "$branch" in
-                *-extra) element_path="elements/flatpak-images/mesa-extra.bst" ;;
-                *) element_path="elements/flatpak-images/mesa.bst" ;;
-            esac
+        if [[ -n "$extension_id" ]]; then
             subject="$(awk -F: '$1 ~ /^[[:space:]]*Subject[[:space:]]*$/ {sub(/^[[:space:]]*/, "", $2); print $2; exit}' <<< "$info")"
             if [[ ! "$subject" =~ ([a-f0-9]{40})$ ]]; then
                 printf 'Mesa extension has no pinned Freedesktop SDK source commit: %s\n' "$ref" >&2
@@ -109,7 +120,7 @@ PY
                 --max-time 45 "$api_base/repository/files/$encoded_element/raw?ref=$source_commit" \
                 -o "$manifest"
             grep -Fq 'kind: flatpak_image' "$manifest"
-            grep -Fq 'org.freedesktop.Platform.GL.default' "$manifest"
+            grep -Fq "$extension_id" "$manifest"
             grep -Fq 'ExtensionOf' "$manifest"
             grep -Fq 'build-depends:' "$manifest"
             manifest_sha="$(sha256sum "$manifest" | awk '{print $1}')"
