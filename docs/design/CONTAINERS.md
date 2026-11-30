@@ -234,8 +234,10 @@ Docker, Compose and VTE packages are verified in the rootfs, system daemon/socke
 and containerd are disabled, and no Docker group access is granted. The live
 workflow builds this candidate on the consolidated PR or by manual input and
 checks BIOS/UEFI boot; manual successful runs may upload a development ISO.
-Rootless setup, installed-system launch and full Complete external components
-remain acceptance gates. Do not label this a stable or complete release.
+Rootless setup and installed-system launch now pass in the exact Complete
+candidate QEMU run 46418730231. Physical-host variation, rootless remote
+contexts and full Complete external components remain acceptance gates. Do not
+label this a stable or complete release.
 
 ## NVIDIA GPU integration — stage 1
 
