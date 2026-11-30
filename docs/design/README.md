@@ -153,7 +153,7 @@ transparent and the stage-level backdrop owns the sole tint.
 
 The installed Complete image from run 46418730231 passed the former
 high-frequency/low-pass checks (0.085 / 0.184), but the direct broad-field
-contrast ratio recomputed from its actual QEMU screenshot is only 0.147. The
+contrast ratio recomputed from its actual QEMU screenshot is only 0.171. The
 old low-pass deviation was inflated by a footer separator; this is not accepted
 glass evidence. PR190 reduces the launcher tint to 0.62 (dock 0.68, panel 0.70)
 and requires the independent 0.18 broad-field ratio. Its exact-image installed
@@ -650,7 +650,7 @@ this correction is considered accepted.
 - The compositor-glass devkit test measured high-frequency detail ratio
   `0.027` and low-frequency color retention `0.238`. The installed image in
   run `46418730231` measured `0.085 / 0.184` on the former metrics but only
-  `0.147` direct broad-field retention, below the strengthened threshold.
+  `0.171` direct broad-field retention, below the strengthened threshold.
   PR190 lowers the tint and reruns the exact installed ISO gate; physical GPU
   performance, host variation and owner visual review remain open.
 - The original \`aurora-professional.png\` reference is not present in the
