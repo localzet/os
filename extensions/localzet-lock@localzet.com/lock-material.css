@@ -5,7 +5,15 @@
     spacing: 16px;
     color: #F4EEFF;
 }
-.unlock-dialog .unlock-dialog-clock-time {
+.unlock-dialog #lockDialogGroup {
+    background-color: #10091E;
+    background-image: url("file:///usr/share/backgrounds/localzet/executive-dusk.jpg");
+    background-repeat: no-repeat;
+    background-size: cover;
+    background-position: center;
+}
+
+.unlock-dialog-clock-time {
     font-size: 82pt;
     font-weight: 300;
     color: #F4EEFF;
