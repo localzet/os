@@ -78,6 +78,7 @@ export class LocalzetDock {
         this._connections = [
             [this._background, this._background.connect('changed', () => this._refreshMaterial())],
             [this._interface, this._interface.connect('changed::color-scheme', () => this._refreshMaterial())],
+            [this._interface, this._interface.connect('changed::enable-animations', () => this._scheduleMaterialRefresh())],
             [Main.sessionMode, Main.sessionMode.connect('updated', () => { this._scheduleMaterialRefresh(); this._schedule(); })],
             [global.workspace_manager, global.workspace_manager.connect('active-workspace-changed', () => { this._scheduleMaterialRefresh(); this._schedule(); })],
             [this._actor, this._actor.connect('notify::allocation', () => { this._refreshMaterial(); this._logAnchorBounds(); })],
