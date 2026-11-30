@@ -222,21 +222,35 @@ export class WallpaperGlass {
         }
         const effectActor = this._backdrop;
         const parent = effectActor.get_parent();
-        // window_group is unrotated while wallpaper glass is available. Use
-        // its transformed origin and scale instead of transform_stage_point(),
-        // which is only valid from inside Clutter's paint implementation.
+        // Meta.WindowGroup is a Clutter group and intentionally has a
+        // zero-sized allocation in Mutter 50. Its children still use the
+        // group's local coordinate space. Derive scale from the actor transform,
+        // never from transformed-size / allocation-size (0 / 0).
+        // Main.uiGroup is the identity stage container in this supported
+        // hierarchy; if Mutter changes that contract, fail closed to opacity.
         const [parentX, parentY] = parent.get_transformed_position();
-        const [parentWidth, parentHeight] = parent.get_transformed_size();
+        const [scaleX, scaleY] = parent.get_scale();
+        const [uiScaleX, uiScaleY] = Main.uiGroup.get_scale();
         const [localParentWidth, localParentHeight] = parent.get_size();
-        const scaleX = parentWidth / localParentWidth;
-        const scaleY = parentHeight / localParentHeight;
-        if (![parentX, parentY, scaleX, scaleY].every(Number.isFinite) ||
+        const uiRotation = Math.abs(Main.uiGroup.rotation_angle_x) > 0.01 ||
+            Math.abs(Main.uiGroup.rotation_angle_y) > 0.01 ||
+            Math.abs(Main.uiGroup.rotation_angle_z) > 0.01;
+        if (![parentX, parentY, scaleX, scaleY, uiScaleX, uiScaleY].every(Number.isFinite) ||
             scaleX <= 0 || scaleY <= 0 ||
+            Math.abs(uiScaleX - 1) > 0.01 || Math.abs(uiScaleY - 1) > 0.01 ||
+            uiRotation ||
             Math.abs(parent.rotation_angle_x) > 0.01 ||
             Math.abs(parent.rotation_angle_y) > 0.01 ||
             Math.abs(parent.rotation_angle_z) > 0.01) {
             this._restore();
-            console.warn('Localzet Glass: opaque fallback ' + this._surface + ': unsupported backdrop transform ' + JSON.stringify({parentX, parentY, parentWidth, parentHeight, localParentWidth, localParentHeight, scaleX, scaleY, rotationX: parent.rotation_angle_x, rotationY: parent.rotation_angle_y, rotationZ: parent.rotation_angle_z}));
+            console.warn('Localzet Glass: opaque fallback ' + this._surface +
+                ': unsupported backdrop transform ' + JSON.stringify({
+                    parentX, parentY, scaleX, scaleY, uiScaleX, uiScaleY,
+                    localParentWidth, localParentHeight, uiRotation,
+                    rotationX: parent.rotation_angle_x,
+                    rotationY: parent.rotation_angle_y,
+                    rotationZ: parent.rotation_angle_z,
+                }));
             return;
         }
         const localX = (x - parentX) / scaleX;
