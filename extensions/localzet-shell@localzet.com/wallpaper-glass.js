@@ -236,7 +236,7 @@ export class WallpaperGlass {
             Math.abs(parent.rotation_angle_y) > 0.01 ||
             Math.abs(parent.rotation_angle_z) > 0.01) {
             this._restore();
-            console.warn('Localzet Glass: opaque fallback ' + this._surface + ': unsupported backdrop transform');
+            console.warn('Localzet Glass: opaque fallback ' + this._surface + ': unsupported backdrop transform ' + JSON.stringify({parentX, parentY, parentWidth, parentHeight, localParentWidth, localParentHeight, scaleX, scaleY, rotationX: parent.rotation_angle_x, rotationY: parent.rotation_angle_y, rotationZ: parent.rotation_angle_z}));
             return;
         }
         const localX = (x - parentX) / scaleX;
