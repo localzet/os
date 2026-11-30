@@ -928,7 +928,11 @@ def create_application():
             header.pack_end(validate)
             toolbar.set_content(box)
             dialog.set_child(toolbar)
-            state = {"closed": False, "revision": 0, "validated": None}
+            state = {"closed": False, "revision": 0, "validated": None, "prompt": None}
+            # Nested Adwaita prompts are presented on this Adw.Dialog, not
+            # directly on the application window. Keep the active prompt
+            # reachable for deterministic accessibility/UI automation.
+            self._compose_state = state
             store = StudioStore()
             storage = Gtk.Box(spacing=6)
             saved = Gtk.DropDown.new_from_strings([])
@@ -1012,6 +1016,13 @@ def create_application():
                         details = Adw.AlertDialog(heading="Контейнеры проекта",
                             body="\n".join(f"{row.name} · {row.state} · {row.status}" for row in rows) or "Нет контейнеров.")
                         details.add_response("close", "Закрыть")
+                        details.set_close_response("close")
+                        details.set_default_response("close")
+                        state["prompt"] = details
+                        def details_response(*_args):
+                            if state["prompt"] is details:
+                                state["prompt"] = None
+                        details.connect("response", details_response)
                         details.present(dialog)
                     except (EngineError, OSError, ValueError) as error:
                         status.set_label(str(error))
@@ -1036,9 +1047,12 @@ def create_application():
                 prompt.add_response("confirm", "Выполнить")
                 prompt.set_default_response("cancel")
                 prompt.set_close_response("cancel")
+                state["prompt"] = prompt
                 if action == "down":
                     prompt.set_response_appearance("confirm", Adw.ResponseAppearance.DESTRUCTIVE)
                 def response(_, choice):
+                    if state["prompt"] is prompt:
+                        state["prompt"] = None
                     if choice != "confirm" or self.busy or state["closed"] or revision != state["revision"]:
                         return
                     self.busy = True
@@ -1080,6 +1094,9 @@ def create_application():
             editor.get_buffer().connect("changed", changed)
             def closed(*_):
                 state["closed"] = True
+                state["prompt"] = None
+                if getattr(self, "_compose_state", None) is state:
+                    self._compose_state = None
             dialog.connect("closed", closed)
             def check(*_):
                 if self.busy:
