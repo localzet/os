@@ -20,7 +20,9 @@ import tarfile
 import tempfile
 
 PROFILE = re.compile(r"[a-z][a-z0-9-]{0,63}")
-SCHEMA = 1
+SCHEMA = 2
+LEGACY_SCHEMA = 1
+MAX_OMITTED_DEVICE_LINKS = 64
 MAX_ENTRIES = 200_000
 MAX_FILE_BYTES = 50 * 1024**3
 MAX_TOTAL_BYTES = 200 * 1024**3
@@ -120,6 +122,14 @@ def _inside(prefix: Path, path: Path) -> bool:
         return False
 
 
+def _is_wine_serial_mapping(relative: str, target: str) -> bool:
+    match = re.fullmatch(r"dosdevices/com([1-9][0-9]{0,2})", relative)
+    if not match:
+        return False
+    port = int(match.group(1)) - 1
+    return port <= 255 and target == f"/dev/ttyS{port}"
+
+
 def _validate_link(prefix: Path, relative: str, target: str) -> None:
     _safe_relative(relative)
     if not isinstance(target, str) or not target or "\x00" in target or "\\" in target:
@@ -132,7 +142,7 @@ def _validate_link(prefix: Path, relative: str, target: str) -> None:
         raise ValueError(f"Wine prefix symlink {relative!r} -> {target!r} escapes the prefix directory")
     candidate = posixpath.normpath(posixpath.join(posixpath.dirname(relative), target))
     if candidate == ".." or candidate.startswith("../") or candidate.startswith("/"):
-        raise ValueError("Wine prefix symlink escapes the prefix directory")
+        raise ValueError(f"Wine prefix symlink {relative!r} -> {target!r} escapes the prefix directory")
     if not _inside(prefix, prefix / relative):
         raise ValueError("Wine prefix symlink escapes the prefix directory")
 
@@ -158,8 +168,9 @@ def _hash_file(path: Path, expected: os.stat_result) -> str:
     return digest.hexdigest()
 
 
-def _collect(prefix: Path) -> tuple[list[dict], int]:
+def _collect(prefix: Path) -> tuple[list[dict], int, list[dict]]:
     entries: list[dict] = []
+    omitted_device_links: list[dict] = []
     total = 0
     for current, dirnames, filenames in os.walk(prefix, topdown=True, followlinks=False):
         base = Path(current)
@@ -172,6 +183,9 @@ def _collect(prefix: Path) -> tuple[list[dict], int]:
             if stat.S_ISLNK(info.st_mode):
                 dirnames.remove(name)
                 target = os.readlink(path)
+                if _is_wine_serial_mapping(relative, target):
+                    omitted_device_links.append({"path": relative, "target": target})
+                    continue
                 _validate_link(prefix, relative, target)
                 entries.append({"path": relative, "type": "symlink", "mode": 0o777,
                                 "size": 0, "mtime": int(info.st_mtime), "target": target})
@@ -187,6 +201,9 @@ def _collect(prefix: Path) -> tuple[list[dict], int]:
             info = path.lstat()
             if stat.S_ISLNK(info.st_mode):
                 target = os.readlink(path)
+                if _is_wine_serial_mapping(relative, target):
+                    omitted_device_links.append({"path": relative, "target": target})
+                    continue
                 _validate_link(prefix, relative, target)
                 entries.append({"path": relative, "type": "symlink", "mode": 0o777,
                                 "size": 0, "mtime": int(info.st_mtime), "target": target})
@@ -202,8 +219,8 @@ def _collect(prefix: Path) -> tuple[list[dict], int]:
                                 "sha256": _hash_file(path, info)})
             else:
                 raise ValueError("Wine prefix contains a special filesystem object")
-        if len(entries) > MAX_ENTRIES:
-            raise ValueError("Wine prefix contains too many filesystem entries")
+        if len(entries) + len(omitted_device_links) > MAX_ENTRIES or len(omitted_device_links) > MAX_OMITTED_DEVICE_LINKS:
+            raise ValueError("Wine prefix contains too many filesystem entries or device mappings")
     paths = {entry["path"]: entry["type"] for entry in entries}
     for entry in entries:
         parent = PurePosixPath(entry["path"]).parent
@@ -214,7 +231,7 @@ def _collect(prefix: Path) -> tuple[list[dict], int]:
     for required in ("system.reg", "user.reg"):
         if paths.get(required) != "file":
             raise ValueError(f"Wine prefix is missing {required}")
-    return entries, total
+    return entries, total, omitted_device_links
 
 
 def _tar_info(name: str, entry: dict) -> tarfile.TarInfo:
@@ -253,7 +270,7 @@ def backup_prefix(data_home: Path, profile: str, destination: Path) -> dict:
     profile = _profile(profile)
     prefix = _prefix_path(data_home, profile)
     _validate_prefix(prefix)
-    entries, total = _collect(prefix)
+    entries, total, omitted_device_links = _collect(prefix)
     destination = Path(destination)
     if not destination.is_absolute():
         raise ValueError("Backup destination must be an absolute path")
@@ -273,6 +290,7 @@ def backup_prefix(data_home: Path, profile: str, destination: Path) -> dict:
                 "created_utc": datetime.now(timezone.utc).isoformat(),
                 "entries": entries,
                 "total_bytes": total,
+                "omitted_device_links": omitted_device_links,
             }
             encoded = json.dumps(manifest, ensure_ascii=False, sort_keys=True,
                                 separators=(",", ":")).encode("utf-8")
@@ -319,14 +337,25 @@ def backup_prefix(data_home: Path, profile: str, destination: Path) -> dict:
     except Exception:
         temporary.unlink(missing_ok=True)
         raise
-    return {"operation": "backup", "path": str(destination), "entries": len(entries), "bytes": total}
+    return {"operation": "backup", "path": str(destination), "entries": len(entries), "bytes": total,
+            "omitted_device_links": len(omitted_device_links)}
 
 
-def _validate_manifest(data: dict) -> tuple[dict[str, dict], int]:
-    if not isinstance(data, dict) or set(data) != {"schema", "profile", "created_utc", "entries", "total_bytes"}:
+def _validate_manifest(data: dict) -> tuple[dict[str, dict], int, list[dict]]:
+    legacy_keys = {"schema", "profile", "created_utc", "entries", "total_bytes"}
+    current_keys = legacy_keys | {"omitted_device_links"}
+    if not isinstance(data, dict):
         raise ValueError("Wine backup manifest has an invalid shape")
-    if data["schema"] != SCHEMA:
-        raise ValueError("Unsupported Wine backup schema")
+    schema = data.get("schema")
+    if (not isinstance(schema, int) or isinstance(schema, bool)
+            or (schema == LEGACY_SCHEMA and set(data) != legacy_keys)
+            or (schema == SCHEMA and set(data) != current_keys)
+            or schema not in (LEGACY_SCHEMA, SCHEMA)):
+        raise ValueError("Unsupported Wine backup schema or manifest shape")
+    omitted_device_links = [] if schema == LEGACY_SCHEMA else data["omitted_device_links"]
+    if (not isinstance(omitted_device_links, list)
+            or len(omitted_device_links) > MAX_OMITTED_DEVICE_LINKS):
+        raise ValueError("Wine backup omitted-device list is invalid")
     _profile(data["profile"])
     if not isinstance(data["created_utc"], str):
         raise ValueError("Wine backup timestamp is invalid")
@@ -366,6 +395,15 @@ def _validate_manifest(data: dict) -> tuple[dict[str, dict], int]:
             if size != 0 or not isinstance(entry["target"], str):
                 raise ValueError("Wine backup symlink metadata is invalid")
         expected[path] = entry
+    seen_omitted = set()
+    for omitted in omitted_device_links:
+        if not isinstance(omitted, dict) or set(omitted) != {"path", "target"}:
+            raise ValueError("Wine backup omitted-device entry has an invalid shape")
+        path = _safe_relative(omitted["path"])
+        if (path in expected or path in seen_omitted
+                or not _is_wine_serial_mapping(path, omitted["target"])):
+            raise ValueError("Wine backup contains an invalid omitted host-device mapping")
+        seen_omitted.add(path)
     if total > MAX_TOTAL_BYTES or data["total_bytes"] != total:
         raise ValueError("Wine backup total size does not match its manifest")
     for path in expected:
@@ -378,7 +416,7 @@ def _validate_manifest(data: dict) -> tuple[dict[str, dict], int]:
     for required in ("system.reg", "user.reg"):
         if expected.get(required, {}).get("type") != "file":
             raise ValueError(f"Wine backup is missing {required}")
-    return expected, total
+    return expected, total, omitted_device_links
 
 
 def restore_prefix(data_home: Path, archive_path: Path, profile: str) -> dict:
@@ -413,7 +451,7 @@ def restore_prefix(data_home: Path, archive_path: Path, profile: str) -> dict:
             if len(encoded) > MAX_MANIFEST_BYTES:
                 raise ValueError("Wine backup manifest exceeds the size limit")
             manifest = json.loads(encoded.decode("utf-8"))
-            expected, total = _validate_manifest(manifest)
+            expected, total, omitted_device_links = _validate_manifest(manifest)
             wanted_names = {"manifest.json"} | {"prefix/" + path for path in expected}
             if set(by_name) != wanted_names:
                 raise ValueError("Wine backup contains missing or unexpected archive members")
