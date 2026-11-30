@@ -372,7 +372,7 @@ class WallpaperGlassTests(unittest.TestCase):
         self.assertIn("changed::enable-animations", dock)
         self.assertIn("changed::enable-animations", panel)
         self.assertIn("panel opaque fallback reason=' + reason", panel)
-        self.assertIn("opaque fallback launcher reason=animations-disabled", wallpaper)
+        self.assertIn("console.log('Localzet Glass: opaque fallback ' + this._surface + ' reason=' + reason)", wallpaper)
         self.assertIn("enable-animations false", smoke)
         self.assertIn("enable-animations true", smoke)
         self.assertIn("launcher_glass_after > launcher_glass_before", smoke)
