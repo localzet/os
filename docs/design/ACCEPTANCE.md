@@ -20,14 +20,33 @@ readiness. See [physical-test rework](../PHYSICAL-TEST-REWORK.md).
 | NectarLink | Actual upstream tray menu, Android pairing, revoke/reconnect, real status and permission-aware actions. |
 | Release | Signed update/build provenance, redistribution review, boot/recovery/physical QA, owner review of fresh installed screenshots and feature matrix. |
 
+## Verified ONLYOFFICE Flathub smoke — 2026-11-30
+
+The disposable Ubuntu 26.04 CI run [46329611125](https://github.com/localzet/os/actions/runs/46329611125)
+installed org.onlyoffice.desktopeditors from the official Flathub stable
+remote with gpg-verify=true, checked the pinned manifest and AppStream
+identity/license, and confirmed that the installed OSTree commit matched the
+remote commit after installation. The app ran in a network namespace without
+network access and rendered visible document content from DOCX, XLSX, PPTX
+and PDF fixtures. A DOCX edit/save/reopen round-trip persisted the edited
+marker. The evidence artifact SHA-256 is
+8683939016b2eb2af4bc60b3ef2a084a7ec58195b7d6b15a3f430d7ae7b4f6c1.
+
+This is a partial runtime pass, not full office acceptance. XLSX/PPTX
+edit/save/reopen, PDF export, printing, file associations, physical GPU
+behavior and the exact installed candidate ISO remain unverified. The
+upstream manifest requests broad host filesystem and network access;
+the App Center must disclose both before consent. No permission override,
+sandbox-disabling flag or bundled ONLYOFFICE payload is used.
+
 ## Current distribution boundary
 
-- The native ONLYOFFICE DEB \`10.0.0-169\` remains engineering-only until
+- The native ONLYOFFICE DEB 10.0.0-169 remains engineering-only until
   its exact corresponding-source/build mapping, license/copyright notices and
   supported update channel are independently reviewed.
 - The UserNet Linux DEB remains engineering-only. Its pinned source build and
-  disposable installed-client smoke are verified, but the built \`FlClashCore\`
-  links \`github.com/rasky/go-lzo\` under GPL-2.0-only while UserNet is
+  disposable installed-client smoke are verified, but the built FlClashCore
+  links github.com/rasky/go-lzo under GPL-2.0-only while UserNet is
   GPL-3.0-only. Do not redistribute the combined binary without an explicit
   upstream exception or a GPL-3.0-compatible replacement. The remaining
   Flutter/Dart notices also require manual review; see
@@ -48,7 +67,7 @@ readiness. See [physical-test rework](../PHYSICAL-TEST-REWORK.md).
   imply that its binary is preinstalled or that the profile is install-ready.
 - The original approved PNG reference is still absent from the repository and
   available file library. Preserve its recorded SHA-256
-  \`0352fc93154997b1bb7e3510a797f2fc74a257477957b9a023ab6fe1261622af\`; do not
+  0352fc93154997b1bb7e3510a797f2fc74a257477957b9a023ab6fe1261622af; do not
   substitute a mockup or claim a development screenshot matches it.
 - Do not publish a stable release or public ISO while any required software,
   visual, redistribution or physical-acceptance gate remains open. A private
