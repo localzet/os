@@ -34,6 +34,7 @@ cat > "$work/Dockerfile" <<'EOF'
 FROM scratch
 COPY busybox /busybox
 COPY busybox /bin/sh
+COPY busybox /bin/busybox
 USER 65534:65534
 CMD ["/busybox", "sh", "-c", "echo localzet-rootless-ready; exec /busybox sleep 600"]
 EOF
@@ -128,6 +129,11 @@ volume = "localzet-rootless-ci"
 restored = "localzet-rootless-restored"
 image = next(row["ID"] for row in engine.resources("images")
              if row["Repository"] + ":" + row["Tag"] == "localzet-rootless-ci:fixture")
+helper_probe = engine._run(
+    "container", "run", "--rm", "--pull", "never", "--network", "none",
+    "--entrypoint", "/bin/busybox", image, "echo", "rootless-volume-helper-ready",
+).strip()
+assert helper_probe == "rootless-volume-helper-ready", helper_probe
 engine._run(
     "container", "run", "--rm", "--pull", "never", "--network", "none",
     "--read-only", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE",
