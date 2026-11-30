@@ -40,6 +40,8 @@ jobs:
           cp /bin/busybox "$RUNNER_TEMP/rootfs/bin/busybox"
           tar -C "$RUNNER_TEMP/rootfs" -cf "$RUNNER_TEMP/rootfs.tar" .
           docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" import "$RUNNER_TEMP/rootfs.tar" localzet-rootless-fixture:ci
+          docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" import --change 'CMD ["/bin/busybox","sleep","600"]' "$RUNNER_TEMP/rootfs.tar" localzet-rootless-compose:fixture
+          docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" inspect --format '{{json .Config.Cmd}}' localzet-rootless-compose:fixture | grep -Fx '["/bin/busybox","sleep","600"]'
           docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" run --rm --network none localzet-rootless-fixture:ci /bin/busybox echo ROOTLESS_OK | grep -Fx ROOTLESS_OK
           python3 -c 'from localzet.containers import Engine; assert Engine().inventory() == ()'
           python3 -c 'from localzet.rootless_docker import change; print(change("stop"))'
@@ -64,8 +66,7 @@ jobs:
           docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" info --format '{{json .SecurityOptions}}' | grep -F name=rootless
           # Reuse the already imported, local-only BusyBox image. No registry or
           # external network is involved in this GUI/Compose acceptance run.
-          docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" image tag localzet-rootless-fixture:ci localzet-rootless-ci:fixture
-          docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" run --detach --name localzet-rootless-ci --network none localzet-rootless-ci:fixture /bin/busybox sh -c 'trap "exit 0" TERM INT; echo localzet-rootless-ready; while :; do /bin/busybox sleep 1; done'
+          docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" run --detach --name localzet-rootless-ci --network none localzet-rootless-fixture:ci /bin/busybox sh -c 'trap "exit 0" TERM INT; echo localzet-rootless-ready; while :; do /bin/busybox sleep 1; done'
           sleep 1
           docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" stop localzet-rootless-ci
           docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" inspect --format '{{.State.Status}}' localzet-rootless-ci | grep -Fx exited
