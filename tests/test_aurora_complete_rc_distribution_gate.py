@@ -113,6 +113,8 @@ class AuroraCompleteRcDistributionGateTests(unittest.TestCase):
         self.assertIn("elements/flatpak-images/mesa.bst", GATE)
         self.assertIn("org.freedesktop.Platform.GL.default", GATE)
         self.assertIn("org.freedesktop.Platform.codecs-extra", GATE)
+        self.assertIn("masks.txt", GATE)
+        self.assertIn("patent-restricted Flatpak codec extensions", GATE)
         self.assertIn("elements/flatpak-images/platform-codecs-extra.bst", GATE)
 
     def test_cached_netbird_debs_require_source_license_and_update_review(self):
