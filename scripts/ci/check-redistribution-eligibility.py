@@ -167,10 +167,13 @@ def safe_root_file(root: Path, path: Path) -> bool:
     return resolved.is_relative_to(root) and resolved.is_file()
 
 
-def resolve_flatpak_payload_file(files_root: Path, path: Path) -> Path | None:
-    """Resolve symlinks with Flatpak's payload root as /, never the CI host root."""
+def resolve_flatpak_payload_file(files_root: Path, path: Path, kind: str) -> Path | None:
+    """Resolve absolute links against Flatpak's /app or /usr mount, never the CI host root."""
     try:
         if files_root.is_symlink() or not files_root.is_dir():
+            return None
+        mount_prefix = "/app" if kind == "app" else "/usr" if kind == "runtime" else None
+        if mount_prefix is None:
             return None
         root = files_root.resolve(strict=True)
         pending = list(path.relative_to(files_root).parts)
@@ -196,8 +199,10 @@ def resolve_flatpak_payload_file(files_root: Path, path: Path) -> Path | None:
                     return None
                 target_parts = list(Path(target).parts)
                 if os.path.isabs(target):
-                    if target_parts and target_parts[0] == os.sep:
-                        target_parts = target_parts[1:]
+                    if target != mount_prefix and not target.startswith(mount_prefix + "/"):
+                        return None
+                    target_relative = target[len(mount_prefix):].lstrip("/")
+                    target_parts = list(Path(target_relative).parts)
                     resolved_parts = []
                 pending = target_parts + pending
                 continue
@@ -215,7 +220,7 @@ def resolve_flatpak_payload_file(files_root: Path, path: Path) -> Path | None:
 
 
 def safe_license_target(files_root: Path, path: Path, entry_type: str,
-                        link_target: str) -> Path | None:
+                        link_target: str, kind: str) -> Path | None:
     """Verify exact link text and resolve its target inside this Flatpak ref."""
     try:
         if files_root.is_symlink() or not files_root.is_dir():
@@ -236,12 +241,12 @@ def safe_license_target(files_root: Path, path: Path, entry_type: str,
                 return None
         else:
             return None
-        return resolve_flatpak_payload_file(files_root, path)
+        return resolve_flatpak_payload_file(files_root, path, kind)
     except (OSError, RuntimeError, ValueError):
         return None
 
 
-def license_inventory(files_root: Path, license_root: Path) -> set[str] | None:
+def license_inventory(files_root: Path, license_root: Path, kind: str) -> set[str] | None:
     """Return all non-empty file and safe in-ref symlink paths; reject all other entries."""
     if license_root.is_symlink() or not license_root.is_dir():
         return None
@@ -270,7 +275,7 @@ def license_inventory(files_root: Path, license_root: Path) -> set[str] | None:
                 else:
                     entry_type = "file"
                     target = ""
-                if safe_license_target(files_root, path, entry_type, target) is None:
+                if safe_license_target(files_root, path, entry_type, target, kind) is None:
                     return None
                 entries.add(relative)
     except (OSError, RuntimeError, ValueError):
@@ -451,7 +456,7 @@ def telegram_state(root: Path, directory: Path) -> bool:
             / "files"
         )
         license_file = files_root / "share/licenses" / relative
-        resolved = safe_license_target(files_root, license_file, entry_type, target)
+        resolved = safe_license_target(files_root, license_file, entry_type, target, kind)
         if resolved is None or file_sha256(resolved) != digest:
             return False
         if relative in license_paths[ref]:
@@ -476,7 +481,7 @@ def telegram_state(root: Path, directory: Path) -> bool:
             / "files"
         )
         license_root = payload_root / "share/licenses"
-        actual_license_paths = license_inventory(payload_root, license_root)
+        actual_license_paths = license_inventory(payload_root, license_root, kind)
         if actual_license_paths is None or actual_license_paths != license_paths[ref]:
             return False
 
