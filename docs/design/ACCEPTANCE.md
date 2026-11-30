@@ -78,3 +78,16 @@ The Flatpak payload remains outside the Localzet ISO.
 
 Keep each milestone truthful and separately testable. Do not ship an alpha with
 placeholder features enabled by default.
+
+
+Containers evidence update (2026-11-30): installed Complete candidate
+`f70be6781816496d226ff434d392f69ff7f17264` passed QEMU rootless-service,
+real inventory, offline container and native Wayland GTK acceptance in run
+`46418730231`. Rootful and rootless integration, rootless Compose lifecycle,
+rootless volume backup/restore with no-overwrite, logs/metrics and GTK pointer
+confirmation passed in run `46453777402`. The rootful job also exercises
+authorized SSH/TLS remote endpoints. This is not Docker Desktop/Portainer
+parity or physical-hardware certification; rootless remote contexts,
+installed-image Compose/volume administration, host variation and final
+accessibility review remain open. The system daemon stays disabled and
+Containers remains opt-in.
