@@ -89,8 +89,12 @@ jobs:
           archive = data_home / "msi-fixture.tar.gz"
           saved = backup_prefix(data_home, "msi-fixture", archive)
           assert saved["operation"] == "backup" and archive.is_file()
+          assert saved["omitted_device_links"] >= 1
+          assert len(list((source / "dosdevices").glob("com*"))) == saved["omitted_device_links"]
           restored = restore_prefix(data_home, archive, "msi-fixture-restored")
           target = Path(restored["path"])
+          assert restored["omitted_device_links"] == saved["omitted_device_links"]
+          assert list((target / "dosdevices").glob("com*")) == []
           for name in ("system.reg", "user.reg"):
               assert (target / name).read_bytes() == (source / name).read_bytes()
           for drive, link in (("c:", "../drive_c"), ("z:", "/")):
