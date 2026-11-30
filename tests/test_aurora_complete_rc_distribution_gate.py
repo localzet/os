@@ -115,7 +115,7 @@ class AuroraCompleteRcDistributionGateTests(unittest.TestCase):
         self.assertIn("org.freedesktop.Platform.codecs-extra", GATE)
         self.assertIn("masks.txt", GATE)
         self.assertIn("patent-restricted Flatpak codec extensions", GATE)
-        self.assertIn("elements/flatpak-images/platform-codecs-extra.bst", GATE)
+        self.assertIn("runtime/org.freedesktop.Platform.codecs-extra/x86_64/*-extra", GATE)
 
     def test_cached_netbird_debs_require_source_license_and_update_review(self):
         self.assertIn("--netbird config/upstream/netbird.json", WORKFLOW)
