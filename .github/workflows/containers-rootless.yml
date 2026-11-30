@@ -70,12 +70,13 @@ jobs:
           docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" stop localzet-rootless-ci
           docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" inspect --format '{{.State.Status}}' localzet-rootless-ci | grep -Fx exited
           docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" logs localzet-rootless-ci | grep -Fx localzet-rootless-ready
+          gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'
           mkdir -p out/containers-rootless-gtk
           xvfb-run -a -s "-screen 0 1280x800x24" env \
             XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
             DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" \
-            PYTHONPATH="$PYTHONPATH" GDK_BACKEND=x11 GSK_RENDERER=cairo \
-            GSETTINGS_BACKEND=memory GTK_A11Y=none NO_AT_BRIDGE=1 \
+            XDG_CURRENT_DESKTOP=GNOME PYTHONPATH="$PYTHONPATH" \
+            GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none NO_AT_BRIDGE=1 \
             python3 scripts/ci/containers-rootless-gtk.py out/containers-rootless-gtk
           python3 -c 'from localzet.containers import Engine; e=Engine(); assert {row.name for row in e.inventory()} == {"localzet-rootless-ci"}; print("PASS: Compose down left only the original fixture")'
       - name: Diagnostics and cleanup
