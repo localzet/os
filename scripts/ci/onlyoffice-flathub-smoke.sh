@@ -67,16 +67,8 @@ python3 "$repo/scripts/ci/office-flatpak-docx-fixture.py" "$work/documents/Local
 python3 "$repo/scripts/ci/office-formats-fixture.py" "$work/documents"
 
 normalize() {
-    python3 - "$1" "$2" <<'PY'
-from pathlib import Path
-import re
-import sys
-text = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
-normalize = lambda value: re.sub(r"[^A-Z0-9]", "", value.upper())
-if normalize(sys.argv[2]) not in normalize(text):
-    raise SystemExit(f"FAIL: rendered text not found: {sys.argv[2]}")
-print(f"PASS: OCR found {sys.argv[2]}")
-PY
+    # Use the same Cyrillic/Latin-confusable normalization as the render gate.
+    ocr_has_marker "$1" "$2"
 }
 
 ocr_has_marker() {
