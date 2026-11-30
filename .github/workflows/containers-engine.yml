@@ -49,7 +49,8 @@ jobs:
             test -n "$script" && test -f "$script"
             echo "$(dirname "$script")" >> "$GITHUB_PATH"
           fi
-          dpkg-query -W docker.io docker-compose-v2 rootlesskit uidmap\n          docker compose version
+          dpkg-query -W docker.io docker-compose-v2 rootlesskit uidmap
+          docker compose version
           test -x /usr/bin/docker
           sudo loginctl enable-linger "$(id -un)"
           sudo systemctl start "user@$(id -u).service"
