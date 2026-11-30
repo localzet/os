@@ -255,6 +255,29 @@ def telegram_state(root: Path, directory: Path) -> bool:
     if set(refs) != set(provenance):
         return False
 
+    required_masks = {
+        "runtime/org.freedesktop.Platform.GL.default/x86_64/*-extra",
+        "runtime/org.freedesktop.Platform.codecs-extra/x86_64/*-extra",
+    }
+    try:
+        masks = {
+            line.strip()
+            for line in (directory / "masks.txt").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        }
+    except (OSError, UnicodeError):
+        return False
+    if not required_masks.issubset(masks):
+        return False
+    if any(
+        ref.endswith("-extra") and ref.startswith((
+            "runtime/org.freedesktop.Platform.GL.default/",
+            "runtime/org.freedesktop.Platform.codecs-extra/",
+        ))
+        for ref in refs
+    ):
+        return False
+
     app_ref = "app/org.telegram.desktop/x86_64/stable"
     runtime_ref = "runtime/" + runtime
     if (fields.get("ID") != "org.telegram.desktop"
@@ -270,7 +293,7 @@ def telegram_state(root: Path, directory: Path) -> bool:
 
     installed_review = root / "usr/share/localzet/telegram-review"
     desktop = root / "var/lib/flatpak/exports/share/applications/org.telegram.desktop.desktop"
-    receipt_names = ("app-commit", "app-info.txt", "permissions.txt", "refs.tsv",
+    receipt_names = ("app-commit", "app-info.txt", "permissions.txt", "masks.txt", "refs.tsv",
                      "provenance.tsv", "licenses.tsv")
     for name in receipt_names:
         source = directory / name
@@ -512,7 +535,7 @@ def evaluate(root: Path, inventory: dict, office: dict, usernet: dict,
         )
     if not telegram_allowed:
         blockers.append(
-            "Telegram app/runtime Flathub commits, embedded rebuild manifests, declared licenses, or installed license-file hashes are missing."
+            "Telegram Flathub source/license receipts are incomplete, or patent-restricted Flatpak codec extensions were not masked and excluded."
         )
 
     return {
