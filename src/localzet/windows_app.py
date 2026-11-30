@@ -172,10 +172,9 @@ def main() -> int:
             archive_actions.append(self.restore_button)
             page.append(archive_actions)
             archive_warning = Gtk.Label(
-                label="Архив включает данные приложений и может содержать пароли и токены. "
-                      "Он не зашифрован и не подписан: храните его локально и не загружайте в облако. "
-                      "Перед копированием закройте Windows-приложения. "
-                      "Привязки COM к устройствам /dev/ttyS* не входят в архив и на новом компьютере настраиваются отдельно.",
+                label="Архив без шифрования и подписи; в нём могут быть пароли и токены. "
+                      "Храните локально, закройте приложения перед копированием. "
+                      "COM-порты не сохраняются.",
                 wrap=True, xalign=0)
             archive_warning.add_css_class("warning")
             page.append(archive_warning)
@@ -252,6 +251,7 @@ def main() -> int:
 
         def update(self):
             self.launch.set_sensitive(False)
+            self.launch.remove_css_class("suggested-action")
             self.save_button.set_sensitive(False)
             self.backup_button.set_sensitive(False)
             self.restore_button.set_sensitive(False)
@@ -283,8 +283,11 @@ def main() -> int:
                 architecture = {"x86": "32-бит (x86)", "x86-64": "64-бит (x86-64)",
                                 "msi-unknown": "MSI, архитектура не определена"}[plan["architecture"]]
                 self.status.set_label(f"Профиль: {plan['profile']} · {architecture} · совместимость не проверена")
-                self.launch.set_sensitive(self.trusted.get_active())
-                if plan["architecture"] != "msi-unknown" and self.trusted.get_active():
+                launch_ready = self.trusted.get_active()
+                self.launch.set_sensitive(launch_ready)
+                if launch_ready:
+                    self.launch.add_css_class("suggested-action")
+                if plan["architecture"] != "msi-unknown" and launch_ready:
                     try:
                         windows_shortcuts.clean_title(self.name.get_text())
                         self.save_button.set_sensitive(True)
