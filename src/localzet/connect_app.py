@@ -97,18 +97,26 @@ def main() -> int:
                 self.version.set_label("Оригинальный клиент установлен.")
                 self.status.set_label("Сопряжение, функции и разрешения остаются под управлением NectarLink.")
                 self.action.set_label("Открыть NectarLink")
+                self.action.set_visible(True)
                 self.action.set_sensitive(not self.running)
                 return
             try:
                 with LOCK.open("rb") as stream:
                     version = tomllib.load(stream)["version"]
-                self.version.set_label(f"Официальный пакет {version}; SHA-256 проверяется перед установкой.")
             except (OSError, ValueError, KeyError):
-                self.version.set_label("Закреплённый пакет недоступен.")
+                self.version.set_label("Пакет NectarLink не включён в этот образ.")
+                self.status.set_label(
+                    "Получите официальный клиент у разработчика. Localzet OS не скачивает и не "
+                    "устанавливает его автоматически."
+                )
+                self.action.set_label("Пакет недоступен")
                 self.action.set_sensitive(False)
+                self.action.set_visible(False)
                 return
+            self.version.set_label(f"Официальный пакет {version}; SHA-256 проверяется перед установкой.")
             live = "boot=casper" in Path("/proc/cmdline").read_text().split()
             self.action.set_label("Установить NectarLink")
+            self.action.set_visible(True)
             self.status.set_label(
                 "Сначала установите Localzet OS на SSD." if live else
                 "Пакет будет загружен с GitHub upstream. Потребуется подтверждение администратора."
