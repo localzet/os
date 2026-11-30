@@ -123,6 +123,7 @@ class RedistributionGateTests(unittest.TestCase):
         desktop.parent.mkdir(parents=True)
         desktop.write_text("[Desktop Entry]\nName=Telegram\n", encoding="utf-8")
         self.add_gl_extension_fixture()
+        self.add_codecs_extra_fixture()
 
 
     def add_gl_extension_fixture(self):
@@ -230,6 +231,84 @@ class RedistributionGateTests(unittest.TestCase):
         with (self.telegram / "licenses.tsv").open("a", encoding="utf-8") as stream:
             stream.write(f"{base_ref}\tCOPYING\t{base_license_sha}\n")
             stream.write(f"{gl_ref}\tCOPYING\t{gl_license_sha}\n")
+        for name in ("refs.tsv", "provenance.tsv", "licenses.tsv"):
+            (installed_review / name).write_bytes((self.telegram / name).read_bytes())
+
+    def add_codecs_extra_fixture(self):
+        ref = "runtime/org.freedesktop.Platform.codecs-extra/x86_64/26.08-extra"
+        commit = "1" * 64
+        source_commit = "2" * 40
+        slug = ref.translate(str.maketrans({"/": "_", ".": "_"}))
+        element = (
+            "# SPDX-License-Identifier: MIT\n"
+            "kind: flatpak_image\n"
+            "build-depends:\n"
+            "  - elements/extensions/codecs-extra/ffmpeg.bst\n"
+            "metadata:\n"
+            "  Runtime:\n"
+            "    name: org.freedesktop.Platform.codecs-extra\n"
+            "  ExtensionOf:\n"
+            "    ref: runtime/org.freedesktop.Platform/x86_64/26.08\n"
+        )
+        element_bytes = element.encode("utf-8")
+        element_sha = hashlib.sha256(element_bytes).hexdigest()
+        source_data = {
+            "schema": "localzet.flatpak.buildstream.v1",
+            "gitlab_commit_verified": True,
+            "ref": ref,
+            "ostree_commit": commit,
+            "origin": "flathub",
+            "version": "26.08-extra",
+            "license": "LGPL-2.1",
+            "source_repository": "https://gitlab.com/freedesktop-sdk/freedesktop-sdk",
+            "source_commit": source_commit,
+            "element": "elements/flatpak-images/platform-codecs-extra.bst",
+            "element_sha256": element_sha,
+        }
+        source_bytes = (json.dumps(source_data, sort_keys=True, indent=2) + "\n").encode("utf-8")
+        info_text = (
+            "Codecs Extra Extension - Patent-restricted codecs\n"
+            "ID: org.freedesktop.Platform.codecs-extra\n"
+            f"Ref: {ref}\n"
+            "License: LGPL-2.1\n"
+            "Origin: flathub\n"
+            f"Commit: {commit}\n"
+            f"Subject: {source_commit}\n"
+        )
+        metadata_text = (
+            "[Runtime]\n"
+            "name = org.freedesktop.Platform.codecs-extra\n\n"
+            "[ExtensionOf]\n"
+            "ref = runtime/org.freedesktop.Platform/x86_64/26.08\n"
+        )
+        installed_review = self.root / "usr/share/localzet/telegram-review"
+        (self.telegram / "manifests" / f"{slug}.bst").write_bytes(element_bytes)
+        (installed_review / "manifests" / f"{slug}.bst").write_bytes(element_bytes)
+        (self.telegram / "sources" / f"{slug}.json").write_bytes(source_bytes)
+        (installed_review / "sources" / f"{slug}.json").write_bytes(source_bytes)
+        (self.telegram / "infos" / f"{slug}.txt").write_text(info_text, encoding="utf-8")
+        (installed_review / "infos" / f"{slug}.txt").write_text(info_text, encoding="utf-8")
+        (self.telegram / "metadata" / f"{slug}.ini").write_text(metadata_text, encoding="utf-8")
+        (installed_review / "metadata" / f"{slug}.ini").write_text(metadata_text, encoding="utf-8")
+
+        payload_root = (
+            self.root / "var/lib/flatpak/runtime/org.freedesktop.Platform.codecs-extra/x86_64/26.08-extra"
+            / commit / "files"
+        )
+        license_root = payload_root / "share/licenses"
+        license_root.mkdir(parents=True)
+        license_bytes = b"Freedesktop codecs-extra LGPL-2.1 fixture\\n"
+        (license_root / "COPYING").write_bytes(license_bytes)
+        self.telegram_payloads[ref] = payload_root
+        license_sha = hashlib.sha256(license_bytes).hexdigest()
+        with (self.telegram / "refs.tsv").open("a", encoding="utf-8") as stream:
+            stream.write(f"{ref}\\t{commit}\\tflathub\\n")
+        with (self.telegram / "provenance.tsv").open("a", encoding="utf-8") as stream:
+            stream.write(
+                f"{ref}\\t{commit}\\tflathub\\t26.08-extra\\tLGPL-2.1\\t{element_sha}\\t1\\n"
+            )
+        with (self.telegram / "licenses.tsv").open("a", encoding="utf-8") as stream:
+            stream.write(f"{ref}\\tCOPYING\\t{license_sha}\\n")
         for name in ("refs.tsv", "provenance.tsv", "licenses.tsv"):
             (installed_review / name).write_bytes((self.telegram / name).read_bytes())
 
@@ -369,6 +448,43 @@ class RedistributionGateTests(unittest.TestCase):
     def test_telegram_payload_manifest_must_match_reviewed_source(self):
         payload = self.telegram_payloads["runtime/org.freedesktop.Platform/x86_64/24.08"]
         (payload / "manifest.json").write_text("{}", encoding="utf-8")
+        self.assertFalse(self.evaluate()["allowed"])
+
+    def test_codecs_extension_source_commit_must_match_signed_subject(self):
+        slug = "runtime_org_freedesktop_Platform_codecs-extra_x86_64_26_08-extra"
+        info = self.telegram / "infos" / f"{slug}.txt"
+        installed = self.root / "usr/share/localzet/telegram-review/infos" / f"{slug}.txt"
+        tampered = info.read_text(encoding="utf-8").replace("Subject: " + "2" * 40,
+                                                            "Subject: " + "3" * 40)
+        info.write_text(tampered, encoding="utf-8")
+        installed.write_text(tampered, encoding="utf-8")
+        self.assertFalse(self.evaluate()["allowed"])
+
+    def test_codecs_extension_element_hash_must_match_source_receipt(self):
+        slug = "runtime_org_freedesktop_Platform_codecs-extra_x86_64_26_08-extra"
+        manifest = self.telegram / "manifests" / f"{slug}.bst"
+        installed = self.root / "usr/share/localzet/telegram-review/manifests" / f"{slug}.bst"
+        tampered = manifest.read_text(encoding="utf-8") + "# altered\\n"
+        manifest.write_text(tampered, encoding="utf-8")
+        installed.write_text(tampered, encoding="utf-8")
+        self.assertFalse(self.evaluate()["allowed"])
+
+    def test_codecs_extension_metadata_must_match_base_runtime(self):
+        slug = "runtime_org_freedesktop_Platform_codecs-extra_x86_64_26_08-extra"
+        metadata = self.telegram / "metadata" / f"{slug}.ini"
+        installed = self.root / "usr/share/localzet/telegram-review/metadata" / f"{slug}.ini"
+        changed = metadata.read_text(encoding="utf-8").replace(
+            "runtime/org.freedesktop.Platform/x86_64/26.08",
+            "runtime/org.freedesktop.Platform/x86_64/25.08",
+        )
+        metadata.write_text(changed, encoding="utf-8")
+        installed.write_text(changed, encoding="utf-8")
+        self.assertFalse(self.evaluate()["allowed"])
+
+    def test_codecs_extension_license_hash_is_verified(self):
+        ref = "runtime/org.freedesktop.Platform.codecs-extra/x86_64/26.08-extra"
+        payload = self.telegram_payloads[ref]
+        (payload / "share/licenses/COPYING").write_text("tampered codecs license\\n", encoding="utf-8")
         self.assertFalse(self.evaluate()["allowed"])
 
     def test_preload_flatpak_info_is_written_as_snapshot_not_copied_as_path(self):
