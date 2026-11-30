@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "app_id": "org.onlyoffice.desktopeditors",
+  "status": "runtime-acceptance-pending",
+  "distribution": {
+    "channel": "Flathub stable",
+    "remote_name": "flathub",
+    "remote_file": "https://dl.flathub.org/repo/flathub.flatpakrepo",
+    "appstream_ref": "https://dl.flathub.org/repo/appstream/org.onlyoffice.desktopeditors.flatpakref",
+    "trust": "Flatpak verifies signed OSTree commits using the key delivered with the official Flathub remote configuration.",
+    "localzet_bundles_payload": false,
+    "installation": "Per-user Flatpak install after explicit user action; the Flatpak CLI presents remote and permission confirmation."
+  },
+  "manifest": {
+    "repository": "https://github.com/flathub/org.onlyoffice.desktopeditors",
+    "commit": "5fa3fb24a2c0a8773c5480018d363a490f507f30",
+    "path": "org.onlyoffice.desktopeditors.json",
+    "git_blob_sha": "6c6885a39008d22d336f5b3e7ce7a01314a282eb",
+    "metainfo_path": "org.onlyoffice.desktopeditors.metainfo.xml",
+    "metainfo_blob_sha": "8a7bff99594244475d20d07b37e1dcd04869263f",
+    "app_license": "AGPL-3.0-only",
+    "runtime": "org.freedesktop.Platform",
+    "runtime_version": "25.08",
+    "base": "org.electronjs.Electron2.BaseApp",
+    "base_version": "25.08",
+    "command": "desktopeditors",
+    "upstream_payload": {
+      "version": "10.0.0",
+      "url": "https://download.onlyoffice.com/install/desktop/editors/linux/onlyoffice-desktopeditors-10.0.0-x64.tar.xz",
+      "sha256": "b44158be6499c6fb3813b5904d000f72ef4d93c0e8f6ea6696501e575995da9a"
+    }
+  },
+  "upstream_permissions": {
+    "shared": ["ipc", "network"],
+    "sockets": ["x11", "wayland", "pulseaudio"],
+    "devices": ["dri"],
+    "filesystems": ["host", "~/.local/share/gtk-3.0", "/tmp", "xdg-run/gvfs", "xdg-run/gvfsd"],
+    "talk_names": ["org.gtk.vfs.*"],
+    "environment": ["LC_ALL=C.UTF-8"]
+  },
+  "review": {
+    "host_filesystem_access": "broad; disclose before installation",
+    "network_access": "enabled by upstream manifest; offline rendering must be tested with network namespace disabled",
+    "automatic_updates": "managed by Flatpak/Flathub after user installation",
+    "localzet_permission_overrides": false,
+    "redistribution": "The Flatpak payload is not included in the Localzet ISO; the user installs it from the signed Flathub remote after explicit consent."
+  }
+}
