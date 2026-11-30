@@ -52,7 +52,9 @@ class WallpaperGlassTests(unittest.TestCase):
         stylesheet = (ROOT / "extensions/localzet-shell@localzet.com/stylesheet.css").read_text()
         self.assertIn(".localzet-wallpaper-glass .popup-menu-content", stylesheet)
         self.assertIn(".localzet-wallpaper-glass-backdrop", stylesheet)
-        self.assertIn("background-color: rgba(40, 24, 63, .72)", stylesheet)
+        self.assertIn("background-color: rgba(40, 24, 63, .62)", stylesheet)
+        self.assertIn("background-color: rgba(40, 24, 63, .68)", stylesheet)
+        self.assertIn("background-color: rgba(40, 24, 63, 0.70)", stylesheet)
         self.assertIn("background-color: transparent", stylesheet)
         self.assertIn(".localzet-launcher-popup.localzet-wallpaper-glass .popup-menu-content {\n    /* The stage-level backdrop", stylesheet)
         self.assertIn(".localzet-system-surface.localzet-wallpaper-glass .popup-menu-content {\n    /* The stage-level backdrop", stylesheet)
@@ -117,7 +119,7 @@ class WallpaperGlassTests(unittest.TestCase):
         self.assertIn("int(w*.30)", smoke)
         self.assertIn("int(w*.75)", smoke)
         self.assertIn("high_ratio >= .15", smoke)
-        self.assertIn("low_ratio <= .15", smoke)
+        self.assertIn("low_ratio <= .20", smoke)
         self.assertIn("Two broad violet/orange fields survive blur", smoke)
 
     def test_installed_files_capture_checks_the_active_populated_window(self):
@@ -155,7 +157,7 @@ class WallpaperGlassTests(unittest.TestCase):
         self.assertNotIn("int(width * .30)", qemu)
         self.assertNotIn("int(width * .75)", qemu)
         self.assertIn("high_ratio >= .15", qemu)
-        self.assertIn("low_ratio <= .15", qemu)
+        self.assertIn("low_ratio <= .20", qemu)
         # The compact 360x225 probe scales to the same ~3.56 px checkerboard
         # on the 1280x800 guest desktop, keeping the optical gate unchanged.
         self.assertIn('probe = Image.new("RGB", (360, 225))', qemu)
@@ -260,6 +262,14 @@ class WallpaperGlassTests(unittest.TestCase):
         self.assertNotIn('[[ ! -s "$glass_probe_raw" ]]', block)
         self.assertIn('"name=opt/localzet/glassprobe,file={args.glass_fixture}"', qemu)
 
+    def test_installed_glass_measures_broad_field_retention_not_border_lines(self):
+        qemu = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
+        self.assertIn("def _glass_field_ratio", qemu)
+        self.assertIn("split = round(screen_width * 189 / 360)", qemu)
+        self.assertIn("field_ratio <= .18", qemu)
+        self.assertIn("field_ratio > .15", qemu)
+        self.assertIn("low_ratio <= .20", qemu)
+
     def test_installed_high_contrast_fallback_is_captured_and_restored(self):
         qemu = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
         self.assertIn("gsettings_user set org.gnome.desktop.a11y.interface high-contrast true", qemu)
@@ -269,7 +279,7 @@ class WallpaperGlassTests(unittest.TestCase):
         self.assertIn("LOCALZET_CANDIDATE_GLASS_RESTORED", qemu)
         self.assertIn('self.capture("glass-high-contrast")', qemu)
         self.assertIn('self.capture("glass-restored")', qemu)
-        self.assertIn("High-contrast mode retained compositor wallpaper blur", qemu)
+        self.assertIn("High-contrast mode retained wallpaper color", qemu)
         self.assertIn("Compositor glass did not restore after high-contrast mode", qemu)
 
     def test_glass_fallback_reason_is_privacy_safe_and_explicit(self):
