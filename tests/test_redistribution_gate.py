@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -77,7 +78,7 @@ class RedistributionGateTests(unittest.TestCase):
         provenance_rows = [
             "\t".join(("ref", "commit", "origin", "version", "license", "manifest_sha256", "license_file_count"))
         ]
-        license_rows = ["\t".join(("ref", "path", "sha256"))]
+        license_rows = ["\t".join(("ref", "path", "type", "target", "sha256"))]
         self.telegram_payloads = {}
         for ref, commit, version, license_id, license_path, license_bytes in refs:
             ref_rows.append("\t".join((ref, commit, "flathub")))
@@ -109,7 +110,7 @@ class RedistributionGateTests(unittest.TestCase):
             (license_root / license_path).write_bytes(license_bytes)
             self.telegram_payloads[ref] = payload_root
             license_sha = hashlib.sha256(license_bytes).hexdigest()
-            license_rows.append("\t".join((ref, license_path, license_sha)))
+            license_rows.append("\t".join((ref, license_path, "file", "", license_sha)))
             provenance_rows.append("\t".join((
                 ref, commit, "flathub", version, license_id, manifest_sha, "1"
             )))
@@ -233,8 +234,8 @@ class RedistributionGateTests(unittest.TestCase):
             stream.write(f"{base_ref}\t{base_commit}\tflathub\t26.08\tMIT\t{base_sha}\t1\n")
             stream.write(f"{gl_ref}\t{gl_commit}\tflathub\t26.2.8\tMIT\t{element_sha}\t1\n")
         with (self.telegram / "licenses.tsv").open("a", encoding="utf-8") as stream:
-            stream.write(f"{base_ref}\tCOPYING\t{base_license_sha}\n")
-            stream.write(f"{gl_ref}\tCOPYING\t{gl_license_sha}\n")
+            stream.write(f"{base_ref}\tCOPYING\tfile\t\t{base_license_sha}\n")
+            stream.write(f"{gl_ref}\tCOPYING\tfile\t\t{gl_license_sha}\n")
         for name in ("refs.tsv", "provenance.tsv", "licenses.tsv"):
             (installed_review / name).write_bytes((self.telegram / name).read_bytes())
 
@@ -312,9 +313,35 @@ class RedistributionGateTests(unittest.TestCase):
                 f"{ref}\t{commit}\tflathub\t26.08-extra\tLGPL-2.1\t{element_sha}\t1\n"
             )
         with (self.telegram / "licenses.tsv").open("a", encoding="utf-8") as stream:
-            stream.write(f"{ref}\tCOPYING\t{license_sha}\n")
+            stream.write(f"{ref}\tCOPYING\tfile\t\t{license_sha}\n")
         for name in ("refs.tsv", "provenance.tsv", "licenses.tsv"):
             (installed_review / name).write_bytes((self.telegram / name).read_bytes())
+
+    def add_license_symlink(self, ref, relative, target, digest=None):
+        payload = self.telegram_payloads[ref]
+        link = payload / "share/licenses" / relative
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(target)
+        if digest is None:
+            digest = hashlib.sha256(link.resolve(strict=True).read_bytes()).hexdigest()
+        with (self.telegram / "licenses.tsv").open("a", encoding="utf-8") as stream:
+            stream.write(f"{ref}\t{relative}\tsymlink\t{target}\t{digest}\n")
+        provenance = self.telegram / "provenance.tsv"
+        rows = provenance.read_text(encoding="utf-8").splitlines()
+        updated = False
+        for index, row in enumerate(rows):
+            fields = row.split("\t")
+            if len(fields) == 7 and fields[0] == ref:
+                fields[6] = str(int(fields[6]) + 1)
+                rows[index] = "\t".join(fields)
+                updated = True
+                break
+        if not updated:
+            raise AssertionError(f"Missing provenance row for {ref}")
+        provenance.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        installed = self.root / "usr/share/localzet/telegram-review"
+        for name in ("licenses.tsv", "provenance.tsv"):
+            (installed / name).write_bytes((self.telegram / name).read_bytes())
 
     def evaluate(self):
         return gate.evaluate(self.root, self.inventory, self.office, self.usernet,
@@ -391,6 +418,50 @@ class RedistributionGateTests(unittest.TestCase):
         self.inventory["copyright_review_required"] = ["example-package"]
         self.assertFalse(self.evaluate()["allowed"])
 
+    def test_flatpak_license_symlink_inside_same_ref_is_verified(self):
+        ref = "app/org.telegram.desktop/x86_64/stable"
+        payload = self.telegram_payloads[ref]
+        target = payload / "share/doc/copyright"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"Telegram GPL-3.0 fixture\n")
+        self.add_license_symlink(ref, "LICENSE-ALIAS", "../doc/copyright")
+        self.assertTrue(self.evaluate()["allowed"])
+
+    def test_flatpak_license_symlink_cannot_escape_its_ref(self):
+        ref = "app/org.telegram.desktop/x86_64/stable"
+        outside = self.root / "outside-license"
+        outside.write_bytes(b"external license text\n")
+        self.add_license_symlink(ref, "ESCAPED-LICENSE", str(outside))
+        self.assertFalse(self.evaluate()["allowed"])
+
+    def test_flatpak_license_symlink_target_is_pinned(self):
+        ref = "app/org.telegram.desktop/x86_64/stable"
+        payload = self.telegram_payloads[ref]
+        doc = payload / "share/doc"
+        doc.mkdir(parents=True, exist_ok=True)
+        (doc / "first").write_bytes(b"same license bytes\n")
+        (doc / "second").write_bytes(b"same license bytes\n")
+        self.add_license_symlink(ref, "LICENSE-ALIAS", "../doc/first")
+        link = payload / "share/licenses/LICENSE-ALIAS"
+        link.unlink()
+        link.symlink_to("../doc/second")
+        self.assertFalse(self.evaluate()["allowed"])
+
+    def test_flatpak_license_dangling_symlink_blocks(self):
+        ref = "app/org.telegram.desktop/x86_64/stable"
+        self.add_license_symlink(
+            ref, "MISSING-LICENSE", "missing-license",
+            hashlib.sha256(b"missing").hexdigest(),
+        )
+        self.assertFalse(self.evaluate()["allowed"])
+
+    def test_flatpak_license_directory_symlink_blocks(self):
+        ref = "app/org.telegram.desktop/x86_64/stable"
+        payload = self.telegram_payloads[ref]
+        target = payload / "share/doc"
+        target.mkdir(parents=True, exist_ok=True)
+        (payload / "share/licenses" / "docs").symlink_to(target, target_is_directory=True)
+        self.assertFalse(self.evaluate()["allowed"])
 
 
     def test_gl_extension_source_commit_must_match_signed_subject(self):
@@ -489,10 +560,14 @@ class RedistributionGateTests(unittest.TestCase):
         self.assertFalse(self.evaluate()["allowed"])
 
     def test_preload_flatpak_info_is_written_as_snapshot_not_copied_as_path(self):
-        script = (ROOT / "scripts/install-telegram-rootfs.sh").read_text(encoding="utf-8")
+        script_path = ROOT / "scripts/install-telegram-rootfs.sh"
+        script = script_path.read_text(encoding="utf-8")
         self.assertIn('info="$(flatpak info --system "$ref")"', script)
         self.assertIn('printf \'%s\\n\' "$info" > "$receipt/infos/$slug.txt"', script)
         self.assertNotIn('cp -- "$info" "$receipt/infos/$slug.txt"', script)
+        syntax = subprocess.run(["bash", "-n", str(script_path)], capture_output=True, text=True)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+        self.assertEqual(script.count("for kind in app runtime; do"), 1)
 
 
 if __name__ == "__main__":
