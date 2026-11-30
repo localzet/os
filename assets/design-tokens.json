@@ -27,7 +27,7 @@
     "mediumMs": 240
   },
   "glass": {
-    "surfaceOpacity": 0.78,
+    "surfaceOpacity": 0.62,
     "borderOpacity": 0.18,
     "opaqueFallback": "#28183F",
     "qualityGate": "Real GNOME Shell compositor background blur; never substitute flat alpha-only imitation.",
@@ -35,7 +35,15 @@
     "depth": "Soft ambient and contact shadow, restrained tint, readable foreground.",
     "refraction": "Optional only when supported and performance-tested.",
     "fallback": "Opaque violet surface. High contrast or LOCALZET_DISABLE_GLASS=1 disables all glass effects.",
-    "verification": "Fresh installed ISO captures over light, dark and detailed wallpapers; test compositor blur and opaque fallback on GPU and software rendering."
+    "verification": "Installed ISO broad-field optical gate over the checkerboard and independent violet/orange fields; inspect real screenshots over light, dark and detailed wallpapers, then verify GPU/CPU rendering and host performance.",
+    "dockOpacity": 0.68,
+    "panelOpacity": 0.7,
+    "opticalGate": {
+      "highFrequencyMax": 0.15,
+      "lowPassRetentionMin": 0.2,
+      "broadFieldRetentionMin": 0.18,
+      "opaqueFallbackMax": 0.15
+    }
   },
   "density": {
     "panelHeight": 32,

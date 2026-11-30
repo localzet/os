@@ -11,19 +11,19 @@ class AuroraCompleteRcTriggerTests(unittest.TestCase):
     def test_professional_candidate_push_runs_exact_complete_rc(self):
         self.assertRegex(
             WORKFLOW,
-            r"(?ms)^  push:\n    branches: \[integration/aurora-professional-candidate\]",
+            r"(?ms)^  push:\n    branches: \[integration/aurora-professional-candidate, test/containers-compose-studio-installed\]",
         )
         self.assertIn(
             "github.ref == 'refs/heads/integration/aurora-professional-candidate'",
             WORKFLOW,
         )
         self.assertIn("cancel-in-progress: true", WORKFLOW)
-        self.assertEqual(WORKFLOW.count("github.event_name == 'push'"), 4)
+        self.assertEqual(WORKFLOW.count("github.event_name == 'push'"), 7)
         self.assertEqual(WORKFLOW.count("LOCALZET_EXPERIMENTAL_TELEGRAM=1"), 1)
         self.assertNotIn("LOCALZET_EXPERIMENTAL_NETWORK=1", WORKFLOW)
         self.assertNotIn("LOCALZET_EXPERIMENTAL_ONLYOFFICE=1", WORKFLOW)
         self.assertEqual(
-            WORKFLOW.count('|| "$GITHUB_REF_NAME" == integration/aurora-professional-candidate ]]'),
+            WORKFLOW.count('"$GITHUB_REF_NAME" == test/containers-compose-studio-installed'),
             3,
         )
         self.assertIn("preload=(--expect-preloaded-telegram)", WORKFLOW)
@@ -38,6 +38,10 @@ class AuroraCompleteRcTriggerTests(unittest.TestCase):
         )
         self.assertEqual(
             WORKFLOW.count("github.head_ref == 'ci/aurora-professional-current-candidate' && github.base_ref == 'integration/aurora-professional-candidate'"),
+            3,
+        )
+        self.assertEqual(
+            WORKFLOW.count("github.head_ref == 'test/containers-compose-studio-installed' && github.base_ref == 'integration/aurora-professional-candidate'"),
             3,
         )
 

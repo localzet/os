@@ -1,0 +1,39 @@
+import ast
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class RootlessGtkScriptTests(unittest.TestCase):
+    def test_compose_studio_wraps_long_image_ids_and_localizes_removal(self):
+        source = (ROOT / "src/localzet/containers_app.py").read_text(encoding="utf-8")
+        compose = source[source.index("def compose_studio("):source.index("def rootless_dialog(")]
+        self.assertIn("editor = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)", compose)
+        self.assertIn("preview = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR", compose)
+        self.assertIn('("down", "Удалить")', compose)
+        self.assertIn("Удалить контейнеры проекта?", compose)
+
+    def test_advance_does_not_shadow_container_state_helper(self):
+        path = ROOT / "scripts/ci/containers-rootless-gtk.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        advance = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "advance"
+        )
+        assignments = [
+            node.lineno for node in ast.walk(advance)
+            if isinstance(node, ast.Name)
+            and node.id == "state"
+            and isinstance(node.ctx, (ast.Store, ast.Del))
+        ]
+        self.assertEqual(assignments, [])
+        self.assertTrue(any(
+            isinstance(node, ast.FunctionDef) and node.name == "state"
+            for node in tree.body
+        ))
+
+
+if __name__ == "__main__":
+    unittest.main()

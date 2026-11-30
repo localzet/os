@@ -116,7 +116,7 @@ Track changes to exact design and scope in pull requests. Any change of
 brand colors or major navigation requires owner review. Engineering
 screenshots and automated tests are necessary but not sufficient for release.
 
-### Current glass implementation (optical acceptance pending)
+### Current glass implementation (installed broad-field acceptance pending)
 
 The current candidate replaces the pre-blurred wallpaper derivative with
 GNOME Shell's native `Shell.BlurEffect` in `Shell.BlurMode.BACKGROUND` on
@@ -138,20 +138,28 @@ surfaces. Effects are removed on state changes and actor disposal. No window
 contents, passwords or screen pixels are captured by Localzet code.
 
 The GNOME 50 devkit and installed-image QEMU smoke use a 4 px checkerboard
-plus two broad violet/orange fields. The optical ROI crosses the field boundary
-inside the blank launcher main pane. It requires high-frequency detail ratio
-below 0.15 **and** low-frequency color retention above 0.15. Effect attachment
-and `enabled=true` are not sufficient.
+plus two broad violet/orange fields. The installed optical ROI crosses both
+wallpaper fields. It requires high-frequency detail ratio below 0.15,
+low-pass standard-deviation retention above 0.20, and direct left/right
+broad-field contrast retention above 0.18. High-contrast fallback must remove
+the broad color field (retention at most 0.15). Effect attachment and
+`enabled=true` are not sufficient.
 
 The first radius-28 artifact reported 0.015 / 0.052, but review showed a false
 positive: a more-specific popup CSS rule left a second semi-opaque violet layer,
 and the ROI sat too far to the right. The backdrop and popup were both tinted,
-so the test mostly measured a solid surface. The current correction makes the
-popup content transparent (the stage-level backdrop owns the sole tint), samples
-across the broad color split, and raises the minimum low-frequency retention.
-That earlier result is **not** accepted evidence. Until both the devkit and
-installed-session optical gates pass and the new screenshots are inspected,
-glass remains experimental and must not be described as visually accepted.
+so the test mostly measured a solid surface. The popup content is now
+transparent and the stage-level backdrop owns the sole tint.
+
+The installed Complete image from run 46418730231 passed the former
+high-frequency/low-pass checks (0.085 / 0.184), but the direct broad-field
+contrast ratio recomputed from its actual QEMU screenshot is only 0.171. The
+old low-pass deviation was inflated by a footer separator; this is not accepted
+glass evidence. PR190 reduces the launcher tint to 0.62 (dock 0.68, panel 0.70)
+and requires the independent 0.18 broad-field ratio. Its exact-image installed
+gate is running. Until that gate passes and the real desktop is reviewed against
+the original reference, glass remains experimental and must not be described
+as visually accepted.
 
 The devkit uses Mesa llvmpipe and cannot prove physical-GPU performance,
 multi-monitor/HiDPI behavior, rounded clipping or repaint quality. The exact
@@ -640,9 +648,11 @@ this correction is considered accepted.
   The current Flathub manifest grants host-filesystem and network access, and
   the catalog discloses that scope rather than claiming a strict sandbox.
 - The compositor-glass devkit test measured high-frequency detail ratio
-  \`0.027\` and low-frequency color retention \`0.238\` on the launcher surface.
-  This verifies the devkit blur probe only; an installed ISO screenshot and
-  installed-session performance test are still required.
+  `0.027` and low-frequency color retention `0.238`. The installed image in
+  run `46418730231` measured `0.085 / 0.184` on the former metrics but only
+  `0.171` direct broad-field retention, below the strengthened threshold.
+  PR190 lowers the tint and reruns the exact installed ISO gate; physical GPU
+  performance, host variation and owner visual review remain open.
 - The original \`aurora-professional.png\` reference is not present in the
   repository or available file library. Its expected SHA-256 remains
   \`0352fc93154997b1bb7e3510a797f2fc74a257477957b9a023ab6fe1261622af\`.

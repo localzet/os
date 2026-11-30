@@ -301,6 +301,32 @@ class Guest:
         sigma = lambda image: ImageStat.Stat(image).stddev[0]
         return sigma(glass_high) / sigma(base_high), sigma(glass_low) / sigma(base_low)
 
+    def _glass_field_ratio(self, image_path):
+        """Measure broad wallpaper color contrast, not borders or footer separators."""
+        from PIL import Image, ImageFilter, ImageStat
+        base_path = self.screen.with_name(f"{self.screen.stem}-glass-base.ppm")
+        region = self._glass_region
+        with Image.open(base_path) as base_source, Image.open(image_path) as glass_source:
+            screen_width, screen_height = base_source.size
+            if glass_source.size != base_source.size or abs(screen_width / screen_height - 1.6) > .02:
+                raise RuntimeError("Installed glass probe screenshot geometry changed")
+            base = base_source.convert("L").crop(region).filter(ImageFilter.GaussianBlur(radius=6))
+            glass = glass_source.convert("L").crop(region).filter(ImageFilter.GaussianBlur(radius=6))
+        split = round(screen_width * 189 / 360)
+        left_width = split - region[0]
+        if not 8 <= left_width <= base.width - 8:
+            raise RuntimeError("Installed glass ROI no longer crosses the wallpaper field boundary")
+        def field_means(image):
+            left = image.crop((0, 0, left_width, image.height))
+            right = image.crop((left_width, 0, image.width, image.height))
+            return ImageStat.Stat(left).mean[0], ImageStat.Stat(right).mean[0]
+        base_left, base_right = field_means(base)
+        glass_left, glass_right = field_means(glass)
+        baseline = abs(base_right - base_left)
+        if baseline < 10:
+            raise RuntimeError("Installed wallpaper probe lost its independent color fields")
+        return abs(glass_right - glass_left) / baseline
+
     def launch(self, app):
         self.key("alt-f2")
         time.sleep(1)
@@ -559,12 +585,14 @@ class Guest:
                 if base_high_sigma < 10 or base_low_sigma < 10:
                     raise RuntimeError("Installed wallpaper probe lacks independent high- and low-frequency detail")
                 high_ratio, low_ratio = self._glass_detail_ratio(path)
+                field_ratio = self._glass_field_ratio(path)
                 print("Installed QEMU glass high-frequency ratio:", round(high_ratio, 3),
-                      "low-frequency retention:", round(low_ratio, 3), flush=True)
+                      "low-frequency retention:", round(low_ratio, 3),
+                      "broad-field retention:", round(field_ratio, 3), flush=True)
                 if high_ratio >= .15:
                     raise RuntimeError("Installed Shell.BlurEffect BACKGROUND retained checkerboard detail")
-                if low_ratio <= .15:
-                    raise RuntimeError("Installed glass is opaque; low-frequency wallpaper detail vanished")
+                if low_ratio <= .20 or field_ratio <= .18:
+                    raise RuntimeError("Installed glass is too opaque; broad wallpaper color was lost")
                 self._glass_qmp_captured = True
             if GLASS_HIGH_CONTRAST_READY in lines and not getattr(self, "_glass_high_contrast_captured", False):
                 self.wake_display()
@@ -574,10 +602,12 @@ class Guest:
                 if not path.is_file():
                     raise RuntimeError("Missing installed high-contrast fallback screenshot")
                 high_ratio, low_ratio = self._glass_detail_ratio(path)
-                print("Installed high-contrast glass fallback high-frequency ratio:",
-                      round(high_ratio, 3), "low-frequency retention:", round(low_ratio, 3), flush=True)
-                if high_ratio <= .15:
-                    raise RuntimeError("High-contrast mode retained compositor wallpaper blur")
+                field_ratio = self._glass_field_ratio(path)
+                print("Installed high-contrast fallback high-frequency ratio:",
+                      round(high_ratio, 3), "low-frequency retention:", round(low_ratio, 3),
+                      "broad-field retention:", round(field_ratio, 3), flush=True)
+                if low_ratio > .15 or field_ratio > .15:
+                    raise RuntimeError("High-contrast mode retained wallpaper color")
                 self._glass_high_contrast_captured = True
             if GLASS_RESTORED in lines and not getattr(self, "_glass_restored_captured", False):
                 self.wake_display()
@@ -587,9 +617,11 @@ class Guest:
                 if not path.is_file():
                     raise RuntimeError("Missing restored compositor glass screenshot")
                 high_ratio, low_ratio = self._glass_detail_ratio(path)
+                field_ratio = self._glass_field_ratio(path)
                 print("Restored compositor glass high-frequency ratio:",
-                      round(high_ratio, 3), "low-frequency retention:", round(low_ratio, 3), flush=True)
-                if high_ratio >= .15 or low_ratio <= .15:
+                      round(high_ratio, 3), "low-frequency retention:", round(low_ratio, 3),
+                      "broad-field retention:", round(field_ratio, 3), flush=True)
+                if high_ratio >= .15 or low_ratio <= .20 or field_ratio <= .18:
                     raise RuntimeError("Compositor glass did not restore after high-contrast mode")
                 self._glass_restored_captured = True
             if PANEL_OPAQUE_READY in lines and not getattr(self, "_panel_opaque_captured", False):

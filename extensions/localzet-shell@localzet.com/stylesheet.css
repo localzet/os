@@ -9,7 +9,7 @@
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.26);
 }
 .localzet-dock.localzet-dock-wallpaper {
-    background-color: rgba(40, 24, 63, .78);
+    background-color: rgba(40, 24, 63, .68);
     box-shadow: none;
     border-color: rgba(155, 114, 242, .22);
 }
@@ -41,7 +41,7 @@
 }
 #panel.localzet-panel.localzet-panel-glass {
     /* Only enabled with a real Shell.BlurEffect, never on its own. */
-    background-color: rgba(40, 24, 63, 0.82);
+    background-color: rgba(40, 24, 63, 0.70);
 }
 
 /* Executive command hub: search, navigation, actual apps, real actions. */
@@ -273,7 +273,7 @@
 /* A dedicated stage-level actor owns the tinted backdrop. Popup content
  * stays transparent so the sampled wallpaper remains visible beneath it. */
 .localzet-wallpaper-glass-backdrop {
-    background-color: rgba(40, 24, 63, .72);
+    background-color: rgba(40, 24, 63, .62);
     border-radius: 12px;
     box-shadow: none;
 }
