@@ -108,7 +108,7 @@ class AssetsTests(unittest.TestCase):
         self.assertIn("new AuroraLauncher(this._actor)", dock)
         self.assertIn("this._anchor.connect('clicked', () => this._launcher.toggle())", dock)
         self.assertIn("new AuroraPanel()", extension)
-        self.assertIn("Keep GNOME Activities native", panel)
+        self.assertIn("keep GNOME Activities native", panel)
 
     def test_shell_glass_default_and_opaque_override(self):
         panel = (ROOT / "extensions/localzet-shell@localzet.com/panel.js").read_text()
