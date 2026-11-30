@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import os
+import stat
 from pathlib import Path
 
 
@@ -166,6 +167,75 @@ def safe_root_file(root: Path, path: Path) -> bool:
     return resolved.is_relative_to(root) and resolved.is_file()
 
 
+def safe_license_target(files_root: Path, path: Path, entry_type: str,
+                        link_target: str) -> Path | None:
+    """Resolve a license entry only when its final bytes remain inside this Flatpak ref."""
+    try:
+        if files_root.is_symlink() or not files_root.is_dir():
+            return None
+        root = files_root.resolve(strict=True)
+        cursor = files_root
+        for component in ("share", "licenses"):
+            cursor = cursor / component
+            if cursor.is_symlink():
+                return None
+        mode = path.lstat().st_mode
+        if entry_type == "file":
+            if link_target or not stat.S_ISREG(mode):
+                return None
+        elif entry_type == "symlink":
+            if (not stat.S_ISLNK(mode) or not link_target or os.path.isabs(link_target)
+                    or "\t" in link_target or "\n" in link_target
+                    or os.readlink(path) != link_target):
+                return None
+        else:
+            return None
+        resolved = path.resolve(strict=True)
+        if (not resolved.is_relative_to(root) or not resolved.is_file()
+                or resolved.stat().st_size <= 0):
+            return None
+        return resolved
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def license_inventory(files_root: Path, license_root: Path) -> set[str] | None:
+    """Return all non-empty file and safe in-ref symlink paths; reject all other entries."""
+    if license_root.is_symlink() or not license_root.is_dir():
+        return None
+    entries: set[str] = set()
+
+    def onerror(error):
+        raise error
+
+    try:
+        for current, directories, filenames in os.walk(
+            license_root, topdown=True, followlinks=False, onerror=onerror
+        ):
+            base = Path(current)
+            for name in directories:
+                directory = base / name
+                if directory.is_symlink() or not directory.is_dir():
+                    return None
+            for name in filenames:
+                path = base / name
+                relative = path.relative_to(license_root).as_posix()
+                if not relative or "\t" in relative or "\n" in relative or relative in entries:
+                    return None
+                if path.is_symlink():
+                    entry_type = "symlink"
+                    target = os.readlink(path)
+                else:
+                    entry_type = "file"
+                    target = ""
+                if safe_license_target(files_root, path, entry_type, target) is None:
+                    return None
+                entries.add(relative)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return entries
+
+
 def telegram_state(root: Path, directory: Path) -> bool:
     """Verify all preloaded Flatpak refs, including Freedesktop SDK BuildStream extensions."""
     import configparser
@@ -224,7 +294,7 @@ def telegram_state(root: Path, directory: Path) -> bool:
         "\t".join(("ref", "commit", "origin", "version", "license", "manifest_sha256", "license_file_count")),
         7,
     )
-    license_rows = rows(licenses_path, "\t".join(("ref", "path", "sha256")), 3)
+    license_rows = rows(licenses_path, "\t".join(("ref", "path", "type", "target", "sha256")), 5)
     if ref_rows is None or provenance_rows is None or license_rows is None:
         return False
     if not ref_rows or not provenance_rows or not license_rows:
@@ -323,23 +393,24 @@ def telegram_state(root: Path, directory: Path) -> bool:
 
     license_counts = {ref: 0 for ref in refs}
     license_paths = {ref: set() for ref in refs}
-    for ref, relative, digest in license_rows:
+    for ref, relative, entry_type, target, digest in license_rows:
         if ref not in provenance or re.fullmatch(r"[a-f0-9]{64}", digest) is None:
             return False
-        rel = Path(relative)
-        if rel.is_absolute() or not rel.parts or any(part in {"", ".", ".."} for part in rel.parts):
+        if (relative.startswith("/")
+                or any(part in {"", ".", ".."} for part in relative.split("/"))):
             return False
         parts = ref.split("/")
         if len(parts) != 4:
             return False
         kind, app_id, arch, ref_branch = parts
         commit_id = provenance[ref]["commit"]
-        payload_root = (
+        files_root = (
             root / "var/lib/flatpak" / kind / app_id / arch / ref_branch / commit_id
             / "files"
         )
-        license_file = payload_root / "share/licenses" / rel
-        if not safe_root_file(root, license_file) or file_sha256(license_file) != digest:
+        license_file = files_root / "share/licenses" / relative
+        resolved = safe_license_target(files_root, license_file, entry_type, target)
+        if resolved is None or file_sha256(resolved) != digest:
             return False
         if relative in license_paths[ref]:
             return False
@@ -363,15 +434,8 @@ def telegram_state(root: Path, directory: Path) -> bool:
             / "files"
         )
         license_root = payload_root / "share/licenses"
-        if license_root.is_symlink() or not license_root.is_dir():
-            return False
-        actual_license_paths = set()
-        for path in license_root.rglob("*"):
-            if path.is_symlink():
-                return False
-            if path.is_file() and path.stat().st_size > 0:
-                actual_license_paths.add(path.relative_to(license_root).as_posix())
-        if actual_license_paths != license_paths[ref]:
+        actual_license_paths = license_inventory(payload_root, license_root)
+        if actual_license_paths is None or actual_license_paths != license_paths[ref]:
             return False
 
         slug = ref.translate(str.maketrans({"/": "_", ".": "_"}))
