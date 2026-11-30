@@ -407,7 +407,7 @@ class CandidateScriptTests(unittest.TestCase):
     def test_rootless_gtk_pointer_uses_the_mapped_fixture_cell_without_search_debounce(self):
         gtk = (ROOT / "scripts/ci/containers-rootless-gtk.py").read_text()
         for marker in (
-            "fixture_name = fixture.name",
+            'fixture_name = os.environ.get("LOCALZET_ROOTLESS_CI_CONTAINER", "localzet-rootless-ci")',
             "isinstance(widget, Gtk.Label)",
             "label == fixture_name",
             "app.table.queue_allocate()",
