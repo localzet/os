@@ -7,7 +7,7 @@ import tarfile
 import tempfile
 import unittest
 
-from localzet.windows_prefix_archive import backup_prefix, restore_prefix, prefix_exists
+from localzet.windows_prefix_archive import backup_prefix, restore_prefix, prefix_exists, _validate_manifest
 
 
 class PrefixArchiveTests(unittest.TestCase):
@@ -43,6 +43,46 @@ class PrefixArchiveTests(unittest.TestCase):
         self.assertEqual(os.readlink(target / "dosdevices/c:"), "../drive_c")
         self.assertEqual(os.readlink(target / "dosdevices/z:"), "/")
         self.assertTrue(prefix_exists(self.data, "restored"))
+
+    def test_backup_restore_omits_host_specific_wine_serial_mappings(self):
+        dos = self.prefix / "dosdevices"
+        os.symlink("/dev/ttyS0", dos / "com1")
+        os.symlink("/dev/ttyS31", dos / "com32")
+        archive = self.root / "game-backup.tar.gz"
+        saved = backup_prefix(self.data, "game", archive)
+        self.assertEqual(saved["omitted_device_links"], 2)
+        with tarfile.open(archive, "r:gz") as tar:
+            manifest = json.load(tar.extractfile("manifest.json"))
+        self.assertEqual(manifest["schema"], 2)
+        self.assertEqual(manifest["omitted_device_links"], [
+            {"path": "dosdevices/com1", "target": "/dev/ttyS0"},
+            {"path": "dosdevices/com32", "target": "/dev/ttyS31"},
+        ])
+        restored = restore_prefix(self.data, archive, "restored-serial")
+        target = Path(restored["path"])
+        self.assertEqual(restored["omitted_device_links"], 2)
+        self.assertFalse((target / "dosdevices/com1").is_symlink())
+        self.assertFalse((target / "dosdevices/com32").is_symlink())
+        self.assertEqual(os.readlink(target / "dosdevices/c:"), "../drive_c")
+        self.assertEqual(os.readlink(target / "dosdevices/z:"), "/")
+
+    def test_restore_rejects_unrecognized_omitted_device_mapping(self):
+        digest = hashlib.sha256(b"").hexdigest()
+        manifest = {
+            "schema": 2,
+            "profile": "game",
+            "created_utc": "2026-11-30T00:00:00+00:00",
+            "entries": [
+                {"path": "system.reg", "type": "file", "mode": 0o600,
+                 "size": 0, "mtime": 0, "sha256": digest},
+                {"path": "user.reg", "type": "file", "mode": 0o600,
+                 "size": 0, "mtime": 0, "sha256": digest},
+            ],
+            "total_bytes": 0,
+            "omitted_device_links": [{"path": "dosdevices/com1", "target": "/etc/passwd"}],
+        }
+        with self.assertRaisesRegex(ValueError, "omitted host-device"):
+            _validate_manifest(manifest)
 
     def test_backup_never_overwrites_existing_archive(self):
         archive = self.root / "game-backup.tar.gz"
