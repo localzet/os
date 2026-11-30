@@ -3,9 +3,12 @@ on:
   pull_request:
     paths:
       - 'src/localzet/rootless_docker.py'
+      - 'src/localzet/containers.py'
       - 'src/localzet/containers_app.py'
       - 'packaging/containers/**'
+      - 'scripts/ci/containers-rootless-gtk.py'
       - 'tests/test_rootless_docker.py'
+      - 'tests/test_containers_rootless_gtk.py'
       - '.github/workflows/containers-rootless.yml'
   workflow_dispatch:
 permissions:
@@ -13,13 +16,13 @@ permissions:
 jobs:
   rootless:
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Install signed Ubuntu packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends docker.io docker-compose-v2 rootlesskit uidmap slirp4netns fuse-overlayfs busybox-static
+          sudo apt-get install -y --no-install-recommends docker.io docker-compose-v2 rootlesskit uidmap slirp4netns fuse-overlayfs busybox-static python3-gi python3-cairo gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-vte-3.91 gsettings-desktop-schemas dconf-gsettings-backend adwaita-icon-theme dbus-x11 xvfb xauth xdotool imagemagick
           sudo systemctl disable --now docker.service docker.socket containerd.service
           sudo install -D -m 0644 packaging/containers/localzet-rootless-docker.service /usr/lib/systemd/user/localzet-rootless-docker.service
           sudo install -D -m 0644 packaging/containers/docker-rootless.json /usr/share/localzet/docker-rootless.json
@@ -37,6 +40,8 @@ jobs:
           cp /bin/busybox "$RUNNER_TEMP/rootfs/bin/busybox"
           tar -C "$RUNNER_TEMP/rootfs" -cf "$RUNNER_TEMP/rootfs.tar" .
           docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" import "$RUNNER_TEMP/rootfs.tar" localzet-rootless-fixture:ci
+          docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" import --change 'CMD ["/bin/busybox","sleep","600"]' "$RUNNER_TEMP/rootfs.tar" localzet-rootless-compose:fixture
+          docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" inspect --format '{{json .Config.Cmd}}' localzet-rootless-compose:fixture | grep -Fx '["/bin/busybox","sleep","600"]'
           docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" run --rm --network none localzet-rootless-fixture:ci /bin/busybox echo ROOTLESS_OK | grep -Fx ROOTLESS_OK
           python3 -c 'from localzet.containers import Engine; assert Engine().inventory() == ()'
           python3 -c 'from localzet.rootless_docker import change; print(change("stop"))'
@@ -50,11 +55,42 @@ jobs:
           ! systemctl is-active --quiet docker.socket
           ! systemctl is-active --quiet containerd.service
           echo 'PASS: actual unprivileged rootless engine and container; system daemon inactive'
+      - name: Exercise real GTK and rootless Compose Studio lifecycle
+        run: |
+          set -Eeuo pipefail
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          export PYTHONPATH="$PWD/src"
+          python3 -m unittest discover -s tests -p test_containers_rootless_gtk.py -v
+          python3 -c 'from localzet.rootless_docker import change; print(change("start"))'
+          docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" info --format '{{json .SecurityOptions}}' | grep -F name=rootless
+          # Reuse the already imported, local-only BusyBox image. No registry or
+          # external network is involved in this GUI/Compose acceptance run.
+          docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" run --detach --name localzet-rootless-ci --network none localzet-rootless-fixture:ci /bin/busybox sh -c 'trap "exit 0" TERM INT; echo localzet-rootless-ready; while :; do /bin/busybox sleep 1; done'
+          sleep 1
+          docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" stop localzet-rootless-ci
+          docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" inspect --format '{{.State.Status}}' localzet-rootless-ci | grep -Fx exited
+          docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" logs localzet-rootless-ci | grep -Fx localzet-rootless-ready
+          gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'
+          mkdir -p out/containers-rootless-gtk
+          xvfb-run -a -s "-screen 0 1280x800x24" env \
+            XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
+            DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" \
+            XDG_CURRENT_DESKTOP=GNOME PYTHONPATH="$PYTHONPATH" \
+            GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none NO_AT_BRIDGE=1 \
+            LOCALZET_ROOTLESS_CI_CONTAINER=localzet-rootless-ci \
+            LOCALZET_ROOTLESS_CI_IMAGE=localzet-rootless-compose:fixture \
+            LOCALZET_ROOTLESS_CI_LOG=localzet-rootless-ready \
+            python3 scripts/ci/containers-rootless-gtk.py out/containers-rootless-gtk
+          python3 -c 'from localzet.containers import Engine; e=Engine(); assert {row.name for row in e.inventory()} == {"localzet-rootless-ci"}; print("PASS: Compose down left only the original fixture")'
       - name: Diagnostics and cleanup
         if: always()
         run: |
           export XDG_RUNTIME_DIR="/run/user/$(id -u)"
           export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          if [[ -S "$XDG_RUNTIME_DIR/docker.sock" ]]; then
+            docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" container ls --all --quiet | xargs -r docker --host "unix://$XDG_RUNTIME_DIR/docker.sock" container rm --force || true
+          fi
           journalctl --user -u localzet-rootless-docker.service --no-pager -n 150 > rootless-journal.txt || true
           cat rootless-journal.txt
           systemctl --user stop localzet-rootless-docker.service || true
@@ -65,4 +101,6 @@ jobs:
           path: |
             rootless-security.json
             rootless-journal.txt
+            out/containers-rootless-gtk/
+          if-no-files-found: warn
           retention-days: 7

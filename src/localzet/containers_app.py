@@ -928,7 +928,7 @@ def create_application():
             header.pack_end(validate)
             toolbar.set_content(box)
             dialog.set_child(toolbar)
-            state = {"closed": False, "revision": 0, "validated": None, "prompt": None}
+            state = {"closed": False, "revision": 0, "validated": None, "prompt": None, "status": status}
             # Nested Adwaita prompts are presented on this Adw.Dialog, not
             # directly on the application window. Keep the active prompt
             # reachable for deterministic accessibility/UI automation.
