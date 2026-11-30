@@ -657,3 +657,15 @@ this correction is considered accepted.
   repository or available file library. Its expected SHA-256 remains
   \`0352fc93154997b1bb7e3510a797f2fc74a257477957b9a023ab6fe1261622af\`.
   Do not replace it with a new illustration, mockup or development screenshot.
+
+
+
+### Native lock wallpaper — 2026-12-01
+
+The CSS-only \`localzet-lock\` extension now applies the same packaged,
+licensed \`executive-dusk.jpg\` to GNOME's \`#lockDialogGroup\` only while the
+session is in \`unlock-dialog\` mode. It is unloaded on unlock and remains
+disabled in high-contrast mode, which keeps the native accessible theme in
+control. No login-dialog, screen-shield, authentication or input behavior is
+changed. The source test verifies the exact installed wallpaper path; the
+fresh installed-ISO lock screenshot is still required before visual acceptance.

@@ -12,6 +12,10 @@ class LockAppearanceTests(unittest.TestCase):
         desktop = json.loads((ROOT / "extensions/localzet-shell@localzet.com/metadata.json").read_text())
         self.assertNotIn("unlock-dialog", desktop.get("session-modes", []))
         css = (LOCK / "lock-material.css").read_text()
+        self.assertIn("#lockDialogGroup", css)
+        self.assertIn('background-image: url("file:///usr/share/backgrounds/localzet/executive-dusk.jpg")', css)
+        self.assertIn("background-size: cover", css)
+        self.assertIn("background-color: #10091E", css)
         for selector in (".unlock-dialog-clock-time", ".unlock-dialog-clock-date", ".unlock-dialog-notifications-container"):
             self.assertIn(selector, css)
         for forbidden in ("prompt-entry", "login-dialog", "parental-controls"):
@@ -26,6 +30,7 @@ class LockAppearanceTests(unittest.TestCase):
         self.assertIn("[org/gnome/desktop/screensaver]", rootfs)
         self.assertGreaterEqual(rootfs.count(f"picture-uri='{wallpaper}'"), 3)
         self.assertGreaterEqual(rootfs.count(f"picture-uri-dark='{wallpaper}'"), 2)
+        self.assertIn(wallpaper, (LOCK / "lock-material.css").read_text())
         self.assertIn("gsettings get org.gnome.desktop.screensaver picture-uri", rootfs)
         self.assertIn("DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get org.gnome.desktop.background picture-uri", rootfs)
 
