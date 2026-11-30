@@ -52,6 +52,8 @@ def _prefix_parent(data_home: Path, create: bool) -> Path:
     data_home = Path(data_home)
     if not data_home.is_absolute():
         raise ValueError("Data home must be absolute")
+    if create:
+        data_home.mkdir(mode=0o700, parents=True, exist_ok=True)
     root = data_home.resolve(strict=True)
     info = root.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:

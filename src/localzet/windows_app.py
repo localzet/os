@@ -263,8 +263,13 @@ def main() -> int:
                     os.geteuid() != 0 and windows_prefix_archive.prefix_exists(data_home, profile))
             except (OSError, ValueError):
                 self.backup_button.set_sensitive(False)
+            try:
+                profile_exists = windows_prefix_archive.prefix_exists(data_home, profile)
+            except (OSError, ValueError):
+                profile_exists = True
             self.restore_button.set_sensitive(
-                os.geteuid() != 0 and bool(windows_runtime.PROFILE.fullmatch(profile)))
+                os.geteuid() != 0 and bool(windows_runtime.PROFILE.fullmatch(profile))
+                and not profile_exists)
             try:
                 if os.geteuid() == 0:
                     raise ValueError("Запуск Windows-приложений от root запрещён.")
@@ -380,6 +385,8 @@ def main() -> int:
                 path = file.get_path()
                 if not path:
                     raise ValueError("Выберите локальный файл для резервной копии.")
+                if self.profile.get_text() != profile:
+                    raise ValueError("Имя профиля изменилось; откройте резервное копирование ещё раз.")
                 self._run_archive("Создание резервной копии Wine…",
                     lambda: windows_prefix_archive.backup_prefix(data_home, profile, Path(path)))
             except Exception as error:
@@ -408,6 +415,8 @@ def main() -> int:
                 path = file.get_path()
                 if not path:
                     raise ValueError("Выберите локальный архив.")
+                if self.profile.get_text() != profile:
+                    raise ValueError("Имя профиля изменилось; откройте восстановление ещё раз.")
                 prompt = Adw.AlertDialog(
                     heading="Восстановить в новый профиль?",
                     body=("Будет создан отдельный профиль Wine «" + profile +
@@ -425,11 +434,13 @@ def main() -> int:
                     self._run_archive("Проверка и восстановление профиля Wine…",
                         lambda: windows_prefix_archive.restore_prefix(data_home, Path(path), profile))
                 prompt.connect("response", confirmed)
+                self.restore_prompt = prompt
                 prompt.present(self.window)
             except Exception as error:
                 self.archive_status.set_label(str(error))
 
         def do_shutdown(self):
+            self.window = None
             self.pool.shutdown(wait=False, cancel_futures=True)
             super().do_shutdown()
 

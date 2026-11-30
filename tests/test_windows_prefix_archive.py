@@ -135,8 +135,23 @@ class PrefixArchiveTests(unittest.TestCase):
     def test_invalid_profile_and_relative_data_home_are_rejected(self):
         with self.assertRaises(ValueError):
             backup_prefix(self.data, "../escape", self.root / "bad.tar.gz")
-        with self.assertRaises(ValueError):
-            restore_prefix(Path("relative"), self.root / "missing.tar.gz", "safe")
+        archive = self.root / "game-backup.tar.gz"
+        backup_prefix(self.data, "game", archive)
+        with self.assertRaisesRegex(ValueError, "absolute"):
+            restore_prefix(Path("relative"), archive, "safe")
+
+    def test_restore_creates_a_missing_user_data_home(self):
+        archive = self.root / "game-backup.tar.gz"
+        backup_prefix(self.data, "game", archive)
+        new_data = self.root / "fresh-data"
+        result = restore_prefix(new_data, archive, "fresh")
+        self.assertTrue(Path(result["path"]).is_dir())
+        self.assertEqual((Path(result["path"]) / "system.reg").read_text(), "system registry\n")
+
+    def test_backup_rejects_a_symlink_chain_through_wine_z_drive(self):
+        os.symlink("dosdevices/z:/etc/passwd", self.prefix / "host-file")
+        with self.assertRaisesRegex(ValueError, "escapes"):
+            backup_prefix(self.data, "game", self.root / "chain.tar.gz")
 
 
 if __name__ == "__main__":
