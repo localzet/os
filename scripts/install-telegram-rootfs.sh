@@ -222,7 +222,7 @@ seen = set()
 def onerror(error):
     raise error
 
-# Absolute symlinks are interpreted inside this Flatpak files/ namespace, never on the CI host.
+# Flatpak files/ is mounted at /usr for runtimes and /app for apps; never resolve absolute links on the CI host.
 def resolve_payload_file(path):
     try:
         pending = list(path.relative_to(files_root).parts)
