@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise actual GTK confirmation dialogs against the rootless fixture."""
+import json
 import subprocess
 import sys
 import time
@@ -19,12 +20,17 @@ assert not engine.rootful
 assert "name=rootless" in engine._run("info", "--format", "{{json .SecurityOptions}}")
 app = create_application()
 errors = []
-deadline = time.monotonic() + 90
+deadline = time.monotonic() + 180
 phase = 0
 pointer_click_sent = False
 fixture = next(row for row in engine.inventory() if row.name == "localzet-rootless-ci")
 cid = fixture.id
 fixture_name = fixture.name
+image_id = next(row["ID"] for row in engine.resources("images")
+                if row["Repository"] + ":" + row["Tag"] == "localzet-rootless-ci:fixture")
+compose_source = json.dumps({"services": {"studio": {"image": image_id}}})
+networks_before = {row["ID"] for row in engine.resources("networks")}
+volumes_before = {row["Name"] for row in engine.resources("volumes")}
 
 
 def state():
@@ -138,6 +144,76 @@ def click_response(dialog, label):
     return True
 
 
+def walk_widgets(widget):
+    yield widget
+    child = widget.get_first_child()
+    while child is not None:
+        yield from walk_widgets(child)
+        child = child.get_next_sibling()
+
+
+def widget_roots():
+    roots = [app.window] if app.window is not None else []
+    index = 0
+    while index < len(roots):
+        getter = getattr(roots[index], "get_visible_dialog", None)
+        if callable(getter):
+            try:
+                child = getter()
+            except Exception:
+                child = None
+            if child is not None and all(child is not root for root in roots):
+                roots.append(child)
+        index += 1
+    return roots
+
+
+def all_widgets():
+    seen = set()
+    for root in widget_roots():
+        for widget in walk_widgets(root):
+            identity = id(widget)
+            if identity not in seen:
+                seen.add(identity)
+                yield widget
+
+
+def find_button(label):
+    matches = [widget for widget in all_widgets()
+               if isinstance(widget, Gtk.Button) and widget.get_label() == label
+               and widget.get_mapped()]
+    if len(matches) > 1:
+        raise AssertionError(f"Expected one mapped button {label!r}, found {len(matches)}")
+    return matches[0] if matches else None
+
+
+def click_button(label):
+    button = find_button(label)
+    if button is None or not button.get_sensitive():
+        return False
+    button.emit("clicked")
+    return True
+
+
+def find_editor():
+    matches = [widget for widget in all_widgets()
+               if isinstance(widget, Gtk.TextView) and widget.get_editable()
+               and widget.get_mapped()]
+    if len(matches) > 1:
+        raise AssertionError(f"Expected one Compose editor, found {len(matches)}")
+    return matches[0] if matches else None
+
+
+def find_label(prefix):
+    return next((widget for widget in all_widgets()
+                 if isinstance(widget, Gtk.Label) and widget.get_mapped()
+                 and widget.get_label().startswith(prefix)), None)
+
+
+def compose_rows():
+    return engine.studio_status(compose_source)
+
+
 def advance():
     global phase
     try:
@@ -203,6 +279,97 @@ def advance():
             select_fixture()
             capture("rootless-stopped")
             print("PASS: rootless GTK cancel, confirmed start/stop, real metrics and logs", flush=True)
+            app.navigate("compose")
+        elif phase == 10:
+            button = find_button("Открыть Compose Studio")
+            if button is None:
+                return GLib.SOURCE_CONTINUE
+            button.emit("clicked")
+        elif phase == 11:
+            editor = find_editor()
+            validate = find_button("Проверить")
+            if editor is None or validate is None:
+                return GLib.SOURCE_CONTINUE
+            editor.get_buffer().set_text(compose_source)
+            capture("rootless-compose-studio")
+            validate.emit("clicked")
+        elif phase == 12:
+            if find_label("Конфигурация принята Docker Compose.") is None:
+                return GLib.SOURCE_CONTINUE
+            save = find_button("Сохранить")
+            assert save is not None and save.get_sensitive()
+            save.emit("clicked")
+        elif phase == 13:
+            if find_label("Сохранён проект:") is None:
+                return GLib.SOURCE_CONTINUE
+            opened = find_button("Открыть")
+            assert opened is not None and opened.get_sensitive()
+            opened.emit("clicked")
+        elif phase == 14:
+            if find_label("Проект открыт.") is None:
+                return GLib.SOURCE_CONTINUE
+            deploy = find_button("Развернуть")
+            assert deploy is not None and not deploy.get_sensitive(), "Opening a saved project must invalidate prior validation"
+            validate = find_button("Проверить")
+            assert validate is not None and validate.get_sensitive()
+            validate.emit("clicked")
+        elif phase == 15:
+            if find_label("Конфигурация принята Docker Compose.") is None:
+                return GLib.SOURCE_CONTINUE
+            deploy = find_button("Развернуть")
+            assert deploy is not None and deploy.get_sensitive()
+            deploy.emit("clicked")
+        elif phase == 16:
+            if not click_button("Отмена"):
+                return GLib.SOURCE_CONTINUE
+            assert compose_rows() == (), "Cancel must not create Compose containers"
+            assert click_button("Развернуть"), "Compose deploy was not restored after cancel"
+        elif phase == 17:
+            if not click_button("Выполнить"):
+                return GLib.SOURCE_CONTINUE
+        elif phase == 18:
+            rows = compose_rows()
+            assert len(rows) == 1 and rows[0].state == "running", rows
+            capture("rootless-compose-running")
+            assert click_button("Состояние сервисов")
+        elif phase == 19:
+            if not find_button("Закрыть"):
+                return GLib.SOURCE_CONTINUE
+            capture("rootless-compose-inspect")
+            assert click_button("Закрыть")
+        elif phase == 20:
+            assert click_button("Стоп")
+        elif phase == 21:
+            if not click_button("Выполнить"):
+                return GLib.SOURCE_CONTINUE
+        elif phase == 22:
+            rows = compose_rows()
+            assert len(rows) == 1 and rows[0].state == "exited", rows
+            assert click_button("Старт")
+        elif phase == 23:
+            if not click_button("Выполнить"):
+                return GLib.SOURCE_CONTINUE
+        elif phase == 24:
+            rows = compose_rows()
+            assert len(rows) == 1 and rows[0].state == "running", rows
+            assert click_button("Рестарт")
+        elif phase == 25:
+            if not click_button("Выполнить"):
+                return GLib.SOURCE_CONTINUE
+        elif phase == 26:
+            rows = compose_rows()
+            assert len(rows) == 1 and rows[0].state == "running", rows
+            assert click_button("Down")
+        elif phase == 27:
+            if not click_button("Выполнить"):
+                return GLib.SOURCE_CONTINUE
+        elif phase == 28:
+            assert compose_rows() == (), "Compose Down left managed containers behind"
+            assert {row.name for row in engine.inventory()} == {"localzet-rootless-ci"}
+            assert {row["ID"] for row in engine.resources("networks")} == networks_before
+            assert {row["Name"] for row in engine.resources("volumes")} == volumes_before
+            capture("rootless-compose-down")
+            print("PASS: actual rootless Compose Studio validate/save/open/up/inspect/stop/start/restart/down", flush=True)
             phase += 1
             app.quit()
             return GLib.SOURCE_REMOVE
@@ -218,5 +385,5 @@ app.connect("activate", lambda *_: GLib.timeout_add(700, advance))
 rc = app.run([sys.argv[0]])
 if errors:
     raise SystemExit(errors[0])
-if rc or phase != 10:
+if rc or phase != 29:
     raise SystemExit("Incomplete rootless GTK test")
