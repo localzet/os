@@ -76,7 +76,13 @@ for kind in app runtime; do
         fi
         manifest="$payload_root/manifest.json"
         license_root="$payload_root/share/licenses"
-        [[ -s "$manifest" && -d "$license_root" ]]
+        if [[ ! -s "$manifest" || ! -d "$license_root" ]]; then
+            printf "Flatpak provenance payload incomplete: ref=%s location=%s payload_root=%s manifest=%s license_root=%s\\n" \
+                "$ref" "$location" "$payload_root" "$manifest" "$license_root" >&2
+            find "$files_root" -maxdepth 6 \
+                \( -name manifest.json -o -path "*/share/licenses/*" \) -print 2>/dev/null | head -n 100 >&2 || true
+            exit 2
+        fi
         if find "$license_root" -type l -print -quit | grep -q .; then
             echo "Symlinked Flatpak license entry is not accepted: $ref" >&2
             exit 2
