@@ -76,7 +76,7 @@ def main() -> int:
             self.version = Gtk.Label(wrap=True, xalign=0)
             self.version.add_css_class("dim-label")
             page.append(self.version)
-            self.status = Gtk.Label(wrap=True, xalign=0, selectable=True)
+            self.status = Gtk.Label(wrap=True, xalign=0)
             page.append(self.status)
             self.action = Gtk.Button()
             self.action.add_css_class("suggested-action")
