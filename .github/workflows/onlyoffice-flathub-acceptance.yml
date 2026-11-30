@@ -1,6 +1,9 @@
 name: ONLYOFFICE signed Flathub acceptance
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - test/onlyoffice-flathub-acceptance
   pull_request:
     branches:
       - test/aurora-professional-acceptance-base

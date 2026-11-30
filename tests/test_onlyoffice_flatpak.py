@@ -134,6 +134,8 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
     def test_smoke_waits_for_real_document_content_before_capture(self):
         source = SMOKE.read_text(encoding="utf-8")
         self.assertIn("wait_for_rendered_document", source)
+        self.assertIn("wait_for_app_exit", source)
+        self.assertIn("flatpak ps --user --columns=application", source)
         self.assertIn("for attempt in $(seq 1 120)", source)
         self.assertIn('if ocr_has_marker "$pending_ocr" "$marker"; then', source)
         self.assertIn("FAIL: rendered text not found after 120 seconds", source)
@@ -144,6 +146,8 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
 
     def test_smoke_opens_four_formats_and_reopens_saved_docx(self):
         source = SMOKE.read_text(encoding="utf-8")
+        self.assertIn("wait_for_app_exit", source)
+        self.assertIn("FAIL: ONLYOFFICE remained alive", source)
         for marker in (
             "Localzet-offline-review.docx",
             "Localzet-offline-review.xlsx",

@@ -105,10 +105,31 @@ wait_for_rendered_document() {
     return 1
 }
 
+wait_for_app_exit() {
+    local context="${1:-the next document}"
+    local running window
+    for attempt in $(seq 1 60); do
+        running="$(flatpak ps --user --columns=application 2>/dev/null || true)"
+        window="$(xdotool search --onlyvisible --name 'Localzet-offline-review' 2>/dev/null | head -n1 || true)"
+        if ! grep -Fxq "$app_id" <<< "$running" && [[ -z "$window" ]]; then
+            return 0
+        fi
+        if (( attempt % 10 == 0 )); then
+            echo "Waiting for ONLYOFFICE to exit before $context ($attempt/60)" >&2
+        fi
+        sleep 1
+    done
+    echo "FAIL: ONLYOFFICE remained alive before $context" >&2
+    flatpak ps --user --columns=application >&2 || true
+    xwininfo -root -tree >&2 || true
+    return 1
+}
+
 open_document() {
     local file="$1" marker="$2" stem window=""
     stem="$(basename "$file")"
     flatpak kill --user "$app_id" >/dev/null 2>&1 || true
+    wait_for_app_exit "opening $stem"
     setsid flatpak run --user "$app_id" "$file" > "$out/$stem.log" 2>&1 &
     pid=$!
     for attempt in $(seq 1 120); do
@@ -156,6 +177,7 @@ close_document() {
         wait "$pid" 2>/dev/null || true
     fi
     pid=""
+    wait_for_app_exit "the next document"
 }
 
 for item in \
