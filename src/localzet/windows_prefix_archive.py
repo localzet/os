@@ -129,7 +129,7 @@ def _validate_link(prefix: Path, relative: str, target: str) -> None:
     if relative == "dosdevices/z:" and target == "/":
         return
     if target.startswith("/"):
-        raise ValueError("Wine prefix symlink escapes the prefix directory")
+        raise ValueError(f"Wine prefix symlink {relative!r} -> {target!r} escapes the prefix directory")
     candidate = posixpath.normpath(posixpath.join(posixpath.dirname(relative), target))
     if candidate == ".." or candidate.startswith("../") or candidate.startswith("/"):
         raise ValueError("Wine prefix symlink escapes the prefix directory")
