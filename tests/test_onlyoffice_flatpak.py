@@ -176,6 +176,7 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
             "ctrl+p",
             "print range|all pages",
             "physical print output remains untested",
+            "DOCX/XLSX/PPTX edit-save-reopen verified",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "application/vnd.openxmlformats-officedocument.presentationml.presentation",
