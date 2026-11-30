@@ -42,6 +42,7 @@ class RootlessGtkScriptTests(unittest.TestCase):
         self.assertIn("localzet-rootless-ci:fixture", workflow)
         self.assertIn("localzet-rootless-ready", workflow)
         self.assertIn("rootless Compose Studio lifecycle", workflow)
+        self.assertIn("gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'", workflow)
         self.assertIn("out/containers-rootless-gtk/", workflow)
 
 
