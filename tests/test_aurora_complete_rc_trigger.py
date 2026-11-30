@@ -36,6 +36,10 @@ class AuroraCompleteRcTriggerTests(unittest.TestCase):
             WORKFLOW.count("github.head_ref == 'design/aurora-glass-installed-acceptance' && github.base_ref == 'integration/aurora-professional-candidate'"),
             3,
         )
+        self.assertEqual(
+            WORKFLOW.count("github.head_ref == 'ci/aurora-professional-current-candidate' && github.base_ref == 'integration/aurora-professional-candidate'"),
+            3,
+        )
 
     def test_candidate_pull_request_uses_same_complete_preloads(self):
         self.assertIn("github.base_ref == 'integration/aurora-professional-candidate'", WORKFLOW)
