@@ -1,5 +1,6 @@
 import hashlib
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -41,27 +42,196 @@ class RedistributionGateTests(unittest.TestCase):
         }
         self.telegram = Path(self.temp.name) / "telegram"
         self.telegram.mkdir()
-        (self.telegram / "app-info.txt").write_text(
+        app_ref = "app/org.telegram.desktop/x86_64/stable"
+        runtime_ref = "runtime/org.freedesktop.Platform/x86_64/24.08"
+        app_commit = "a" * 64
+        runtime_commit = "b" * 64
+        refs = [
+            (app_ref, app_commit, "6.2.0", "GPL-3.0", "LICENSE", b"Telegram GPL-3.0 fixture\n"),
+            (runtime_ref, runtime_commit, "24.08", "MIT", "COPYING", b"Runtime MIT fixture\n"),
+        ]
+        runtime_value = runtime_ref.removeprefix("runtime/")
+        app_info = (
             "ID: org.telegram.desktop\n"
-            "Ref: app/org.telegram.desktop/x86_64/stable\n"
+            f"Ref: {app_ref}\n"
             "License: GPL-3.0\n"
             "Origin: flathub\n"
-            "Commit: " + "a" * 64 + "\n",
-            encoding="utf-8",
+            f"Commit: {app_commit}\n"
+            f"Runtime: {runtime_value}\n"
         )
-        (self.telegram / "refs.tsv").write_text(
-            "app/org.telegram.desktop/x86_64/stable\t" + "a" * 64 + "\tflathub\n",
-            encoding="utf-8",
-        )
+        (self.telegram / "app-info.txt").write_text(app_info, encoding="utf-8")
+        (self.telegram / "app-commit").write_text(app_commit + "\n", encoding="utf-8")
+        (self.telegram / "permissions.txt").write_text("shared=network;filesystem=host;\n", encoding="utf-8")
+        manifest_dir = self.telegram / "manifests"
+        manifest_dir.mkdir()
         installed_review = self.root / "usr/share/localzet/telegram-review"
         installed_review.mkdir(parents=True)
-        (installed_review / "app-commit").write_text("a" * 64 + "\n", encoding="utf-8")
-        (installed_review / "refs.tsv").write_text(
-            (self.telegram / "refs.tsv").read_text(encoding="utf-8"), encoding="utf-8"
-        )
+        installed_manifest_dir = installed_review / "manifests"
+        installed_manifest_dir.mkdir()
+        ref_rows = ["\t".join(("ref", "commit", "origin"))]
+        provenance_rows = [
+            "\t".join(("ref", "commit", "origin", "version", "license", "manifest_sha256", "license_file_count"))
+        ]
+        license_rows = ["\t".join(("ref", "path", "sha256"))]
+        self.telegram_payloads = {}
+        for ref, commit, version, license_id, license_path, license_bytes in refs:
+            ref_rows.append("\t".join((ref, commit, "flathub")))
+            manifest = {
+                "id": ref,
+                "modules": [{
+                    "name": "fixture",
+                    "sources": [{
+                        "type": "archive",
+                        "url": "https://example.invalid/source.tar.gz",
+                        "sha256": "c" * 64,
+                    }],
+                }],
+            }
+            manifest_bytes = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+            slug = ref.translate(str.maketrans({"/": "_", ".": "_"}))
+            (manifest_dir / f"{slug}.json").write_bytes(manifest_bytes)
+            (installed_manifest_dir / f"{slug}.json").write_bytes(manifest_bytes)
+            kind, app_id, arch, ref_branch = ref.split("/")
+            payload_root = (
+                self.root / "var/lib/flatpak" / kind / app_id / arch / ref_branch / commit
+                / "files"
+            )
+            payload_root.mkdir(parents=True)
+            (payload_root / "manifest.json").write_bytes(manifest_bytes)
+            license_root = payload_root / "share/licenses"
+            license_root.mkdir(parents=True)
+            (license_root / license_path).write_bytes(license_bytes)
+            self.telegram_payloads[ref] = payload_root
+            license_sha = hashlib.sha256(license_bytes).hexdigest()
+            license_rows.append("\t".join((ref, license_path, license_sha)))
+            provenance_rows.append("\t".join((
+                ref, commit, "flathub", version, license_id, manifest_sha, "1"
+            )))
+        for name, rows in (
+            ("refs.tsv", ref_rows),
+            ("provenance.tsv", provenance_rows),
+            ("licenses.tsv", license_rows),
+        ):
+            (self.telegram / name).write_text("\n".join(rows) + "\n", encoding="utf-8")
+        for name in ("app-commit", "app-info.txt", "permissions.txt", "refs.tsv",
+                     "provenance.tsv", "licenses.tsv"):
+            (installed_review / name).write_bytes((self.telegram / name).read_bytes())
+        for path in manifest_dir.iterdir():
+            (installed_manifest_dir / path.name).write_bytes(path.read_bytes())
         desktop = self.root / "var/lib/flatpak/exports/share/applications/org.telegram.desktop.desktop"
         desktop.parent.mkdir(parents=True)
         desktop.write_text("[Desktop Entry]\nName=Telegram\n", encoding="utf-8")
+        self.add_gl_extension_fixture()
+
+
+    def add_gl_extension_fixture(self):
+        base_ref = "runtime/org.freedesktop.Platform/x86_64/26.08"
+        base_commit = "d" * 64
+        gl_ref = "runtime/org.freedesktop.Platform.GL.default/x86_64/26.08"
+        gl_commit = "e" * 64
+        source_commit = "f" * 40
+        base_manifest = {
+            "id": base_ref,
+            "modules": [{"name": "base", "sources": [{
+                "type": "archive", "url": "https://example.invalid/runtime.tar.gz",
+                "sha256": "a" * 64,
+            }]}],
+        }
+        base_bytes = json.dumps(base_manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        base_sha = hashlib.sha256(base_bytes).hexdigest()
+        base_slug = base_ref.translate(str.maketrans({"/": "_", ".": "_"}))
+        (self.telegram / "manifests" / f"{base_slug}.json").write_bytes(base_bytes)
+        installed_review = self.root / "usr/share/localzet/telegram-review"
+        (installed_review / "manifests" / f"{base_slug}.json").write_bytes(base_bytes)
+        base_payload = (
+            self.root / "var/lib/flatpak/runtime/org.freedesktop.Platform/x86_64/26.08"
+            / base_commit / "files"
+        )
+        (base_payload / "share/licenses").mkdir(parents=True)
+        (base_payload / "manifest.json").write_bytes(base_bytes)
+        (base_payload / "share/licenses/COPYING").write_text("Freedesktop runtime MIT fixture\n", encoding="utf-8")
+        self.telegram_payloads[base_ref] = base_payload
+        base_license_sha = hashlib.sha256(b"Freedesktop runtime MIT fixture\n").hexdigest()
+
+        gl_slug = gl_ref.translate(str.maketrans({"/": "_", ".": "_"}))
+        element = (
+            "# SPDX-License-Identifier: MIT\n"
+            "kind: flatpak_image\n"
+            "build-depends:\n"
+            "  - elements/extensions/mesa/mesa-metainfo.bst\n"
+            "  - elements/extensions/mesa/mesa.bst\n"
+            "metadata:\n"
+            "  Runtime:\n"
+            "    name: org.freedesktop.Platform.GL.default\n"
+            "  ExtensionOf:\n"
+            "    ref: runtime/org.freedesktop.Platform/x86_64/26.08\n"
+        )
+        element_bytes = element.encode("utf-8")
+        element_sha = hashlib.sha256(element_bytes).hexdigest()
+        source_data = {
+            "schema": "localzet.flatpak.buildstream.v1",
+            "gitlab_commit_verified": True,
+            "ref": gl_ref,
+            "ostree_commit": gl_commit,
+            "origin": "flathub",
+            "version": "26.2.8",
+            "license": "MIT",
+            "source_repository": "https://gitlab.com/freedesktop-sdk/freedesktop-sdk",
+            "source_commit": source_commit,
+            "element": "elements/flatpak-images/mesa.bst",
+            "element_sha256": element_sha,
+        }
+        source_bytes = (json.dumps(source_data, sort_keys=True, indent=2) + "\n").encode("utf-8")
+        info_text = (
+            "Mesa - Mesa - The 3D Graphics Library\n"
+            "ID: org.freedesktop.Platform.GL.default\n"
+            f"Ref: {gl_ref}\n"
+            "Version: 26.2.8\n"
+            "License: MIT\n"
+            "Origin: flathub\n"
+            f"Commit: {gl_commit}\n"
+            f"Subject: {source_commit}\n"
+        )
+        metadata_text = (
+            "[Runtime]\n"
+            "name = org.freedesktop.Platform.GL.default\n"
+            "runtime = org.freedesktop.Platform/x86_64/26.08\n"
+            "sdk = org.freedesktop.Sdk/x86_64/26.08\n\n"
+            "[ExtensionOf]\n"
+            "ref = runtime/org.freedesktop.Platform/x86_64/26.08\n"
+        )
+        for name in ("sources", "infos", "metadata"):
+            (self.telegram / name).mkdir(exist_ok=True)
+            (installed_review / name).mkdir(exist_ok=True)
+        (self.telegram / "manifests" / f"{gl_slug}.bst").write_bytes(element_bytes)
+        (installed_review / "manifests" / f"{gl_slug}.bst").write_bytes(element_bytes)
+        (self.telegram / "sources" / f"{gl_slug}.json").write_bytes(source_bytes)
+        (installed_review / "sources" / f"{gl_slug}.json").write_bytes(source_bytes)
+        (self.telegram / "infos" / f"{gl_slug}.txt").write_text(info_text, encoding="utf-8")
+        (installed_review / "infos" / f"{gl_slug}.txt").write_text(info_text, encoding="utf-8")
+        (self.telegram / "metadata" / f"{gl_slug}.ini").write_text(metadata_text, encoding="utf-8")
+        (installed_review / "metadata" / f"{gl_slug}.ini").write_text(metadata_text, encoding="utf-8")
+        gl_payload = (
+            self.root / "var/lib/flatpak/runtime/org.freedesktop.Platform.GL.default/x86_64/26.08"
+            / gl_commit / "files"
+        )
+        (gl_payload / "share/licenses").mkdir(parents=True)
+        (gl_payload / "share/licenses/COPYING").write_text("Mesa MIT fixture\n", encoding="utf-8")
+        self.telegram_payloads[gl_ref] = gl_payload
+        gl_license_sha = hashlib.sha256(b"Mesa MIT fixture\n").hexdigest()
+
+        with (self.telegram / "refs.tsv").open("a", encoding="utf-8") as stream:
+            stream.write(f"{base_ref}\t{base_commit}\tflathub\n")
+            stream.write(f"{gl_ref}\t{gl_commit}\tflathub\n")
+        with (self.telegram / "provenance.tsv").open("a", encoding="utf-8") as stream:
+            stream.write(f"{base_ref}\t{base_commit}\tflathub\t26.08\tMIT\t{base_sha}\t1\n")
+            stream.write(f"{gl_ref}\t{gl_commit}\tflathub\t26.2.8\tMIT\t{element_sha}\t1\n")
+        with (self.telegram / "licenses.tsv").open("a", encoding="utf-8") as stream:
+            stream.write(f"{base_ref}\tCOPYING\t{base_license_sha}\n")
+            stream.write(f"{gl_ref}\tCOPYING\t{gl_license_sha}\n")
+        for name in ("refs.tsv", "provenance.tsv", "licenses.tsv"):
+            (installed_review / name).write_bytes((self.telegram / name).read_bytes())
 
     def evaluate(self):
         return gate.evaluate(self.root, self.inventory, self.office, self.usernet,
@@ -139,6 +309,44 @@ class RedistributionGateTests(unittest.TestCase):
         self.assertFalse(self.evaluate()["allowed"])
 
 
+
+    def test_gl_extension_source_commit_must_match_signed_subject(self):
+        slug = "runtime_org_freedesktop_Platform_GL_default_x86_64_26_08"
+        info = self.telegram / "infos" / f"{slug}.txt"
+        installed = self.root / "usr/share/localzet/telegram-review/infos" / f"{slug}.txt"
+        tampered = info.read_text(encoding="utf-8").replace("Subject: " + "f" * 40,
+                                                            "Subject: " + "a" * 40)
+        info.write_text(tampered, encoding="utf-8")
+        installed.write_text(tampered, encoding="utf-8")
+        self.assertFalse(self.evaluate()["allowed"])
+
+    def test_gl_extension_element_hash_must_match_pinned_source_receipt(self):
+        slug = "runtime_org_freedesktop_Platform_GL_default_x86_64_26_08"
+        manifest = self.telegram / "manifests" / f"{slug}.bst"
+        installed = self.root / "usr/share/localzet/telegram-review/manifests" / f"{slug}.bst"
+        tampered = manifest.read_text(encoding="utf-8") + "# altered\n"
+        manifest.write_text(tampered, encoding="utf-8")
+        installed.write_text(tampered, encoding="utf-8")
+        self.assertFalse(self.evaluate()["allowed"])
+
+    def test_gl_extension_requires_the_declared_base_runtime(self):
+        slug = "runtime_org_freedesktop_Platform_GL_default_x86_64_26_08"
+        metadata = self.telegram / "metadata" / f"{slug}.ini"
+        installed = self.root / "usr/share/localzet/telegram-review/metadata" / f"{slug}.ini"
+        changed = metadata.read_text(encoding="utf-8").replace(
+            "runtime/org.freedesktop.Platform/x86_64/26.08",
+            "runtime/org.freedesktop.Platform/x86_64/25.08",
+        )
+        metadata.write_text(changed, encoding="utf-8")
+        installed.write_text(changed, encoding="utf-8")
+        self.assertFalse(self.evaluate()["allowed"])
+
+    def test_gl_extension_license_hash_is_verified(self):
+        gl_ref = "runtime/org.freedesktop.Platform.GL.default/x86_64/26.08"
+        payload = self.telegram_payloads[gl_ref]
+        (payload / "share/licenses/COPYING").write_text("tampered Mesa license\n", encoding="utf-8")
+        self.assertFalse(self.evaluate()["allowed"])
+
     def test_missing_installed_telegram_app_blocks_even_with_valid_review_metadata(self):
         desktop = self.root / "var/lib/flatpak/exports/share/applications/org.telegram.desktop.desktop"
         desktop.unlink()
@@ -153,6 +361,15 @@ class RedistributionGateTests(unittest.TestCase):
         (self.telegram / "refs.tsv").write_text("", encoding="utf-8")
         self.assertFalse(self.evaluate()["allowed"])
 
+    def test_telegram_payload_license_hash_mismatch_blocks(self):
+        payload = self.telegram_payloads["app/org.telegram.desktop/x86_64/stable"]
+        (payload / "share/licenses/LICENSE").write_bytes(b"tampered license\n")
+        self.assertFalse(self.evaluate()["allowed"])
+
+    def test_telegram_payload_manifest_must_match_reviewed_source(self):
+        payload = self.telegram_payloads["runtime/org.freedesktop.Platform/x86_64/24.08"]
+        (payload / "manifest.json").write_text("{}", encoding="utf-8")
+        self.assertFalse(self.evaluate()["allowed"])
 
 if __name__ == "__main__":
     unittest.main()
