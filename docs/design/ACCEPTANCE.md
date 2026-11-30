@@ -108,3 +108,24 @@ empty-file digest and sibling license text. Every other empty license entry,
 changed runtime commit, symlink substitution or missing component license
 remains a hard failure. A runtime update therefore requires a fresh review;
 this exception does not omit or replace the actual Zstandard license.
+
+
+
+## Distribution-gate correction — 2026-12-01
+
+The package inventory is a review inventory, not a licensing verdict. A present
+Debian copyright file is marked \`present-unreviewed\`; it does not imply
+redistribution approval. The release gate now requires all three conditions:
+\`status=reviewed\`, \`redistribution_approved=true\`, and an empty
+\`license_review_required\` list, in addition to no missing copyright notices
+and the existing application-specific checks. A successful QEMU installation
+is not distribution approval.
+
+**Withdrawn:** run \`46507697779\` uploaded artifact \`15424091651\` as
+\`aurora-complete-rc-distributable-image\` even though its own
+\`package-inventory.json\` reported \`status=review-required\` and
+\`redistribution_approved=false\` for 1,654 installed packages. Do not download,
+install or redistribute that artifact. The available repository integration
+cannot revoke that historical Actions artifact; it remains subject to GitHub's
+normal artifact retention. The corrected gate prevents future distributable
+uploads until the package review is complete.

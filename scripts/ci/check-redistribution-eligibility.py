@@ -686,7 +686,14 @@ def evaluate(root: Path, inventory: dict, office: dict, usernet: dict,
     root = root.resolve(strict=True)
     packages = inventory.get("packages")
     missing_copyright = inventory.get("copyright_review_required")
-    if not isinstance(packages, list) or not isinstance(missing_copyright, list):
+    license_review_required = inventory.get("license_review_required")
+    inventory_status = inventory.get("status")
+    redistribution_approved = inventory.get("redistribution_approved")
+    if (not isinstance(packages, list)
+            or not isinstance(missing_copyright, list)
+            or not isinstance(license_review_required, list)
+            or not isinstance(inventory_status, str)
+            or not isinstance(redistribution_approved, bool)):
         raise ValueError("Package inventory is incomplete; refusing ISO publication")
 
     office_installed, office_allowed = office_state(root, office, packages)
@@ -696,6 +703,13 @@ def evaluate(root: Path, inventory: dict, office: dict, usernet: dict,
     telegram_allowed = telegram_state(root, telegram_review)
 
     blockers = []
+    if (inventory_status != "reviewed" or redistribution_approved is not True
+            or license_review_required):
+        blockers.append(
+            "Ubuntu package inventory is not approved for redistribution: "
+            f"status={inventory_status!r}, approved={redistribution_approved}, "
+            f"packages_pending_license_review={len(license_review_required)}."
+        )
     if office_installed and not office_allowed:
         blockers.append(
             "ONLYOFFICE exact corresponding source/build mapping, redistribution status, "

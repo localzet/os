@@ -105,9 +105,12 @@ def collect(root: Path, manifest: Path) -> dict:
         row["copyright"] = notice(root, row["package"], row["binary"])
     missing = [row["binary"] for row in packages
                if row["copyright"]["status"] != "present-unreviewed"]
+    license_review_required = [row["binary"] for row in packages
+                               if row["copyright"]["status"] != "reviewed"]
     return {"schema": 1, "status": "review-required",
             "filesystem_manifest_sha256": hashlib.sha256(data).hexdigest(),
             "package_count": len(packages), "copyright_review_required": missing,
+            "license_review_required": license_review_required,
             "redistribution_approved": False, "packages": packages}
 
 

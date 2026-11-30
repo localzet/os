@@ -21,7 +21,13 @@ class RedistributionGateTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name) / "root"
         self.root.mkdir()
-        self.inventory = {"packages": [], "copyright_review_required": []}
+        self.inventory = {
+            "status": "reviewed",
+            "redistribution_approved": True,
+            "license_review_required": [],
+            "packages": [],
+            "copyright_review_required": [],
+        }
         self.office = {
             "source": {"mapping_status": "verified"},
             "licensing": {"redistribution_status": "verified"},
@@ -461,6 +467,27 @@ class RedistributionGateTests(unittest.TestCase):
         self.assertTrue(result["netbird_present"])
         self.assertFalse(result["allowed"])
         self.assertTrue(any("NetBird is installed or bundled" in item for item in result["blockers"]))
+
+    def test_unreviewed_package_inventory_blocks_even_when_notices_exist(self):
+        self.inventory["status"] = "review-required"
+        self.inventory["redistribution_approved"] = False
+        self.inventory["license_review_required"] = ["example-package"]
+        result = self.evaluate()
+        self.assertFalse(result["allowed"])
+        self.assertTrue(any("not approved for redistribution" in item for item in result["blockers"]))
+
+    def test_false_redistribution_approval_blocks(self):
+        self.inventory["redistribution_approved"] = False
+        self.assertFalse(self.evaluate()["allowed"])
+
+    def test_pending_license_review_blocks_even_if_approval_flag_is_true(self):
+        self.inventory["license_review_required"] = ["example-package"]
+        self.assertFalse(self.evaluate()["allowed"])
+
+    def test_missing_license_review_inventory_is_incomplete(self):
+        del self.inventory["license_review_required"]
+        with self.assertRaisesRegex(ValueError, "Package inventory is incomplete"):
+            self.evaluate()
 
     def test_missing_copyright_blocks(self):
         self.inventory["copyright_review_required"] = ["example-package"]
