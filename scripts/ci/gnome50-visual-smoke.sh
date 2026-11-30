@@ -252,11 +252,11 @@ low_ratio = glass_low_sigma / base_low_sigma
 print("High-frequency detail ratio:", round(high_ratio, 3))
 print("Low-frequency color retention:", round(low_ratio, 3))
 print("Compositor glass verdict:",
-      "wallpaper-only background blur verified" if high_ratio < .15 and low_ratio > .15
+      "wallpaper-only background blur verified" if high_ratio < .15 and low_ratio > .20
       else "unverified blur; do not promote")
 if high_ratio >= .15:
     raise SystemExit("Shell.BlurEffect BACKGROUND retained checkerboard detail")
-if low_ratio <= .15:
+if low_ratio <= .20:
     raise SystemExit("Glass became an opaque tint; low-frequency wallpaper detail vanished")
 PY
   cat "$OUT/glass-quality.txt"
