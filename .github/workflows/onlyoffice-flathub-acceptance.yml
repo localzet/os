@@ -1,0 +1,133 @@
+name: ONLYOFFICE signed Flathub acceptance
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - test/onlyoffice-flathub-acceptance
+      - test/onlyoffice-flathub-candidate-acceptance
+      - integration/aurora-professional-candidate
+  pull_request:
+    branches:
+      - test/aurora-professional-acceptance-base
+      - integration/aurora-professional-candidate
+    paths:
+      - '.github/workflows/onlyoffice-flathub-acceptance.yml'
+      - 'config/upstream/onlyoffice-flathub.json'
+      - 'config/test-tools/python-pptx.json'
+      - 'scripts/ci/audit-onlyoffice-flathub.py'
+      - 'scripts/ci/office-flatpak-docx-fixture.py'
+      - 'scripts/ci/office-formats-fixture.py'
+      - 'scripts/ci/onlyoffice-flathub-smoke.sh'
+      - 'scripts/ci/office_ocr.py'
+      - 'scripts/visual-evidence.py'
+      - 'tests/test_onlyoffice_flatpak.py'
+permissions:
+  contents: read
+concurrency:
+  group: onlyoffice-flathub-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  signed-flathub-offline-office:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run repository and catalog tests
+        run: make test
+      - name: Install Flatpak and offline GUI evidence tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            flatpak git xvfb xauth xdotool x11-utils imagemagick openbox dbus-x11 \
+            python3-pil python3-lxml python3-typing-extensions python3-xlsxwriter \
+            fonts-dejavu-core tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus
+      - name: Checkout the pinned MIT PPTX fixture generator
+        run: |
+          tool_json=config/test-tools/python-pptx.json
+          pptx_tag="$(python3 -c 'import json; print(json.load(open("'"$tool_json"'"))["tag"])')"
+          pptx_tag_object="$(python3 -c 'import json; print(json.load(open("'"$tool_json"'"))["tag_object"])')"
+          pptx_commit="$(python3 -c 'import json; print(json.load(open("'"$tool_json"'"))["commit"])')"
+          git clone --no-checkout https://github.com/scanny/python-pptx.git "$RUNNER_TEMP/python-pptx"
+          git -C "$RUNNER_TEMP/python-pptx" fetch --depth 1 origin "refs/tags/$pptx_tag:refs/tags/$pptx_tag"
+          test "$(git -C "$RUNNER_TEMP/python-pptx" rev-parse "$pptx_tag")" = "$pptx_tag_object"
+          test "$(git -C "$RUNNER_TEMP/python-pptx" rev-parse "$pptx_tag^{}")" = "$pptx_commit"
+          git -C "$RUNNER_TEMP/python-pptx" -c advice.detachedHead=false checkout --detach "$pptx_commit"
+          grep -F 'The MIT License (MIT)' "$RUNNER_TEMP/python-pptx/LICENSE"
+          grep -F 'Copyright (c) 2013 Steve Canny' "$RUNNER_TEMP/python-pptx/LICENSE"
+          echo "PYTHONPATH=$RUNNER_TEMP/python-pptx/src" >> "$GITHUB_ENV"
+          mkdir -p out/office-flathub
+          printf '%s\n' "$pptx_tag" > out/office-flathub/python-pptx-tag.txt
+          printf '%s\n' "$pptx_commit" > out/office-flathub/python-pptx-commit.txt
+          cp "$RUNNER_TEMP/python-pptx/LICENSE" out/office-flathub/python-pptx-LICENSE.txt
+      - name: Audit the pinned upstream Flathub manifest
+        env:
+          MANIFEST_COMMIT: 5fa3fb24a2c0a8773c5480018d363a490f507f30
+        run: |
+          test "$MANIFEST_COMMIT" = "$(python3 -c 'import json; print(json.load(open("config/upstream/onlyoffice-flathub.json"))["manifest"]["commit"])')"
+          git clone --no-checkout https://github.com/flathub/org.onlyoffice.desktopeditors.git "$RUNNER_TEMP/onlyoffice-flathub-manifest"
+          git -C "$RUNNER_TEMP/onlyoffice-flathub-manifest" fetch --depth 1 origin "$MANIFEST_COMMIT"
+          git -C "$RUNNER_TEMP/onlyoffice-flathub-manifest" -c advice.detachedHead=false checkout --detach "$MANIFEST_COMMIT"
+          test "$(git -C "$RUNNER_TEMP/onlyoffice-flathub-manifest" rev-parse HEAD)" = "$MANIFEST_COMMIT"
+          manifest_blob="$(git -C "$RUNNER_TEMP/onlyoffice-flathub-manifest" rev-parse "$MANIFEST_COMMIT:org.onlyoffice.desktopeditors.json")"
+          metainfo_blob="$(git -C "$RUNNER_TEMP/onlyoffice-flathub-manifest" rev-parse "$MANIFEST_COMMIT:org.onlyoffice.desktopeditors.metainfo.xml")"
+          test "$manifest_blob" = "$(python3 -c 'import json; print(json.load(open("config/upstream/onlyoffice-flathub.json"))["manifest"]["git_blob_sha"])')"
+          test "$metainfo_blob" = "$(python3 -c 'import json; print(json.load(open("config/upstream/onlyoffice-flathub.json"))["manifest"]["metainfo_blob_sha"])')"
+          mkdir -p out/office-flathub
+          printf '%s\n' "$MANIFEST_COMMIT" > out/office-flathub/manifest-commit.txt
+          printf '%s\n' "$manifest_blob" > out/office-flathub/manifest-blob.txt
+          printf '%s\n' "$metainfo_blob" > out/office-flathub/metainfo-blob.txt
+          python3 scripts/ci/audit-onlyoffice-flathub.py \
+            config/upstream/onlyoffice-flathub.json \
+            "$RUNNER_TEMP/onlyoffice-flathub-manifest/org.onlyoffice.desktopeditors.json" \
+            "$RUNNER_TEMP/onlyoffice-flathub-manifest/org.onlyoffice.desktopeditors.metainfo.xml"
+      - name: Add the official signed Flathub remote and verify the installed commit
+        env:
+          FLATPAK_USER_DIR: ${{ runner.temp }}/onlyoffice-flatpak-user
+          APP_ID: org.onlyoffice.desktopeditors
+        run: |
+          mkdir -p "$FLATPAK_USER_DIR"
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak remotes --user --show-details | tee "$RUNNER_TEMP/flathub-remotes.txt"
+          grep -F flathub "$RUNNER_TEMP/flathub-remotes.txt"
+          remote_config="$FLATPAK_USER_DIR/repo/config"
+          test -s "$remote_config"
+          grep -F '[remote "flathub"]' "$remote_config"
+          grep -E '^gpg-verify=true$' "$remote_config"
+          grep -E '^url=https://(dl\.)?flathub.org/repo/$' "$remote_config"
+          flatpak remote-info --user --show-commit flathub "$APP_ID" | tee "$RUNNER_TEMP/flathub-remote-commit-before.raw"
+          remote_commit_before="$(grep -Eo '[0-9a-f]{64}' "$RUNNER_TEMP/flathub-remote-commit-before.raw" | tail -n1)"
+          [[ "$remote_commit_before" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s\n' "$remote_commit_before" | tee "$RUNNER_TEMP/flathub-remote-commit-before.txt"
+          flatpak install --user --noninteractive --assumeyes flathub "$APP_ID"
+          flatpak info --user --show-commit "$APP_ID" | tee "$RUNNER_TEMP/flathub-installed-commit.raw"
+          installed_commit="$(grep -Eo '[0-9a-f]{64}' "$RUNNER_TEMP/flathub-installed-commit.raw" | tail -n1)"
+          flatpak remote-info --user --show-commit flathub "$APP_ID" | tee "$RUNNER_TEMP/flathub-remote-commit-after.raw"
+          remote_commit_after="$(grep -Eo '[0-9a-f]{64}' "$RUNNER_TEMP/flathub-remote-commit-after.raw" | tail -n1)"
+          [[ "$remote_commit_after" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s\n' "$remote_commit_after" | tee "$RUNNER_TEMP/flathub-remote-commit-after.txt"
+          test "$installed_commit" = "$remote_commit_after"
+          flatpak info --user --show-permissions "$APP_ID" | tee "$RUNNER_TEMP/flathub-permissions.txt"
+          flatpak info --user --show-metadata "$APP_ID" > "$RUNNER_TEMP/flathub-installed-metadata.txt"
+          mkdir -p out/office-flathub
+          cp "$RUNNER_TEMP/flathub-remotes.txt" "$RUNNER_TEMP/flathub-remote-commit-before.txt" \
+            "$RUNNER_TEMP/flathub-remote-commit-after.txt" "$RUNNER_TEMP/flathub-remote-commit-before.raw" \
+            "$RUNNER_TEMP/flathub-remote-commit-after.raw" "$RUNNER_TEMP/flathub-installed-commit.raw" \
+            "$RUNNER_TEMP/flathub-permissions.txt" "$RUNNER_TEMP/flathub-installed-metadata.txt" \
+            out/office-flathub/
+      - name: Render DOCX, XLSX, PPTX and PDF with networking disabled
+        env:
+          FLATPAK_USER_DIR: ${{ runner.temp }}/onlyoffice-flatpak-user
+        run: |
+          runner_user="$(id -un)"
+          sudo unshare --net -- runuser -u "$runner_user" -- env \
+            FLATPAK_USER_DIR="$FLATPAK_USER_DIR" PYTHONPATH="$PYTHONPATH" \
+            LOCALZET_DISPOSABLE_VM=1 LIBGL_ALWAYS_SOFTWARE=1 PATH="$PATH" \
+            xvfb-run -a -s '-screen 0 1440x900x24' \
+            dbus-run-session -- bash scripts/ci/onlyoffice-flathub-smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: onlyoffice-flathub-offline-evidence
+          path: out/office-flathub/
+          if-no-files-found: warn
+          retention-days: 7
