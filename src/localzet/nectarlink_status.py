@@ -19,7 +19,7 @@ MAX_TOKEN_FILE = 4096
 MAX_RESPONSE = 64 * 1024
 MAX_DEVICES = 32
 _LINKS = frozenset(("lan", "usb", "relay", "bluetooth", "connecting", "offline"))
-_TOKEN = re.compile(r"[0-9a-fA-F]{64}\\Z")
+_TOKEN = re.compile(r"[0-9a-fA-F]{64}\Z")
 
 
 @dataclass(frozen=True)

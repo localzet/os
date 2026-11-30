@@ -222,7 +222,7 @@ def main() -> int:
                 self.refresh()
                 self.refresh_devices()
                 if not process.get_successful():
-                    self.status.set_label("Установка не завершена.\\n" + (output or "")[-1500:])
+                    self.status.set_label("Установка не завершена.\n" + (output or "")[-1500:])
             except Exception as error:
                 self.refresh()
                 self.status.set_label(str(error))
