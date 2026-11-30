@@ -362,5 +362,21 @@ class WallpaperGlassTests(unittest.TestCase):
         self.assertNotIn('Localzet Launcher: activated org.gnome.Nautilus.desktop', smoke)
 
 
+    def test_reduced_motion_disables_and_restores_compositor_glass(self):
+        wallpaper = (ROOT / "extensions/localzet-shell@localzet.com/wallpaper-glass.js").read_text()
+        dock = (ROOT / "extensions/localzet-shell@localzet.com/dock.js").read_text()
+        panel = (ROOT / "extensions/localzet-shell@localzet.com/panel.js").read_text()
+        smoke = (ROOT / "scripts/ci/gnome50-visual-smoke.sh").read_text()
+        self.assertIn("return 'animations-disabled';", wallpaper)
+        self.assertIn("changed::enable-animations", wallpaper)
+        self.assertIn("changed::enable-animations", dock)
+        self.assertIn("changed::enable-animations", panel)
+        self.assertIn("panel opaque fallback reason=' + reason", panel)
+        self.assertIn("opaque fallback launcher reason=animations-disabled", wallpaper)
+        self.assertIn("enable-animations false", smoke)
+        self.assertIn("enable-animations true", smoke)
+        self.assertIn("launcher_glass_after > launcher_glass_before", smoke)
+        self.assertIn("PASS: reduced-motion disables and restores panel, dock and launcher", smoke)
+
 if __name__ == "__main__":
     unittest.main()
