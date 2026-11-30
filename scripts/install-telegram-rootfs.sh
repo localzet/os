@@ -98,7 +98,7 @@ for kind in app runtime; do
         if [[ -n "$extension_id" ]]; then
             subject="$(awk -F: '$1 ~ /^[[:space:]]*Subject[[:space:]]*$/ {sub(/^[[:space:]]*/, "", $2); print $2; exit}' <<< "$info")"
             if [[ ! "$subject" =~ ([a-f0-9]{40})$ ]]; then
-                printf 'Mesa extension has no pinned Freedesktop SDK source commit: %s\n' "$ref" >&2
+                printf 'BuildStream extension has no pinned Freedesktop SDK source commit: %s\n' "$ref" >&2
                 exit 2
             fi
             source_commit="${BASH_REMATCH[1]}"
