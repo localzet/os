@@ -383,7 +383,15 @@ def advance():
                 return GLib.SOURCE_CONTINUE
         elif phase == 18:
             rows = compose_rows()
-            assert len(rows) == 1 and rows[0].state == "running", rows
+            if len(rows) != 1 or rows[0].state != "running":
+                compose_state = getattr(app, "_compose_state", None)
+                status_widget = compose_state.get("status") if compose_state else None
+                status_text = status_widget.get_label() if status_widget else "<missing status widget>"
+                print(f"Compose deploy status: {status_text}", flush=True)
+                print("Compose projects:", engine._run("compose", "ls", "--all", "--format", "json"), flush=True)
+                print("All containers:", engine._run("container", "ls", "--all", "--no-trunc", "--format", "{{json .}}"), flush=True)
+                capture("rootless-compose-deploy-failed")
+                raise AssertionError(f"Compose up did not create exactly one running managed container: {rows}")
             capture("rootless-compose-running")
             assert click_button("Состояние сервисов")
         elif phase == 19:
