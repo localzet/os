@@ -26,17 +26,22 @@ jobs:
         run: |
           sudo apt-get -o Acquire::Retries=3 update
           sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 python3-pil xvfb xauth dbus-x11 xdotool imagemagick gnome-control-center nautilus ptyxis
-      - name: Start real Localzet Connect window and capture phone status
+      - name: Start Localzet Connect with API disabled, then opt in
         run: |
           bash -n scripts/ci/connect-gtk-smoke.sh
           python3 -m compileall -q src tests scripts/ci/mock-nectarlink-api.py
           python3 -c 'import xml.etree.ElementTree as E; E.parse("packaging/nectarlink/org.localzet.install-nectarlink.policy")'
           xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" bash scripts/ci/connect-gtk-smoke.sh
-      - name: Upload screenshot and log
+      - name: Upload screenshots and sanitized logs only
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: localzet-connect-gtk-smoke
-          path: out/connect/
+          path: |
+            out/connect/disabled-window.png
+            out/connect/live-window.png
+            out/connect/application.log
+            out/connect/mock-api.log
+            out/connect/windows.txt
           if-no-files-found: warn
           retention-days: 7
