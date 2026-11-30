@@ -53,6 +53,7 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(result["package_count"], 2)
         self.assertFalse(result["redistribution_approved"])
         self.assertEqual(result["copyright_review_required"], ["fixture-two"])
+        self.assertEqual(result["license_review_required"], ["fixture-one", "fixture-two"])
         first, second = result["packages"]
         self.assertEqual(first["source_package"], "upstream-fixture")
         self.assertEqual(first["source_version"], "1.2-3")
@@ -65,6 +66,7 @@ class InventoryTests(unittest.TestCase):
         (self.docs / "fixture-two").symlink_to("fixture-one")
         result = module.collect(self.root, self.manifest)
         self.assertEqual(result["copyright_review_required"], [])
+        self.assertEqual(result["license_review_required"], ["fixture-one", "fixture-two"])
         self.assertFalse(result["redistribution_approved"])
         (self.docs / "fixture-two").unlink()
         outside = self.directory / "outside"
