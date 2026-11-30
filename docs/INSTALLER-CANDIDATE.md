@@ -4,8 +4,11 @@ This is the first interactive, dedicated-disk installer candidate. It is
 separate from the ordinary Live ISO and the disposable automated test ISO.
 
 The native Russian GTK/libadwaita wizard shows the target model, capacity,
-device and stable identity. It requires a new local account, matching password,
-backup acknowledgement and explicit typed target confirmation. The backend
+device and stable identity. The target dropdown starts with **no selection**;
+even a single eligible SSD must be selected manually. It requires a new local
+account, matching password, backup acknowledgement and explicit typed target
+confirmation. A refresh or any backend attempt clears the selection and all
+destructive consent. The backend
 revalidates the device and partition layout, refuses filesystem signatures,
 uses a stable by-id path and invokes the same installation engine used in the
 virtual two-disk test.
