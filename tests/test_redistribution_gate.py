@@ -1,5 +1,6 @@
 import hashlib
 import importlib.util
+import os
 import json
 import subprocess
 from pathlib import Path
@@ -323,7 +324,8 @@ class RedistributionGateTests(unittest.TestCase):
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to(target)
         if digest is None:
-            digest = hashlib.sha256(link.resolve(strict=True).read_bytes()).hexdigest()
+            resolved = payload / target.lstrip("/") if os.path.isabs(target) else link.parent / target
+            digest = hashlib.sha256(resolved.resolve(strict=True).read_bytes()).hexdigest()
         with (self.telegram / "licenses.tsv").open("a", encoding="utf-8") as stream:
             stream.write(f"{ref}\t{relative}\tsymlink\t{target}\t{digest}\n")
         provenance = self.telegram / "provenance.tsv"
@@ -431,8 +433,22 @@ class RedistributionGateTests(unittest.TestCase):
         ref = "app/org.telegram.desktop/x86_64/stable"
         outside = self.root / "outside-license"
         outside.write_bytes(b"external license text\n")
-        self.add_license_symlink(ref, "ESCAPED-LICENSE", str(outside))
+        self.add_license_symlink(
+            ref, "ESCAPED-LICENSE", str(outside),
+            hashlib.sha256(outside.read_bytes()).hexdigest(),
+        )
         self.assertFalse(self.evaluate()["allowed"])
+
+    def test_flatpak_absolute_license_symlink_is_resolved_inside_payload(self):
+        ref = "app/org.telegram.desktop/x86_64/stable"
+        payload = self.telegram_payloads[ref]
+        target = payload / "usr/share/doc/SDL3_ttf/copyright"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"SDL3_ttf license text\n")
+        self.add_license_symlink(
+            ref, "SDL3_ttf/LICENSE.txt", "/usr/share/doc/SDL3_ttf/copyright"
+        )
+        self.assertTrue(self.evaluate()["allowed"])
 
     def test_flatpak_license_symlink_target_is_pinned(self):
         ref = "app/org.telegram.desktop/x86_64/stable"
