@@ -1,9 +1,11 @@
 import json
 from pathlib import Path
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "extensions/localzet-lock@localzet.com"
+
 
 class LockAppearanceTests(unittest.TestCase):
     def test_scope(self):
@@ -12,18 +14,24 @@ class LockAppearanceTests(unittest.TestCase):
         desktop = json.loads((ROOT / "extensions/localzet-shell@localzet.com/metadata.json").read_text())
         self.assertNotIn("unlock-dialog", desktop.get("session-modes", []))
         css = (LOCK / "lock-material.css").read_text()
-        self.assertIn("#lockDialogGroup", css)
+        # In GNOME's screenShield actor tree, #lockDialogGroup is the parent
+        # of .unlock-dialog. A descendant selector cannot match this actor.
+        self.assertRegex(css, r"(?m)^#lockDialogGroup\s*\{")
+        self.assertNotIn(".unlock-dialog #lockDialogGroup", css)
         self.assertIn('background-image: url("file:///usr/share/backgrounds/localzet/executive-dusk.jpg")', css)
         self.assertIn("background-size: cover", css)
+        self.assertIn("background-position: center", css)
         self.assertIn("background-color: #10091E", css)
         for selector in (".unlock-dialog-clock-time", ".unlock-dialog-clock-date", ".unlock-dialog-notifications-container"):
             self.assertIn(selector, css)
         for forbidden in ("prompt-entry", "login-dialog", "parental-controls"):
             self.assertNotIn(forbidden, css)
         source = (LOCK / "extension.js").read_text()
-        self.assertIn("high-contrast", source)
+        self.assertIn("Main.sessionMode.currentMode === 'unlock-dialog'", source)
+        self.assertIn("!this._settings.get_boolean('high-contrast')", source)
         self.assertIn("unload_stylesheet", source)
         self.assertNotIn("screenShield", source)
+
     def test_desktop_lock_and_gdm_share_the_installed_wallpaper(self):
         rootfs = (ROOT / "packaging/live/customize-rootfs.sh").read_text()
         wallpaper = "file:///usr/share/backgrounds/localzet/executive-dusk.jpg"
