@@ -167,48 +167,160 @@ def safe_root_file(root: Path, path: Path) -> bool:
 
 
 def telegram_state(root: Path, directory: Path) -> bool:
+    """Verify every bundled Flatpak ref, rebuild manifest and installed license text."""
+    import re
+
+    def rows(path: Path, header: str, width: int):
+        if not path.is_file():
+            return None
+        lines = path.read_text(encoding="utf-8").splitlines()
+        if not lines or lines[0] != header:
+            return None
+        result = []
+        for line in lines[1:]:
+            if not line:
+                continue
+            fields = line.split("\\t")
+            if len(fields) != width:
+                return None
+            result.append(fields)
+        return result
+
+    def has_sources(value) -> bool:
+        if isinstance(value, dict):
+            sources = value.get("sources")
+            if isinstance(sources, list) and sources:
+                return True
+            return any(has_sources(item) for item in value.values())
+        if isinstance(value, list):
+            return any(has_sources(item) for item in value)
+        return False
+
     info_path = directory / "app-info.txt"
     refs_path = directory / "refs.tsv"
+    provenance_path = directory / "provenance.tsv"
+    licenses_path = directory / "licenses.tsv"
+    if not all(path.is_file() for path in (info_path, refs_path, provenance_path, licenses_path)):
+        return False
+
     fields = {}
-    if info_path.is_file():
-        for line in info_path.read_text(encoding="utf-8").splitlines():
-            if ":" in line:
-                key, value = line.split(":", 1)
-                fields[key.strip()] = value.strip()
+    for line in info_path.read_text(encoding="utf-8").splitlines():
+        if ":" in line:
+            key, value = line.split(":", 1)
+            fields[key.strip()] = value.strip()
     commit = fields.get("Commit", "")
-    refs = []
-    if refs_path.is_file():
-        refs = [
-            row.split("\t")
-            for row in refs_path.read_text(encoding="utf-8").splitlines()
-            if row.startswith("app/org.telegram.desktop/")
-        ]
-    import re
-    identity_ok = (
-        fields.get("ID") == "org.telegram.desktop"
-        and fields.get("Ref") == "app/org.telegram.desktop/x86_64/stable"
-        and fields.get("License") == "GPL-3.0"
-        and fields.get("Origin") == "flathub"
-        and re.fullmatch(r"[a-f0-9]{64}", commit) is not None
-        and len(refs) == 1
-        and len(refs[0]) == 3
-        and refs[0][1] == commit
-        and refs[0][2] == "flathub"
+    runtime = fields.get("Runtime", "")
+    ref_rows = rows(refs_path, "ref\\tcommit\\torigin", 3)
+    provenance_rows = rows(
+        provenance_path,
+        "ref\\tcommit\\torigin\\tversion\\tlicense\\tmanifest_sha256\\tlicense_file_count",
+        7,
     )
-    if not identity_ok:
+    license_rows = rows(licenses_path, "ref\\tpath\\tsha256", 3)
+    if ref_rows is None or provenance_rows is None or license_rows is None:
+        return False
+    if not ref_rows or not provenance_rows or not license_rows:
+        return False
+
+    refs = {}
+    for ref, ref_commit, origin in ref_rows:
+        if (ref in refs or origin != "flathub"
+                or re.fullmatch(r"(?:app|runtime)/[A-Za-z0-9._-]+/x86_64/[A-Za-z0-9._-]+", ref) is None
+                or re.fullmatch(r"[a-f0-9]{64}", ref_commit) is None):
+            return False
+        refs[ref] = (ref_commit, origin)
+
+    provenance = {}
+    for ref, ref_commit, origin, version, license_id, manifest_hash, count in provenance_rows:
+        if (ref in provenance or ref not in refs or refs[ref] != (ref_commit, origin)
+                or not version or not license_id or license_id.lower() in {"unknown", "noassertion"}
+                or re.fullmatch(r"[a-f0-9]{64}", manifest_hash) is None
+                or not count.isdigit() or int(count) < 1):
+            return False
+        provenance[ref] = {
+            "commit": ref_commit,
+            "version": version,
+            "license": license_id,
+            "manifest_sha256": manifest_hash,
+            "license_file_count": int(count),
+        }
+    if set(refs) != set(provenance):
+        return False
+
+    app_ref = "app/org.telegram.desktop/x86_64/stable"
+    runtime_ref = "runtime/" + runtime
+    if (fields.get("ID") != "org.telegram.desktop"
+            or fields.get("Ref") != app_ref
+            or fields.get("License") != "GPL-3.0"
+            or fields.get("Origin") != "flathub"
+            or re.fullmatch(r"[a-f0-9]{64}", commit) is None
+            or refs.get(app_ref) != (commit, "flathub")
+            or provenance[app_ref]["license"] != "GPL-3.0"
+            or runtime_ref not in refs
+            or not any(ref.startswith("runtime/") for ref in refs)):
         return False
 
     installed_review = root / "usr/share/localzet/telegram-review"
-    installed_commit = installed_review / "app-commit"
-    installed_refs = installed_review / "refs.tsv"
     desktop = root / "var/lib/flatpak/exports/share/applications/org.telegram.desktop.desktop"
-    return (
-        safe_root_file(root, installed_commit)
-        and safe_root_file(root, installed_refs)
-        and safe_root_file(root, desktop)
-        and installed_commit.read_text(encoding="utf-8").strip() == commit
-        and installed_refs.read_text(encoding="utf-8") == refs_path.read_text(encoding="utf-8")
-    )
+    receipt_names = ("app-commit", "app-info.txt", "permissions.txt", "refs.tsv",
+                     "provenance.tsv", "licenses.tsv")
+    for name in receipt_names:
+        source = directory / name
+        installed = installed_review / name
+        if (not source.is_file() or not safe_root_file(root, installed)
+                or file_sha256(source) != file_sha256(installed)):
+            return False
+    if (not safe_root_file(root, desktop)
+            or (installed_review / "app-commit").read_text(encoding="utf-8").strip() != commit):
+        return False
+
+    manifest_dir = directory / "manifests"
+    installed_manifest_dir = installed_review / "manifests"
+    if not manifest_dir.is_dir() or not installed_manifest_dir.is_dir():
+        return False
+
+    license_counts = {ref: 0 for ref in refs}
+    for ref, relative, digest in license_rows:
+        if ref not in provenance or re.fullmatch(r"[a-f0-9]{64}", digest) is None:
+            return False
+        rel = Path(relative)
+        if rel.is_absolute() or not rel.parts or any(part in {"", ".", ".."} for part in rel.parts):
+            return False
+        parts = ref.split("/")
+        if len(parts) != 4:
+            return False
+        kind, app_id, arch, branch = parts
+        commit_id = provenance[ref]["commit"]
+        payload_root = (
+            root / "var/lib/flatpak" / kind / app_id / arch / branch / commit_id
+            / "files" / ("app" if kind == "app" else "usr")
+        )
+        license_file = payload_root / "share/licenses" / rel
+        if (not safe_root_file(root, license_file)
+                or file_sha256(license_file) != digest):
+            return False
+        license_counts[ref] += 1
+
+    for ref, receipt in provenance.items():
+        if license_counts[ref] != receipt["license_file_count"]:
+            return False
+        slug = ref.translate(str.maketrans({"/": "_", ".": "_"}))
+        manifest = manifest_dir / f"{slug}.json"
+        installed_manifest = installed_manifest_dir / f"{slug}.json"
+        if (not manifest.is_file() or not safe_root_file(root, installed_manifest)
+                or file_sha256(manifest) != receipt["manifest_sha256"]
+                or file_sha256(installed_manifest) != receipt["manifest_sha256"]):
+            return False
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if not isinstance(data, dict) or not isinstance(data.get("modules"), list) or not data["modules"]:
+            return False
+        if not has_sources(data):
+            return False
+
+    return True
 
 def evaluate(root: Path, inventory: dict, office: dict, usernet: dict,
              netbird: dict, telegram_review: Path) -> dict:
@@ -244,7 +356,7 @@ def evaluate(root: Path, inventory: dict, office: dict, usernet: dict,
         )
     if not telegram_allowed:
         blockers.append(
-            "Telegram Flatpak identity, GPL-3.0 license, Flathub origin, or exact app commit evidence is missing."
+            "Telegram app/runtime Flathub commits, embedded rebuild manifests, declared licenses, or installed license-file hashes are missing."
         )
 
     return {
