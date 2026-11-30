@@ -1,18 +1,19 @@
 """Native Windows Runtime front end. It never runs a selected file automatically."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import sys
 
-from localzet import windows_runtime, windows_shortcuts
+from localzet import windows_prefix_archive, windows_runtime, windows_shortcuts
 
 
 def main() -> int:
     import gi
     gi.require_version("Adw", "1")
     gi.require_version("Gtk", "4.0")
-    from gi.repository import Adw, Gio, Gtk
+    from gi.repository import Adw, Gio, GLib, Gtk
 
     store = windows_shortcuts.ShortcutStore()
     initial = Path(sys.argv[1]) if len(sys.argv) == 2 else None
@@ -33,6 +34,8 @@ def main() -> int:
                              flags=Gio.ApplicationFlags.NON_UNIQUE)
             self.file = None
             self.window = None
+            self.pool = ThreadPoolExecutor(max_workers=1)
+            self.busy = False
 
         def do_activate(self):
             from localzet.appearance import apply_midnight, palette_css
@@ -159,6 +162,25 @@ def main() -> int:
             self.save_button.connect("clicked", self.save_shortcut)
             actions.append(self.save_button)
             page.append(actions)
+            archive_actions = Gtk.Box(spacing=8, halign=Gtk.Align.START)
+            archive_actions.add_css_class("runtime-actions")
+            self.backup_button = Gtk.Button(label="Резервная копия профиля")
+            self.backup_button.connect("clicked", self.backup_profile)
+            self.restore_button = Gtk.Button(label="Восстановить в новый профиль")
+            self.restore_button.connect("clicked", self.restore_profile)
+            archive_actions.append(self.backup_button)
+            archive_actions.append(self.restore_button)
+            page.append(archive_actions)
+            archive_warning = Gtk.Label(
+                label="Архив включает данные приложений и может содержать пароли и токены. "
+                      "Он не зашифрован и не подписан: храните его локально и не загружайте в облако. "
+                      "Перед копированием закройте Windows-приложения.",
+                wrap=True, xalign=0)
+            archive_warning.add_css_class("warning")
+            page.append(archive_warning)
+            self.archive_status = Gtk.Label(wrap=True, xalign=0, selectable=True, max_width_chars=75)
+            self.archive_status.add_css_class("dim-label")
+            page.append(self.archive_status)
             page = pages["library"]
             self.saved_group = Adw.PreferencesGroup(title="Мои Windows-приложения",
                 description="Выберите ярлык, чтобы открыть сохранённый профиль. Удаление ярлыка не удаляет программу.")
@@ -230,6 +252,19 @@ def main() -> int:
         def update(self):
             self.launch.set_sensitive(False)
             self.save_button.set_sensitive(False)
+            self.backup_button.set_sensitive(False)
+            self.restore_button.set_sensitive(False)
+            if self.busy:
+                return
+            profile = self.profile.get_text()
+            data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+            try:
+                self.backup_button.set_sensitive(
+                    os.geteuid() != 0 and windows_prefix_archive.prefix_exists(data_home, profile))
+            except (OSError, ValueError):
+                self.backup_button.set_sensitive(False)
+            self.restore_button.set_sensitive(
+                os.geteuid() != 0 and bool(windows_runtime.PROFILE.fullmatch(profile)))
             try:
                 if os.geteuid() == 0:
                     raise ValueError("Запуск Windows-приложений от root запрещён.")
@@ -300,6 +335,103 @@ def main() -> int:
                 self.status.set_label("Ярлык удалён; файлы и профиль Wine сохранены.")
             except (OSError, ValueError, TypeError, KeyError) as error:
                 self.status.set_label(str(error))
+
+        def _run_archive(self, label, operation):
+            if self.busy or os.geteuid() == 0:
+                return
+            self.busy = True
+            self.archive_status.set_label(label)
+            self.update()
+            future = self.pool.submit(operation)
+            def finished():
+                self.busy = False
+                try:
+                    result = future.result()
+                    if result.get("operation") == "backup":
+                        self.archive_status.set_label(
+                            f"Резервная копия сохранена: {result['path']} · "
+                            f"{result['entries']} объектов · {result['bytes']} байт")
+                    else:
+                        self.archive_status.set_label(
+                            f"Профиль {result['profile']} восстановлен в {result['path']}. "
+                            "Приложения не запускались.")
+                except Exception as error:
+                    self.archive_status.set_label(f"Операция с профилем не выполнена: {error}")
+                self.update()
+                return GLib.SOURCE_REMOVE
+            future.add_done_callback(lambda _: GLib.idle_add(finished))
+
+        def backup_profile(self, *_):
+            if self.busy or os.geteuid() == 0:
+                return
+            profile = self.profile.get_text()
+            data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+            if not windows_runtime.PROFILE.fullmatch(profile):
+                self.archive_status.set_label("Укажите корректное имя профиля Wine.")
+                return
+            dialog = Gtk.FileDialog(title="Сохранить резервную копию Wine")
+            dialog.set_initial_name(f"localzet-wine-{profile}.tar.gz")
+            dialog.save(self.window, None, lambda chooser, result:
+                self.backup_chosen(chooser, result, data_home, profile))
+
+        def backup_chosen(self, dialog, result, data_home, profile):
+            try:
+                file = dialog.save_finish(result)
+                path = file.get_path()
+                if not path:
+                    raise ValueError("Выберите локальный файл для резервной копии.")
+                self._run_archive("Создание резервной копии Wine…",
+                    lambda: windows_prefix_archive.backup_prefix(data_home, profile, Path(path)))
+            except Exception as error:
+                self.archive_status.set_label(str(error))
+
+        def restore_profile(self, *_):
+            if self.busy or os.geteuid() == 0:
+                return
+            profile = self.profile.get_text()
+            if not windows_runtime.PROFILE.fullmatch(profile):
+                self.archive_status.set_label("Для восстановления задайте новое имя профиля.")
+                return
+            dialog = Gtk.FileDialog(title="Выберите резервную копию Wine")
+            model = Gio.ListStore.new(Gtk.FileFilter)
+            file_filter = Gtk.FileFilter()
+            file_filter.set_name("Архив Wine (.tar.gz)")
+            file_filter.add_pattern("*.tar.gz")
+            model.append(file_filter)
+            dialog.set_filters(model)
+            dialog.open(self.window, None, lambda chooser, result:
+                self.restore_chosen(chooser, result, profile))
+
+        def restore_chosen(self, dialog, result, profile):
+            try:
+                file = dialog.open_finish(result)
+                path = file.get_path()
+                if not path:
+                    raise ValueError("Выберите локальный архив.")
+                prompt = Adw.AlertDialog(
+                    heading="Восстановить в новый профиль?",
+                    body=("Будет создан отдельный профиль Wine «" + profile +
+                          "». Существующий профиль не перезаписывается. Архив не зашифрован; "
+                          "он может содержать учётные данные. Windows-приложения не запускаются автоматически."))
+                prompt.add_response("cancel", "Отмена")
+                prompt.add_response("restore", "Восстановить")
+                prompt.set_response_appearance("restore", Adw.ResponseAppearance.DESTRUCTIVE)
+                prompt.set_default_response("cancel")
+                prompt.set_close_response("cancel")
+                def confirmed(_, choice):
+                    if choice != "restore":
+                        return
+                    data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+                    self._run_archive("Проверка и восстановление профиля Wine…",
+                        lambda: windows_prefix_archive.restore_prefix(data_home, Path(path), profile))
+                prompt.connect("response", confirmed)
+                prompt.present(self.window)
+            except Exception as error:
+                self.archive_status.set_label(str(error))
+
+        def do_shutdown(self):
+            self.pool.shutdown(wait=False, cancel_futures=True)
+            super().do_shutdown()
 
         def run_file(self, *_):
             try:

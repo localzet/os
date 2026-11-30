@@ -1,0 +1,143 @@
+import io
+import json
+import os
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+
+from localzet.windows_prefix_archive import backup_prefix, restore_prefix, prefix_exists
+
+
+class PrefixArchiveTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.data = self.root / "data"
+        self.data.mkdir(mode=0o700)
+        self.prefix = self.data / "localzet/windows/prefixes/game"
+        self.prefix.mkdir(mode=0o700, parents=True)
+        (self.prefix / "system.reg").write_text("system registry\n")
+        (self.prefix / "user.reg").write_text("user registry\n")
+        drive = self.prefix / "drive_c/Program Files/Example"
+        drive.mkdir(mode=0o700, parents=True)
+        (drive / "game.exe").write_bytes(b"fixture executable")
+        dos = self.prefix / "dosdevices"
+        dos.mkdir(mode=0o700)
+        os.symlink("../drive_c", dos / "c:")
+        os.symlink("/", dos / "z:")
+
+    def test_backup_restore_roundtrip_preserves_files_and_wine_links(self):
+        archive = self.root / "game-backup.tar.gz"
+        saved = backup_prefix(self.data, "game", archive)
+        self.assertTrue(archive.is_file())
+        self.assertGreater(saved["entries"], 4)
+        self.assertTrue(prefix_exists(self.data, "game"))
+        restored = restore_prefix(self.data, archive, "restored")
+        target = Path(restored["path"])
+        self.assertEqual((target / "user.reg").read_text(), "user registry\n")
+        self.assertEqual((target / "drive_c/Program Files/Example/game.exe").read_bytes(),
+                         b"fixture executable")
+        self.assertEqual(os.readlink(target / "dosdevices/c:"), "../drive_c")
+        self.assertEqual(os.readlink(target / "dosdevices/z:"), "/")
+        self.assertTrue(prefix_exists(self.data, "restored"))
+
+    def test_backup_never_overwrites_existing_archive(self):
+        archive = self.root / "game-backup.tar.gz"
+        archive.write_text("keep")
+        with self.assertRaises(FileExistsError):
+            backup_prefix(self.data, "game", archive)
+        self.assertEqual(archive.read_text(), "keep")
+
+    def test_restore_never_overwrites_existing_profile(self):
+        archive = self.root / "game-backup.tar.gz"
+        backup_prefix(self.data, "game", archive)
+        existing = self.data / "localzet/windows/prefixes/restored"
+        existing.mkdir()
+        (existing / "keep").write_text("untouched")
+        with self.assertRaises(FileExistsError):
+            restore_prefix(self.data, archive, "restored")
+        self.assertEqual((existing / "keep").read_text(), "untouched")
+
+    def test_backup_rejects_symlink_escape_and_symlinked_prefix(self):
+        escape = self.prefix / "outside"
+        os.symlink("/etc/passwd", escape)
+        with self.assertRaisesRegex(ValueError, "escapes"):
+            backup_prefix(self.data, "game", self.root / "escape.tar.gz")
+        escape.unlink()
+        moved = self.prefix.with_name("moved")
+        self.prefix.rename(moved)
+        os.symlink(moved, self.prefix)
+        with self.assertRaisesRegex(ValueError, "not a symlink"):
+            backup_prefix(self.data, "game", self.root / "symlink.tar.gz")
+
+    def test_restore_rejects_path_traversal_before_writing(self):
+        archive = self.root / "malicious.tar.gz"
+        manifest = {
+            "schema": 1,
+            "profile": "game",
+            "created_utc": "2026-11-30T00:00:00+00:00",
+            "entries": [{
+                "path": "../escape", "type": "file", "mode": 0o600,
+                "size": 1, "mtime": 0, "sha256": "0" * 64
+            }, {
+                "path": "system.reg", "type": "file", "mode": 0o600,
+                "size": 1, "mtime": 0, "sha256": "0" * 64
+            }, {
+                "path": "user.reg", "type": "file", "mode": 0o600,
+                "size": 1, "mtime": 0, "sha256": "0" * 64
+            }],
+            "total_bytes": 3
+        }
+        with tarfile.open(archive, "w:gz") as tar:
+            encoded = json.dumps(manifest).encode()
+            info = tarfile.TarInfo("manifest.json")
+            info.size = len(encoded)
+            tar.addfile(info, io.BytesIO(encoded))
+            for name in ("prefix/../escape", "prefix/system.reg", "prefix/user.reg"):
+                info = tarfile.TarInfo(name)
+                info.size = 1
+                tar.addfile(info, io.BytesIO(b"x"))
+        with self.assertRaisesRegex(ValueError, "traversal"):
+            restore_prefix(self.data, archive, "safe")
+        self.assertFalse((self.data / "localzet/windows/prefixes/safe").exists())
+        self.assertFalse((self.root / "escape").exists())
+
+    def test_restore_checks_file_hashes(self):
+        archive = self.root / "corrupt.tar.gz"
+        manifest = {
+            "schema": 1,
+            "profile": "game",
+            "created_utc": "2026-11-30T00:00:00+00:00",
+            "entries": [{
+                "path": "system.reg", "type": "file", "mode": 0o600,
+                "size": 1, "mtime": 0, "sha256": "0" * 64
+            }, {
+                "path": "user.reg", "type": "file", "mode": 0o600,
+                "size": 1, "mtime": 0, "sha256": "0" * 64
+            }],
+            "total_bytes": 2
+        }
+        with tarfile.open(archive, "w:gz") as tar:
+            encoded = json.dumps(manifest).encode()
+            info = tarfile.TarInfo("manifest.json")
+            info.size = len(encoded)
+            tar.addfile(info, io.BytesIO(encoded))
+            for name in ("system.reg", "user.reg"):
+                info = tarfile.TarInfo("prefix/" + name)
+                info.size = 1
+                tar.addfile(info, io.BytesIO(b"x"))
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            restore_prefix(self.data, archive, "corrupt")
+        self.assertFalse((self.data / "localzet/windows/prefixes/corrupt").exists())
+
+    def test_invalid_profile_and_relative_data_home_are_rejected(self):
+        with self.assertRaises(ValueError):
+            backup_prefix(self.data, "../escape", self.root / "bad.tar.gz")
+        with self.assertRaises(ValueError):
+            restore_prefix(Path("relative"), self.root / "missing.tar.gz", "safe")
+
+
+if __name__ == "__main__":
+    unittest.main()
