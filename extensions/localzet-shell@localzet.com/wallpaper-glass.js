@@ -25,6 +25,8 @@ export function wallpaperGlassUnavailableReason(background, settings, contrast, 
         return 'disabled';
     if (contrast.get_boolean('high-contrast'))
         return 'high-contrast';
+    if (!settings.get_boolean('enable-animations'))
+        return 'animations-disabled';
     if (Main.sessionMode.isLocked)
         return 'locked';
     if (Main.sessionMode.isGreeter)
@@ -113,6 +115,7 @@ export class WallpaperGlass {
         };
         watch(this._background, 'changed');
         watch(this._interface, 'changed::color-scheme');
+        watch(this._interface, 'changed::enable-animations');
         watch(this._contrast, 'changed::high-contrast');
         watch(Main.layoutManager, 'monitors-changed');
         watch(global.display, 'window-created');
