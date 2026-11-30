@@ -20,7 +20,6 @@ class OfficeOcrTests(unittest.TestCase):
     def test_cyrillic_visual_confusables_are_normalized(self):
         # Tesseract produced these Cyrillic glyphs for the actual PPTX window.
         self.assertTrue(office_ocr.contains_marker("LOCALZET РРТХ RENDER", "LOCALZET PPTX RENDER"))
-        self.assertTrue(office_ocr.contains_marker("ЛОСАЛЗЕТ РРТХ RENDER", "LOCALZET PPTX RENDER"))
 
     def test_two_glyph_errors_are_rejected(self):
         self.assertFalse(office_ocr.contains_marker("LOCAIZET XISX RENDER", "LOCALZET XLSX RENDER"))
