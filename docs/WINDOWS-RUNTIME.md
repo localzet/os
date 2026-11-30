@@ -44,14 +44,16 @@ image remains unchanged until the combined image is verified.
 
 ## Wine prefix backup and restore
 
-The GTK Runtime can create a local \`.tar.gz\` backup of an existing named
+The GTK Runtime can create a local `.tar.gz` backup of an existing named
 prefix and restore it into a **new** profile. The archive stores a manifest
-with per-file SHA-256 checksums, preserves the normal Wine \`C:\` mapping and
-the standard \`Z:\` host-root symlink without following it, and is extracted
+with per-file SHA-256 checksums, preserves the normal Wine `C:` mapping and
+the standard `Z:` host-root symlink without following it, and is extracted
 manually into a private temporary directory. Path traversal, special files,
 symlink escapes, duplicate members, unexpected archive entries, oversized
 payloads and checksum mismatches are rejected. Atomic no-replace rename is
 required; the operation fails closed if the kernel does not provide it.
+
+Wine's host-specific `dosdevices/comN -> /dev/ttySN` links are recorded as omitted and are not recreated on restore; configure serial ports separately on the destination computer. Other external symlinks remain rejected.
 
 Restore never overwrites an existing profile and never launches an application.
 Close Windows applications before backup so the prefix is quiescent. Archives
@@ -60,7 +62,9 @@ application data. The checksums detect accidental corruption only; keep the
 archive local or encrypt it separately before moving it to removable/off-site
 storage. Wine remains a compatibility layer, not a sandbox.
 
-The disposable CI fixture exercises archive round-trip, registry/data
-preservation, standard Wine symlinks, no-overwrite behavior, missing data-home
-creation, path traversal, symlink escape and checksum rejection. It does not
+The disposable CI fixture exercises archive round-trip on both a synthetic
+prefix and a real Wine MSI-installed prefix, registry/data preservation,
+standard Wine symlinks, explicit omission of host-specific COM mappings,
+no-overwrite behavior, missing data-home creation, path traversal, symlink
+escape and checksum rejection. It does not
 prove compatibility or recovery for every commercial application or game.
