@@ -118,6 +118,10 @@ class AssetsTests(unittest.TestCase):
         self.assertIn("high-contrast", panel)
         wallpaper_glass = (ROOT / "extensions/localzet-shell@localzet.com/wallpaper-glass.js").read_text()
         self.assertIn("GLib.getenv('LOCALZET_DISABLE_GLASS') === '1'", wallpaper_glass)
+        self.assertIn("backgroundGroup instanceof Meta.BackgroundGroup", wallpaper_glass)
+        self.assertIn("global.window_group.insert_child_above(this._backdrop, backgroundGroup)", wallpaper_glass)
+        self.assertNotIn("Main.uiGroup.insert_child_above(this._backdrop", wallpaper_glass)
+        self.assertIn("mode: Shell.BlurMode.BACKGROUND", wallpaper_glass)
 
     def test_landscape_default_and_alternate(self):
         registry = ET.parse(ROOT / "assets/wallpapers/localzet-wallpapers.xml").getroot()
