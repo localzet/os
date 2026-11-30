@@ -503,7 +503,7 @@ def create_application():
                         pass
                 picker.select_folder(self.window, None, chosen)
             choose.connect("clicked", choose_folder)
-            editor = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+            editor = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.NONE)
             editor.get_buffer().set_text("FROM scratch\n")
             scroll = Gtk.ScrolledWindow(min_content_height=180, min_content_width=340)
             scroll.set_child(editor)
@@ -913,7 +913,7 @@ def create_application():
                                  wrap=True, xalign=0))
             editor = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
             editor.get_buffer().set_text('{\n  "services": {\n    "app": {\n      "image": "sha256:..."\n    }\n  }\n}')
-            preview = Gtk.TextView(monospace=True, editable=False, cursor_visible=False)
+            preview = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR, editable=False, cursor_visible=False)
             panels = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, vexpand=True, wide_handle=True)
             for setter, view in ((panels.set_start_child, editor), (panels.set_end_child, preview)):
                 scroll = Gtk.ScrolledWindow(hexpand=True, vexpand=True, min_content_width=250)
