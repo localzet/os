@@ -357,22 +357,31 @@ class RedistributionGateTests(unittest.TestCase):
     def add_empty_build_license_placeholder(self, ref, with_sibling_license=True):
         payload = self.telegram_payloads[ref]
         component = payload / "share/licenses/freedesktop-sdk/zstd"
+        new_license_rows = []
         if with_sibling_license:
             component.mkdir(parents=True, exist_ok=True)
-            (component / "LICENSE").write_bytes(b"Zstandard BSD license fixture\n")
+            license_bytes = b"Zstandard BSD license fixture\n"
+            (component / "LICENSE").write_bytes(license_bytes)
+            new_license_rows.append((
+                "freedesktop-sdk/zstd/LICENSE", "file", "",
+                hashlib.sha256(license_bytes).hexdigest(),
+            ))
         placeholder = component / "build/LICENSE"
         placeholder.parent.mkdir(parents=True, exist_ok=True)
         placeholder.write_bytes(b"")
-        relative = "freedesktop-sdk/zstd/build/LICENSE"
-        empty_sha = hashlib.sha256(b"").hexdigest()
+        new_license_rows.append((
+            "freedesktop-sdk/zstd/build/LICENSE", "empty-placeholder", "",
+            hashlib.sha256(b"").hexdigest(),
+        ))
         with (self.telegram / "licenses.tsv").open("a", encoding="utf-8") as stream:
-            stream.write(f"{ref}\t{relative}\tempty-placeholder\t\t{empty_sha}\n")
+            for relative, entry_type, target, digest in new_license_rows:
+                stream.write(f"{ref}\t{relative}\t{entry_type}\t{target}\t{digest}\n")
         provenance = self.telegram / "provenance.tsv"
         rows = provenance.read_text(encoding="utf-8").splitlines()
         for index, row in enumerate(rows):
             fields = row.split("\t")
             if len(fields) == 7 and fields[0] == ref:
-                fields[6] = str(int(fields[6]) + 1)
+                fields[6] = str(int(fields[6]) + len(new_license_rows))
                 rows[index] = "\t".join(fields)
                 break
         else:
