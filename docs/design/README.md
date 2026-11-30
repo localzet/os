@@ -662,10 +662,13 @@ this correction is considered accepted.
 
 ### Native lock wallpaper — 2026-12-01
 
-The CSS-only \`localzet-lock\` extension now applies the same packaged,
-licensed \`executive-dusk.jpg\` to GNOME's \`#lockDialogGroup\` only while the
-session is in \`unlock-dialog\` mode. It is unloaded on unlock and remains
-disabled in high-contrast mode, which keeps the native accessible theme in
+The CSS-only \`localzet-lock\` extension targets GNOME's direct
+\`#lockDialogGroup\` actor. In GNOME's screen-shield tree it is the parent of
+\`.unlock-dialog\`, not its descendant; a nested \`.unlock-dialog
+#lockDialogGroup\` selector never matches. The stylesheet is loaded only while
+the session is in \`unlock-dialog\` mode, then unloaded on unlock and kept
+disabled in high-contrast mode so the native accessible theme remains in
 control. No login-dialog, screen-shield, authentication or input behavior is
-changed. The source test verifies the exact installed wallpaper path; the
-fresh installed-ISO lock screenshot is still required before visual acceptance.
+changed. The source test verifies the actor selector and installed wallpaper
+path; the fresh installed-ISO lock screenshot is still required before visual
+acceptance.
