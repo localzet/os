@@ -14,6 +14,17 @@ from gi.repository import GLib, Gtk
 from localzet.containers import Engine
 from localzet.containers_app import create_application
 
+# Preserve the production UI's sanitized error text while retaining the
+# underlying Docker Compose stderr in this disposable CI-only acceptance run.
+_subprocess_run = subprocess.run
+def _trace_compose_failure(args, *positional, **kwargs):
+    result = _subprocess_run(args, *positional, **kwargs)
+    argv = list(args) if isinstance(args, (list, tuple)) else []
+    if result.returncode and "compose" in argv:
+        print("DOCKER COMPOSE STDERR:", (result.stderr or "")[-4000:], flush=True)
+    return result
+subprocess.run = _trace_compose_failure
+
 out = Path(sys.argv[1])
 engine = Engine()
 assert not engine.rootful
