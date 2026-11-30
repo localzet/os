@@ -96,6 +96,20 @@ class AssetsTests(unittest.TestCase):
         self.assertIn(".localzet-midnight .app-sidebar { background-color: #28183F; }", source)
         self.assertNotIn("#292a2e", source)
 
+    def test_single_localzet_application_launcher_lives_in_the_dock(self):
+        panel = (ROOT / "extensions/localzet-shell@localzet.com/panel.js").read_text()
+        extension = (ROOT / "extensions/localzet-shell@localzet.com/extension.js").read_text()
+        dock = (ROOT / "extensions/localzet-shell@localzet.com/dock.js").read_text()
+        css = (ROOT / "extensions/localzet-shell@localzet.com/stylesheet.css").read_text()
+        self.assertNotIn("PanelMenu.Button", panel)
+        self.assertNotIn("_installNavigation", panel)
+        self.assertNotIn("localzet-panel-navigation", panel)
+        self.assertNotIn("localzet-panel-brand", css)
+        self.assertIn("new AuroraLauncher(this._actor)", dock)
+        self.assertIn("this._anchor.connect('clicked', () => this._launcher.toggle())", dock)
+        self.assertIn("new AuroraPanel()", extension)
+        self.assertIn("keep GNOME Activities native", panel)
+
     def test_shell_glass_default_and_opaque_override(self):
         panel = (ROOT / "extensions/localzet-shell@localzet.com/panel.js").read_text()
         self.assertIn("LOCALZET_DISABLE_GLASS", panel)

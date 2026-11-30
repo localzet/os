@@ -2,8 +2,6 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
-import Clutter from 'gi://Clutter';
-import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {ExecutiveQuickActions} from './quick-actions.js';
 import {
@@ -21,10 +19,7 @@ const SURFACE = 'localzet-system-surface';
 // Real compositor blur is wallpaper-only. Any visible application window,
 // unsupported desktop state or accessibility preference restores opacity.
 export class AuroraPanel {
-    constructor(dock, path) {
-        this._dock = dock;
-        this._path = path;
-        this._navigation = null;
+    constructor() {
         this._panel = Main.panel;
         this._effect = null;
         this._surfaces = [];
@@ -122,8 +117,6 @@ export class AuroraPanel {
     _clear() {
         this._quickActions?.destroy();
         this._quickActions = null;
-        this._navigation?.destroy();
-        this._navigation = null;
         for (const {actor, menu, signal, glass} of this._surfaces) {
             glass?.destroy();
             if (signal)
@@ -145,8 +138,8 @@ export class AuroraPanel {
                 console.log('Localzet Glass: panel opaque fallback reason=high-contrast');
             return; // Respect native GNOME high-contrast styling.
         }
+        // The dock is the single Localzet app launcher; keep GNOME Activities native.
         this._panel.add_style_class_name(BASE);
-        this._installNavigation();
         // Style only real upstream menus, leaving their input, authentication,
         // accessibility, network, volume and notification semantics intact.
         for (const name of ['quickSettings', 'dateMenu']) {
@@ -198,44 +191,6 @@ export class AuroraPanel {
             this._clearPanelBlur();
             console.warn('Localzet Glass: opaque fallback: ' + error);
         }
-    }
-
-    _installNavigation() {
-        // Keep the native Activities button, clock and quick settings intact.
-        // The brand shortcut invokes the SAME command hub as the dock.
-        const item = new PanelMenu.Button(0.0, 'Localzet — приложения', true);
-        item.add_style_class_name('localzet-panel-navigation');
-        const content = new St.BoxLayout({style_class: 'localzet-panel-brand',
-            y_align: Clutter.ActorAlign.CENTER});
-        const brand = Gio.File.new_for_path(GLib.build_filenamev([this._path, 'icons', 'launcher.svg']));
-        const icon = brand.query_exists(null)
-            ? new St.Icon({gicon: new Gio.FileIcon({file: brand}), icon_size: 16})
-            : new St.Icon({icon_name: 'view-app-grid-symbolic', icon_size: 16});
-        content.add_child(icon);
-        content.add_child(new St.Label({text: 'Localzet', y_align: Clutter.ActorAlign.CENTER}));
-        item.add_child(content);
-        const activate = () => {
-            if (Main.overview.visible)
-                Main.overview.hide();
-            else
-                this._dock.toggleLauncher();
-        };
-        item.connect('button-press-event', (_actor, event) => {
-            if (event.get_button() !== 1)
-                return Clutter.EVENT_PROPAGATE;
-            activate();
-            return Clutter.EVENT_STOP;
-        });
-        item.connect('key-press-event', (_actor, event) => {
-            if (![Clutter.KEY_Return, Clutter.KEY_KP_Enter, Clutter.KEY_space].includes(event.get_key_symbol()))
-                return Clutter.EVENT_PROPAGATE;
-            activate();
-            return Clutter.EVENT_STOP;
-        });
-        this._navigation = item;
-        this._panel.addToStatusArea('localzetExecutive', item, 1, 'left');
-        if (this._glassEnabled)
-            console.log('Localzet Panel: executive navigation ready');
     }
 
     destroy() {

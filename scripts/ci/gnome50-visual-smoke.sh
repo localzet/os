@@ -138,7 +138,10 @@ PY
   grep -E "Localzet Glass: panel background effect active allocated=[1-9][0-9]*x[1-9][0-9]* enabled=true" "$OUT/gnome-shell.log" || exit 1
   # The launcher effect is intentionally attached only after its popup opens.
   # Assert it after the real dock click below, not during startup.
-  grep -F "Localzet Panel: executive navigation ready" "$OUT/gnome-shell.log" || exit 1
+  ! grep -Fq "Localzet Panel: executive navigation ready" "$OUT/gnome-shell.log" || {
+    echo "Duplicate top-panel app launcher is still active" >&2
+    exit 1
+  }
   test -s extensions/localzet-shell@localzet.com/icons/launcher.svg || exit 1
   grep -F "Localzet Dock: running=" "$OUT/gnome-shell.log" | tail -n 1 | grep -E "items=5 " || exit 1
   grep -E "Localzet Dock: material=compositor .*allocated=[1-9][0-9]*x[1-9][0-9]* enabled=true" "$OUT/gnome-shell.log" || exit 1
