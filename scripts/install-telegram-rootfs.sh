@@ -201,6 +201,10 @@ files_root = Path(sys.argv[1])
 license_root = Path(sys.argv[2])
 ref = sys.argv[3]
 receipt = Path(sys.argv[4])
+ref_kind = ref.split("/", 1)[0]
+mount_prefix = "/app" if ref_kind == "app" else "/usr" if ref_kind == "runtime" else None
+if mount_prefix is None:
+    raise SystemExit("Unknown Flatpak ref kind for license inventory")
 if files_root.is_symlink() or not files_root.is_dir():
     raise SystemExit("Flatpak payload root is not a real directory")
 root = files_root.resolve(strict=True)
@@ -244,8 +248,11 @@ def resolve_payload_file(path):
                     raise SystemExit("Malformed Flatpak license symlink")
                 target_parts = list(Path(link_target).parts)
                 if os.path.isabs(link_target):
-                    if target_parts and target_parts[0] == os.sep:
-                        target_parts = target_parts[1:]
+                    if (link_target != mount_prefix
+                            and not link_target.startswith(mount_prefix + "/")):
+                        raise SystemExit("Absolute license target is outside this Flatpak ref mount")
+                    target_relative = link_target[len(mount_prefix):].lstrip("/")
+                    target_parts = list(Path(target_relative).parts)
                     resolved_parts = []
                 pending = target_parts + pending
                 continue
