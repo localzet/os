@@ -9,6 +9,7 @@ on:
       - 'apps/localzet-connect/**'
       - 'packaging/com.localzet.Connect.desktop'
       - 'scripts/ci/connect-gtk-smoke.sh'
+      - 'scripts/ci/check-connect-screens.py'
       - 'scripts/ci/mock-nectarlink-api.py'
       - '.github/workflows/connect-gtk-smoke.yml'
 permissions:
@@ -29,7 +30,7 @@ jobs:
       - name: Start Localzet Connect with API disabled, then opt in
         run: |
           bash -n scripts/ci/connect-gtk-smoke.sh
-          python3 -m compileall -q src tests scripts/ci/mock-nectarlink-api.py
+          python3 -m compileall -q src tests scripts/ci/mock-nectarlink-api.py scripts/ci/check-connect-screens.py
           python3 -c 'import xml.etree.ElementTree as E; E.parse("packaging/nectarlink/org.localzet.install-nectarlink.policy")'
           xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" bash scripts/ci/connect-gtk-smoke.sh
       - name: Upload screenshots and sanitized logs only
