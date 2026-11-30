@@ -167,13 +167,59 @@ def safe_root_file(root: Path, path: Path) -> bool:
     return resolved.is_relative_to(root) and resolved.is_file()
 
 
-def safe_license_target(files_root: Path, path: Path, entry_type: str,
-                        link_target: str) -> Path | None:
-    """Resolve a license entry only when its final bytes remain inside this Flatpak ref."""
+def resolve_flatpak_payload_file(files_root: Path, path: Path) -> Path | None:
+    """Resolve symlinks with Flatpak's payload root as /, never the CI host root."""
     try:
         if files_root.is_symlink() or not files_root.is_dir():
             return None
         root = files_root.resolve(strict=True)
+        pending = list(path.relative_to(files_root).parts)
+        resolved_parts: list[str] = []
+        link_hops = 0
+        while pending:
+            part = pending.pop(0)
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if not resolved_parts:
+                    return None
+                resolved_parts.pop()
+                continue
+            candidate = root.joinpath(*resolved_parts, part)
+            mode = candidate.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                link_hops += 1
+                if link_hops > 40:
+                    return None
+                target = os.readlink(candidate)
+                if not target or "\t" in target or "\n" in target:
+                    return None
+                target_parts = list(Path(target).parts)
+                if os.path.isabs(target):
+                    if target_parts and target_parts[0] == os.sep:
+                        target_parts = target_parts[1:]
+                    resolved_parts = []
+                pending = target_parts + pending
+                continue
+            if pending and not stat.S_ISDIR(mode):
+                return None
+            if not pending and not stat.S_ISREG(mode):
+                return None
+            resolved_parts.append(part)
+        resolved = root.joinpath(*resolved_parts)
+        if not resolved.is_file() or resolved.stat().st_size <= 0:
+            return None
+        return resolved
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def safe_license_target(files_root: Path, path: Path, entry_type: str,
+                        link_target: str) -> Path | None:
+    """Verify exact link text and resolve its target inside this Flatpak ref."""
+    try:
+        if files_root.is_symlink() or not files_root.is_dir():
+            return None
         cursor = files_root
         for component in ("share", "licenses"):
             cursor = cursor / component
@@ -184,17 +230,13 @@ def safe_license_target(files_root: Path, path: Path, entry_type: str,
             if link_target or not stat.S_ISREG(mode):
                 return None
         elif entry_type == "symlink":
-            if (not stat.S_ISLNK(mode) or not link_target or os.path.isabs(link_target)
+            if (not stat.S_ISLNK(mode) or not link_target
                     or "\t" in link_target or "\n" in link_target
                     or os.readlink(path) != link_target):
                 return None
         else:
             return None
-        resolved = path.resolve(strict=True)
-        if (not resolved.is_relative_to(root) or not resolved.is_file()
-                or resolved.stat().st_size <= 0):
-            return None
-        return resolved
+        return resolve_flatpak_payload_file(files_root, path)
     except (OSError, RuntimeError, ValueError):
         return None
 
