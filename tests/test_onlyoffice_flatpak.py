@@ -174,6 +174,8 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
             "office-roundtrip-check.py",
             "pdf-print-dialog.png",
             "ctrl+p",
+            "print range|all pages",
+            "physical print output remains untested",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "application/vnd.openxmlformats-officedocument.presentationml.presentation",
