@@ -234,8 +234,10 @@ Docker, Compose and VTE packages are verified in the rootfs, system daemon/socke
 and containerd are disabled, and no Docker group access is granted. The live
 workflow builds this candidate on the consolidated PR or by manual input and
 checks BIOS/UEFI boot; manual successful runs may upload a development ISO.
-Rootless setup, installed-system launch and full Complete external components
-remain acceptance gates. Do not label this a stable or complete release.
+Rootless setup and installed-system launch now pass in the exact Complete
+candidate QEMU run 46418730231. Physical-host variation, rootless remote
+contexts and full Complete external components remain acceptance gates. Do not
+label this a stable or complete release.
 
 ## NVIDIA GPU integration — stage 1
 
@@ -264,3 +266,33 @@ The exact installed Complete 239fcc5 image failed starting the managed user serv
 Installed diagnosis 44378065774: RootlessKit, subordinate IDs and the user daemon started, but dockerd's own managed containerd timed out after 15 seconds; no security denial was established. The service now verifies and warms the packaged containerd executable before startup, allows 120 seconds at the systemd layer, and performs at most one retry if systemd confirms a failed unit with no MainPID and no socket. It does not delete stale sockets or alter namespace controls. Exact installed acceptance now imports a signed Ubuntu BusyBox binary as a disposable local image, runs it offline, stops/restarts the daemon and verifies persistence before cleanup. Rootless actual installed success is still required; this is a candidate cold-start mitigation, not proof of the cause of containerd's slow startup.
 
 Installed 265a8ee diagnostic 44403829162 failed again during the actual containerd startup. The Live boot used KVM but the installed boot used TCG; containerd began loading plugins, then dockerd's internal 15-second readiness timeout expired. This is consistent with slow execution, not proof of the sole root cause. The unified candidate now records each accelerator and /dev/kvm availability, and closes only previously verified transient test app units before testing the engine, leaving GNOME and Containers running. Actual offline container execution and persistence are still mandatory; no relaxed security or skipped engine checks. No installed success claim yet.
+
+
+## Installed candidate and rootless integration acceptance — 2026-11-30
+
+The exact Complete candidate at `f70be6781816496d226ff434d392f69ff7f17264`
+passed installed-image QEMU acceptance in run `46418730231`: the managed
+rootless user service started, answered a real inventory request, ran the
+offline fixture, and remained the only engine visible to the native Wayland
+Containers window. The system Docker daemon stayed disabled and no Docker
+group access was granted. This supersedes the earlier cold-start failures
+above for this exact image and runner; it does not prove every physical host
+kernel/AppArmor/cgroup combination.
+
+Rootless integration run `46453777402` verifies the production Compose Studio
+adapter against the real rootless socket: private content-addressed project
+storage, validation, two local immutable-image services, and up/stop/start/
+restart/down with exact cleanup. The same run exports an unreferenced local
+volume to a private 0600 TAR, restores it into a new volume, verifies the
+restored bytes and archive SHA-256, and refuses both archive and volume
+overwrite. The helper is the locally built static BusyBox image; no registry
+pull, network, host bind mount or privileged fallback. The rootless GTK test
+also performs real pointer-driven cancel/confirm start/stop and captures live
+logs and metrics. The paired rootful integration job passes its Compose,
+image/build, volume, network, terminal and authorized SSH/TLS remote checks.
+
+These are disposable CI and QEMU-installed-image results, not Docker
+Desktop/Portainer parity certification. Rootless remote contexts, rootless
+resource administration from the installed ISO, physical-host compatibility,
+and owner visual/accessibility review remain open. Keep the package opt-in and
+the system daemon disabled until those gates pass.
