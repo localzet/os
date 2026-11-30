@@ -164,6 +164,20 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
         for forbidden in ("--no-sandbox", "--disable-sandbox", "flatpak override"):
             self.assertNotIn(forbidden, source)
 
+    def test_smoke_checks_edit_save_reopen_for_xlsx_and_pptx_and_pdf_print(self):
+        for required in (
+            "wait_for_archive_marker",
+            "LOCALZET XLSX ROUNDTRIP",
+            "LOCALZET PPTX ROUNDTRIP",
+            "office-roundtrip-check.py",
+            "pdf-print-dialog.png",
+            "ctrl+p",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ):
+            self.assertIn(required, SMOKE)
+
     def test_fixtures_include_cyrillic_and_distinct_render_markers(self):
         docx = (ROOT / "scripts/ci/office-flatpak-docx-fixture.py").read_text(encoding="utf-8")
         formats = (ROOT / "scripts/ci/office-formats-fixture.py").read_text(encoding="utf-8")
