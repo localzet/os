@@ -22,6 +22,7 @@ def _trace_compose_failure(args, *positional, **kwargs):
     result = _subprocess_run(args, *positional, **kwargs)
     argv = list(args) if isinstance(args, (list, tuple)) else []
     if result.returncode and "compose" in argv:
+        print("DOCKER COMPOSE STDOUT:", (result.stdout or "")[-4000:], flush=True)
         print("DOCKER COMPOSE STDERR:", (result.stderr or "")[-4000:], flush=True)
     return result
 subprocess.run = _trace_compose_failure
