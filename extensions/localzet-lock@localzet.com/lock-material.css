@@ -1,11 +1,14 @@
-/* Scoped to the real GNOME unlock dialog. Authentication widgets, error
+/* The GNOME screen-shield creates #lockDialogGroup as the parent actor
+ * and places .unlock-dialog inside it. The stylesheet is loaded only while
+ * the session mode is unlock-dialog, so this direct selector cannot affect
+ * the GDM login dialog or the normal desktop. Authentication widgets, error
  * messages, keyboard navigation, parental controls and accessibility remain
  * entirely upstream. This sheet is unloaded in high contrast. */
 .unlock-dialog .unlock-dialog-clock {
     spacing: 16px;
     color: #F4EEFF;
 }
-.unlock-dialog #lockDialogGroup {
+#lockDialogGroup {
     background-color: #10091E;
     background-image: url("file:///usr/share/backgrounds/localzet/executive-dusk.jpg");
     background-repeat: no-repeat;
