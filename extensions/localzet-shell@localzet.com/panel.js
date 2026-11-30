@@ -26,7 +26,9 @@ export class AuroraPanel {
         this._surfaces = [];
         this._quickActions = null;
         this._settings = new Gio.Settings({schema_id: 'org.gnome.desktop.a11y.interface'});
+        this._interface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
         this._contrastId = this._settings.connect('changed::high-contrast', () => this._refresh());
+        this._animationsId = this._interface.connect('changed::enable-animations', () => this._refresh());
         this._glassEnabled = GLib.getenv('LOCALZET_DISABLE_GLASS') !== '1';
         this._allocationId = this._panel.connect('notify::allocation', () => {
             if (!this._effect && this._glassEnabled && !this._settings.get_boolean('high-contrast'))
@@ -90,12 +92,17 @@ export class AuroraPanel {
             console.log('Localzet Surfaces: native menus=' + this._surfaces.length);
         if (!this._glassEnabled)
             return;
+        if (!this._interface.get_boolean('enable-animations')) {
+            console.log('Localzet Glass: panel opaque fallback reduced-motion');
+            return;
+        }
         this._installPanelBlur();
     }
 
     _installPanelBlur() {
         if (!this._glassEnabled || this._effect ||
             this._settings.get_boolean('high-contrast') ||
+            !this._interface.get_boolean('enable-animations') ||
             !hasStageAllocation(this._panel))
             return;
 
@@ -162,9 +169,11 @@ export class AuroraPanel {
 
     destroy() {
         this._settings.disconnect(this._contrastId);
+        this._interface.disconnect(this._animationsId);
         this._panel.disconnect(this._allocationId);
         this._clear();
         this._panel = null;
         this._settings = null;
+        this._interface = null;
     }
 }

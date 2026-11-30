@@ -273,6 +273,19 @@ PY
   material="$(grep -F "Localzet Dock: material=" "$OUT/gnome-shell.log" | tail -n1 | sed -n 's/.*material=\([^ ]*\).*/\1/p')"
   test "$material" = compositor || { echo "Expected compositor dock material, got: $material" >&2; exit 1; }
   import -window root "$OUT/aurora-dock-idle.png" || exit 1
+  dock_glass_before="$(grep -c -F 'Localzet Dock: material=compositor' "$OUT/gnome-shell.log" || true)"
+  panel_glass_before="$(grep -c -F 'Localzet Glass: panel background effect active' "$OUT/gnome-shell.log" || true)"
+  gsettings set org.gnome.desktop.interface enable-animations false || exit 1
+  sleep 3
+  grep -F "Localzet Dock: opaque fallback reason=animations-disabled" "$OUT/gnome-shell.log" || exit 1
+  grep -F "Localzet Glass: panel opaque fallback reduced-motion" "$OUT/gnome-shell.log" || exit 1
+  gsettings set org.gnome.desktop.interface enable-animations true || exit 1
+  sleep 3
+  dock_glass_after="$(grep -c -F 'Localzet Dock: material=compositor' "$OUT/gnome-shell.log" || true)"
+  panel_glass_after="$(grep -c -F 'Localzet Glass: panel background effect active' "$OUT/gnome-shell.log" || true)"
+  (( dock_glass_after > dock_glass_before )) || { echo "Dock blur did not restore after reduced-motion fallback" >&2; exit 1; }
+  (( panel_glass_after > panel_glass_before )) || { echo "Panel blur did not restore after reduced-motion fallback" >&2; exit 1; }
+  echo "PASS: reduced-motion disables and restores compositor blur"
   width=$(xdotool getwindowgeometry --shell "$window" | sed -n 's/^WIDTH=//p')
   # The rightmost system control is Quick Settings. width-74 hits the orange
   # screen-cast indicator in the Mutter devkit and disconnects its EIS monitor.

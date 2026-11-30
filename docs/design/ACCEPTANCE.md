@@ -31,3 +31,5 @@ CI may install and test it, but a public ISO containing it must not be uploaded
 until the exact corresponding source/build mapping, redistribution status and
 supported update channel are verified. Until then, publish only test evidence,
 inventory and the ISO checksum without the ISO binary.
+
+- [ ] Reduced-motion (`org.gnome.desktop.interface enable-animations=false`) disables Mutter blur on panel, dock and wallpaper-only popups; restoring animations re-enables it. Opaque native styling remains legible throughout.
