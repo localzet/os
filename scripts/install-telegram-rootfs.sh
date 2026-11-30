@@ -218,6 +218,48 @@ seen = set()
 def onerror(error):
     raise error
 
+def resolve_payload_file(path):
+    try:
+        pending = list(path.relative_to(files_root).parts)
+        resolved_parts = []
+        link_hops = 0
+        while pending:
+            part = pending.pop(0)
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if not resolved_parts:
+                    raise SystemExit("Flatpak license symlink escapes the ref root")
+                resolved_parts.pop()
+                continue
+            candidate = root.joinpath(*resolved_parts, part)
+            mode = candidate.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                link_hops += 1
+                if link_hops > 40:
+                    raise SystemExit("Flatpak license symlink loop or excessive chain")
+                link_target = os.readlink(candidate)
+                if not link_target or "\t" in link_target or "\n" in link_target:
+                    raise SystemExit("Malformed Flatpak license symlink")
+                target_parts = list(Path(link_target).parts)
+                if os.path.isabs(link_target):
+                    if target_parts and target_parts[0] == os.sep:
+                        target_parts = target_parts[1:]
+                    resolved_parts = []
+                pending = target_parts + pending
+                continue
+            if pending and not stat.S_ISDIR(mode):
+                raise SystemExit("Flatpak license path traverses a non-directory")
+            if not pending and not stat.S_ISREG(mode):
+                raise SystemExit("Flatpak license target is not a regular file")
+            resolved_parts.append(part)
+        resolved = root.joinpath(*resolved_parts)
+        if not resolved.is_file() or resolved.stat().st_size <= 0:
+            raise SystemExit("Flatpak license target is missing or empty")
+        return resolved
+    except (OSError, RuntimeError, ValueError) as error:
+        raise SystemExit(f"Cannot safely resolve Flatpak license entry: {error}")
+
 for current, directories, filenames in os.walk(
     license_root, topdown=True, followlinks=False, onerror=onerror
 ):
@@ -237,25 +279,22 @@ for current, directories, filenames in os.walk(
         mode = path.lstat().st_mode
         if stat.S_ISLNK(mode):
             target = os.readlink(path)
-            if not target or os.path.isabs(target) or "\t" in target or "\n" in target:
-                raise SystemExit(f"Unsafe absolute or malformed license symlink: {relative}")
+            if not target or "\t" in target or "\n" in target:
+                raise SystemExit(f"Malformed Flatpak license symlink: {relative}")
             entry_type = "symlink"
-            resolved = path.resolve(strict=True)
         elif stat.S_ISREG(mode):
             target = ""
             entry_type = "file"
-            resolved = path.resolve(strict=True)
         else:
             raise SystemExit(f"Non-regular Flatpak license entry: {relative}")
-        if not resolved.is_relative_to(root) or not resolved.is_file():
-            raise SystemExit(f"License target escapes this Flatpak ref: {relative}")
-        if resolved.stat().st_size <= 0:
-            raise SystemExit(f"Empty Flatpak license entry: {relative}")
+        resolved = resolve_payload_file(path)
         digest = hashlib.sha256(resolved.read_bytes()).hexdigest()
         entries.append((relative, entry_type, target, digest))
 
 if not entries:
     raise SystemExit("Flatpak ref has no non-empty license inventory")
+symlink_count = sum(1 for _, entry_type, _, _ in entries if entry_type == "symlink")
+print(f"Verified {len(entries)} license entries ({symlink_count} in-ref file symlinks)", file=sys.stderr)
 with receipt.open("a", encoding="utf-8") as output:
     for relative, entry_type, target, digest in sorted(entries):
         output.write("\t".join((ref, relative, entry_type, target, digest)) + "\n")
