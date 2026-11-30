@@ -144,7 +144,7 @@ def _validate_link(prefix: Path, relative: str, target: str) -> None:
     if candidate == ".." or candidate.startswith("../") or candidate.startswith("/"):
         raise ValueError(f"Wine prefix symlink {relative!r} -> {target!r} escapes the prefix directory")
     if not _inside(prefix, prefix / relative):
-        raise ValueError("Wine prefix symlink escapes the prefix directory")
+        raise ValueError(f"Wine prefix symlink {relative!r} -> {target!r} escapes the prefix directory")
 
 
 def _hash_file(path: Path, expected: os.stat_result) -> str:
@@ -400,7 +400,9 @@ def _validate_manifest(data: dict) -> tuple[dict[str, dict], int, list[dict]]:
         if not isinstance(omitted, dict) or set(omitted) != {"path", "target"}:
             raise ValueError("Wine backup omitted-device entry has an invalid shape")
         path = _safe_relative(omitted["path"])
+        parent = str(PurePosixPath(path).parent)
         if (path in expected or path in seen_omitted
+                or expected.get(parent, {}).get("type") != "dir"
                 or not _is_wine_serial_mapping(path, omitted["target"])):
             raise ValueError("Wine backup contains an invalid omitted host-device mapping")
         seen_omitted.add(path)
