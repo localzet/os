@@ -1,5 +1,6 @@
 // Real wallpaper-only compositor glass. No screen/window capture or static blur image.
 import Gio from 'gi://Gio';
+import Meta from 'gi://Meta';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
@@ -95,11 +96,18 @@ export class WallpaperGlass {
             this._effectActor = null;
             this._backdropDestroyId = 0;
         });
+        // GNOME Shell keeps the real wallpaper in the first Meta.BackgroundGroup
+        // child of Meta.WindowGroup. Insert immediately above that group, but
+        // below every window actor. BACKGROUND blur therefore samples only the
+        // wallpaper; it never reads application-window pixels.
+        const backgroundGroup = global.window_group.get_first_child();
         this._stackingSupported = !!Main.uiGroup &&
-            global.window_group.get_parent() === Main.uiGroup;
+            global.window_group.get_parent() === Main.uiGroup &&
+            backgroundGroup instanceof Meta.BackgroundGroup &&
+            backgroundGroup.get_parent() === global.window_group;
         if (this._stackingSupported) {
-            Main.uiGroup.insert_child_above(this._backdrop, global.window_group);
-            console.log('Localzet Glass: backdrop layer=uiGroup-above-window_group');
+            global.window_group.insert_child_above(this._backdrop, backgroundGroup);
+            console.log('Localzet Glass: backdrop layer=window_group-above-background');
         } else {
             this._backdrop.destroy();
             this._backdrop = null;
@@ -134,7 +142,7 @@ export class WallpaperGlass {
         // teardown. Their destroy signals own disposal; never call methods on
         // a Clutter actor after it has started destruction.
         this._actorDestroyId = menu.actor.connect('destroy', () => this._dispose());
-        this._boxDestroyId = menu.box.connect('destroy', () => this._dispose());
+        this._boxDestroyId = menu.box?.connect('destroy', () => this._dispose()) ?? 0;
     }
 
     _dispose() {
@@ -194,9 +202,9 @@ export class WallpaperGlass {
         if (this._effect)
             return;
 
-        // The backdrop is a sibling of window_group inside uiGroup, so the
-        // BACKGROUND effect samples the already-painted desktop wallpaper.
-        // It remains below all native chrome and never captures live windows.
+        // The backdrop is a child of window_group immediately above its
+        // Meta.BackgroundGroup, so BACKGROUND samples the wallpaper in the same
+        // paint context and remains below all window actors and native chrome.
         // GNOME 50 Quick Settings can keep PopupMenu.actor at 0x0 while
         // its visible content box is already mapped and allocated. Use the
         // actual content actor when available; the shell actor remains the
@@ -213,8 +221,50 @@ export class WallpaperGlass {
             return;
         }
         const effectActor = this._backdrop;
-        effectActor.set_position(x, y);
-        effectActor.set_size(width, height);
+        const parent = effectActor.get_parent();
+        // Meta.WindowGroup is a Clutter group and intentionally has a
+        // zero-sized allocation in Mutter 50. Its children still use the
+        // group's local coordinate space. Derive scale from the actor transform,
+        // never from transformed-size / allocation-size (0 / 0).
+        // Main.uiGroup is the identity stage container in this supported
+        // hierarchy; if Mutter changes that contract, fail closed to opacity.
+        const [parentX, parentY] = parent.get_transformed_position();
+        const [scaleX, scaleY] = parent.get_scale();
+        const [uiScaleX, uiScaleY] = Main.uiGroup.get_scale();
+        const [localParentWidth, localParentHeight] = parent.get_size();
+        const uiRotation = Math.abs(Main.uiGroup.rotation_angle_x) > 0.01 ||
+            Math.abs(Main.uiGroup.rotation_angle_y) > 0.01 ||
+            Math.abs(Main.uiGroup.rotation_angle_z) > 0.01;
+        if (![parentX, parentY, scaleX, scaleY, uiScaleX, uiScaleY].every(Number.isFinite) ||
+            scaleX <= 0 || scaleY <= 0 ||
+            Math.abs(uiScaleX - 1) > 0.01 || Math.abs(uiScaleY - 1) > 0.01 ||
+            uiRotation ||
+            Math.abs(parent.rotation_angle_x) > 0.01 ||
+            Math.abs(parent.rotation_angle_y) > 0.01 ||
+            Math.abs(parent.rotation_angle_z) > 0.01) {
+            this._restore();
+            console.warn('Localzet Glass: opaque fallback ' + this._surface +
+                ': unsupported backdrop transform ' + JSON.stringify({
+                    parentX, parentY, scaleX, scaleY, uiScaleX, uiScaleY,
+                    localParentWidth, localParentHeight, uiRotation,
+                    rotationX: parent.rotation_angle_x,
+                    rotationY: parent.rotation_angle_y,
+                    rotationZ: parent.rotation_angle_z,
+                }));
+            return;
+        }
+        const localX = (x - parentX) / scaleX;
+        const localY = (y - parentY) / scaleY;
+        const localEndX = (x + width - parentX) / scaleX;
+        const localEndY = (y + height - parentY) / scaleY;
+        if (![localX, localY, localEndX, localEndY].every(Number.isFinite) ||
+            localEndX <= localX || localEndY <= localY) {
+            this._restore();
+            console.warn('Localzet Glass: opaque fallback ' + this._surface + ': invalid backdrop geometry');
+            return;
+        }
+        effectActor.set_position(localX, localY);
+        effectActor.set_size(localEndX - localX, localEndY - localY);
         effectActor.show();
         if (!hasStageAllocation(effectActor)) {
             this._waitForAllocation();
@@ -233,7 +283,7 @@ export class WallpaperGlass {
             this._effectActor = effectActor;
             this._effect = effect;
             this._menu.actor.add_style_class_name('localzet-wallpaper-glass');
-            this._menu.box.add_style_class_name('localzet-wallpaper-glass');
+            this._menu.box?.add_style_class_name('localzet-wallpaper-glass');
             const bounds = [x, y, width, height].map(Math.round).join(',');
             console.log('Localzet Glass: wallpaper compositor effect active ' + this._surface +
                 ' mode=' + effect.get_mode() + ' radius=' + effect.get_radius() +
@@ -323,7 +373,7 @@ export class WallpaperGlass {
         // Both PopupMenu actors carry the state so only the real menu surface
         // becomes transparent; the stage-level backdrop owns the tinted blur.
         this._menu.actor.remove_style_class_name('localzet-wallpaper-glass');
-        this._menu.box.remove_style_class_name('localzet-wallpaper-glass');
+        this._menu.box?.remove_style_class_name('localzet-wallpaper-glass');
     }
 
     destroy() {
@@ -336,7 +386,8 @@ export class WallpaperGlass {
         }
         if (!this._disposed) {
             this._menu.actor.disconnect(this._actorDestroyId);
-            this._menu.box.disconnect(this._boxDestroyId);
+            if (this._boxDestroyId && this._menu.box)
+                this._menu.box.disconnect(this._boxDestroyId);
         }
         for (const [object, id] of this._signals) {
             try { object.disconnect(id); } catch (_) {}
