@@ -78,7 +78,7 @@ jobs:
             test -n "$found"
             cmp "$found" out/runtime/payload.txt
             test -z "$(find "$XDG_DATA_HOME/localzet/windows/prefixes/smoke/drive_c" -type f -path "*/LocalzetFixture/payload.txt")"
-            find "$WINEPREFIX" -type l -printf "%P -> %l\\n" | tee out/runtime/prefix-symlinks.txt
+            find "$WINEPREFIX" -type l -printf "%P -> %l\n" | tee out/runtime/prefix-symlinks.txt
             echo "PASS: MSI payload installed in selected prefix only" | tee out/runtime/msi-result.txt
           python3 - <<PY
           import os
