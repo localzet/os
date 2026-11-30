@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "app_id": "org.onlyoffice.desktopeditors",
-  "status": "runtime-acceptance-pending",
+  "status": "verified runtime smoke: signed Flathub install; offline DOCX/XLSX/PPTX edit-save-reopen; PDF render and print view; physical printing and installed-ISO acceptance pending",
   "distribution": {
     "channel": "Flathub stable",
     "remote_name": "flathub",
@@ -31,18 +31,57 @@
     }
   },
   "upstream_permissions": {
-    "shared": ["ipc", "network"],
-    "sockets": ["x11", "wayland", "pulseaudio"],
-    "devices": ["dri"],
-    "filesystems": ["host", "~/.local/share/gtk-3.0", "/tmp", "xdg-run/gvfs", "xdg-run/gvfsd"],
-    "talk_names": ["org.gtk.vfs.*"],
-    "environment": ["LC_ALL=C.UTF-8"]
+    "shared": [
+      "ipc",
+      "network"
+    ],
+    "sockets": [
+      "x11",
+      "wayland",
+      "pulseaudio"
+    ],
+    "devices": [
+      "dri"
+    ],
+    "filesystems": [
+      "host",
+      "~/.local/share/gtk-3.0",
+      "/tmp",
+      "xdg-run/gvfs",
+      "xdg-run/gvfsd"
+    ],
+    "talk_names": [
+      "org.gtk.vfs.*"
+    ],
+    "environment": [
+      "LC_ALL=C.UTF-8"
+    ]
   },
   "review": {
     "host_filesystem_access": "broad; disclose before installation",
-    "network_access": "enabled by upstream manifest; offline rendering must be tested with network namespace disabled",
+    "network_access": "Enabled by the upstream manifest; CI verified document operations with the application inside a network namespace without networking.",
     "automatic_updates": "managed by Flatpak/Flathub after user installation",
     "localzet_permission_overrides": false,
     "redistribution": "The Flatpak payload is not included in the Localzet ISO; the user installs it from the signed Flathub remote after explicit consent."
+  },
+  "last_verified": {
+    "date": "2026-11-30",
+    "workflow_run": 46334088871,
+    "artifact_sha256": "89ac7e4a80b129fac863e2a12e4e6c82c6a5be844e69bafe192d236027845c5f",
+    "scope": "Signed Flathub OSTree install and commit parity; offline DOCX/XLSX/PPTX edit-save-reopen; PDF visible-content render and print view",
+    "verified": [
+      "DOCX/XLSX/PPTX visible content and edit-save-reopen round-trips",
+      "PDF visible content and actual print view with printer/range controls",
+      "Flathub signed OSTree commit parity",
+      "DOCX/XLSX/PPTX MIME handlers present in exported desktop entries; no user default handlers changed",
+      "Upstream host-filesystem and network permissions recorded"
+    ],
+    "not_verified": [
+      "physical printer output or completed print job (no printer in CI)",
+      "PDF export",
+      "file associations on an installed Aurora ISO",
+      "physical GPU behavior",
+      "final installed-image acceptance after the latest GNOME glass change"
+    ]
   }
 }
