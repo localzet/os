@@ -7,6 +7,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RootlessGtkScriptTests(unittest.TestCase):
+    def test_compose_studio_wraps_long_image_ids_and_localizes_removal(self):
+        source = (ROOT / "src/localzet/containers_app.py").read_text(encoding="utf-8")
+        compose = source[source.index("def compose_studio("):source.index("def rootless_dialog(")]
+        self.assertIn("editor = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)", compose)
+        self.assertIn("preview = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR", compose)
+        self.assertIn('("down", "Удалить")', compose)
+        self.assertIn("Удалить контейнеры проекта?", compose)
+
     def test_advance_does_not_shadow_container_state_helper(self):
         path = ROOT / "scripts/ci/containers-rootless-gtk.py"
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
