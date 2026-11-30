@@ -263,10 +263,20 @@ def resolve_payload_file(path):
             resolved_parts.append(part)
         resolved = root.joinpath(*resolved_parts)
         if not resolved.is_file() or resolved.stat().st_size <= 0:
-            raise SystemExit("Flatpak license target is missing or empty")
+            relative = path.relative_to(files_root).as_posix()
+            raise SystemExit(
+                f"Flatpak license target is missing or empty: entry={relative!r} "
+                f"resolved={resolved}"
+            )
         return resolved
     except (OSError, RuntimeError, ValueError) as error:
-        raise SystemExit(f"Cannot safely resolve Flatpak license entry: {error}")
+        try:
+            relative = path.relative_to(files_root).as_posix()
+        except ValueError:
+            relative = str(path)
+        raise SystemExit(
+            f"Cannot safely resolve Flatpak license entry {relative!r}: {error}"
+        )
 
 for current, directories, filenames in os.walk(
     license_root, topdown=True, followlinks=False, onerror=onerror
