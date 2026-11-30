@@ -164,6 +164,25 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
         for forbidden in ("--no-sandbox", "--disable-sandbox", "flatpak override"):
             self.assertNotIn(forbidden, source)
 
+    def test_smoke_checks_edit_save_reopen_for_xlsx_and_pptx_and_pdf_print(self):
+        source = SMOKE.read_text(encoding="utf-8")
+        for required in (
+            "wait_for_archive_marker",
+            'ocr_has_marker "$1" "$2"',
+            "LOCALZET XLSX ROUNDTRIP",
+            "LOCALZET PPTX ROUNDTRIP",
+            "office-roundtrip-check.py",
+            "pdf-print-dialog.png",
+            "ctrl+p",
+            "print range|all pages",
+            "physical print output remains untested",
+            "DOCX/XLSX/PPTX edit-save-reopen verified",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ):
+            self.assertIn(required, source)
+
     def test_fixtures_include_cyrillic_and_distinct_render_markers(self):
         docx = (ROOT / "scripts/ci/office-flatpak-docx-fixture.py").read_text(encoding="utf-8")
         formats = (ROOT / "scripts/ci/office-formats-fixture.py").read_text(encoding="utf-8")
