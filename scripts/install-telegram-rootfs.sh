@@ -280,6 +280,7 @@ def resolve_payload_file(path):
         )
 
 
+# Exact signed GNOME Platform 51 ref/commit only; all other empty notices fail closed.
 EMPTY_BUILD_LICENSE_PLACEHOLDER = (
     "runtime/org.gnome.Platform/x86_64/51",
     "8aba85f0de529e165481ae5e7162643aae8b85ef3522e09680b7fb7fa277dcac",
