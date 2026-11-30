@@ -78,6 +78,9 @@ jobs:
             DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" \
             XDG_CURRENT_DESKTOP=GNOME PYTHONPATH="$PYTHONPATH" \
             GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none NO_AT_BRIDGE=1 \
+            LOCALZET_ROOTLESS_CI_CONTAINER=localzet-rootless-ci \
+            LOCALZET_ROOTLESS_CI_IMAGE=localzet-rootless-compose:fixture \
+            LOCALZET_ROOTLESS_CI_LOG=localzet-rootless-ready \
             python3 scripts/ci/containers-rootless-gtk.py out/containers-rootless-gtk
           python3 -c 'from localzet.containers import Engine; e=Engine(); assert {row.name for row in e.inventory()} == {"localzet-rootless-ci"}; print("PASS: Compose down left only the original fixture")'
       - name: Diagnostics and cleanup
