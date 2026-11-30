@@ -135,6 +135,7 @@ PY
   sleep 2
   gnome-extensions list --enabled > "$OUT/enabled.txt"
   grep -Fxq localzet-shell@localzet.com "$OUT/enabled.txt" || { echo "Not enabled" >&2; exit 1; }
+  grep -Fq "Localzet Glass: backdrop layer=window_group-above-background" "$OUT/gnome-shell.log" || exit 1
   grep -E "Localzet Glass: panel background effect active allocated=[1-9][0-9]*x[1-9][0-9]* enabled=true" "$OUT/gnome-shell.log" || exit 1
   # The launcher effect is intentionally attached only after its popup opens.
   # Assert it after the real dock click below, not during startup.
