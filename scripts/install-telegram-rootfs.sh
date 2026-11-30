@@ -76,9 +76,15 @@ for kind in app runtime; do
         manifest="$payload_root/manifest.json"
         license_root="$payload_root/share/licenses"
         if [[ ! -s "$manifest" || ! -d "$license_root" ]]; then
-            printf 'Flatpak provenance payload incomplete: ref=%s manifest_present=%s license_dir_present=%s\\n' \
-                "$ref" "$([[ -s "$manifest" ]] && echo yes || echo no)" \
+            printf 'Flatpak provenance payload incomplete: ref=%s commit=%s manifest_present=%s license_dir_present=%s\\n' \
+                "$ref" "$resolved" "$([[ -s "$manifest" ]] && echo yes || echo no)" \
                 "$([[ -d "$license_root" ]] && echo yes || echo no)" >&2
+            if [[ ! -s "$manifest" ]]; then
+                printf '%s\\n' '--- deployed Flatpak metadata ---' >&2
+                sed -n '1,180p' "$root$location/metadata" >&2 || true
+                printf '%s\\n' '--- Flatpak source subject ---' >&2
+                printf '%s\\n' "$info" >&2
+            fi
             exit 2
         fi
         if find "$license_root" -type l -print -quit | grep -q .; then
