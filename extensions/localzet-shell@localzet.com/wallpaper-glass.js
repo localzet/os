@@ -222,9 +222,29 @@ export class WallpaperGlass {
         }
         const effectActor = this._backdrop;
         const parent = effectActor.get_parent();
-        const [originValid, localX, localY] = parent.transform_stage_point(x, y);
-        const [endValid, localEndX, localEndY] = parent.transform_stage_point(x + width, y + height);
-        if (!originValid || !endValid || localEndX <= localX || localEndY <= localY) {
+        // window_group is unrotated while wallpaper glass is available. Use
+        // its transformed origin and scale instead of transform_stage_point(),
+        // which is only valid from inside Clutter's paint implementation.
+        const [parentX, parentY] = parent.get_transformed_position();
+        const [parentWidth, parentHeight] = parent.get_transformed_size();
+        const [localParentWidth, localParentHeight] = parent.get_size();
+        const scaleX = parentWidth / localParentWidth;
+        const scaleY = parentHeight / localParentHeight;
+        if (![parentX, parentY, scaleX, scaleY].every(Number.isFinite) ||
+            scaleX <= 0 || scaleY <= 0 ||
+            Math.abs(parent.rotation_angle_x) > 0.01 ||
+            Math.abs(parent.rotation_angle_y) > 0.01 ||
+            Math.abs(parent.rotation_angle_z) > 0.01) {
+            this._restore();
+            console.warn('Localzet Glass: opaque fallback ' + this._surface + ': unsupported backdrop transform');
+            return;
+        }
+        const localX = (x - parentX) / scaleX;
+        const localY = (y - parentY) / scaleY;
+        const localEndX = (x + width - parentX) / scaleX;
+        const localEndY = (y + height - parentY) / scaleY;
+        if (![localX, localY, localEndX, localEndY].every(Number.isFinite) ||
+            localEndX <= localX || localEndY <= localY) {
             this._restore();
             console.warn('Localzet Glass: opaque fallback ' + this._surface + ': invalid backdrop geometry');
             return;
