@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -146,9 +147,9 @@ class PrefixArchiveTests(unittest.TestCase):
                 {"path": "host-file", "type": "symlink", "mode": 0o777,
                  "size": 0, "mtime": 0, "target": "dosdevices/z:/etc/passwd"},
                 {"path": "system.reg", "type": "file", "mode": 0o600,
-                 "size": 1, "mtime": 0, "sha256": "0" * 64},
+                 "size": 1, "mtime": 0, "sha256": hashlib.sha256(b"x").hexdigest()},
                 {"path": "user.reg", "type": "file", "mode": 0o600,
-                 "size": 1, "mtime": 0, "sha256": "0" * 64}
+                 "size": 1, "mtime": 0, "sha256": hashlib.sha256(b"x").hexdigest()}
             ],
             "total_bytes": 2
         }
@@ -175,6 +176,8 @@ class PrefixArchiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "escapes"):
             restore_prefix(self.data, archive, "unsafe")
         self.assertFalse((self.data / "localzet/windows/prefixes/unsafe").exists())
+        parent = self.data / "localzet/windows/prefixes"
+        self.assertEqual(list(parent.glob(".localzet-wine-restore-*")), [])
 
     def test_invalid_profile_and_relative_data_home_are_rejected(self):
         with self.assertRaises(ValueError):
