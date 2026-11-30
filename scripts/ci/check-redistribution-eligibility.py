@@ -420,11 +420,12 @@ def telegram_state(root: Path, directory: Path) -> bool:
             info_fields = parse_fields(info)
             subject = info_fields.get("Subject", "")
             subject_match = re.search(r"([a-f0-9]{40})\s*$", subject)
+            info_version = info_fields.get("Version") or info_fields.get("Branch")
             if (info_fields.get("ID") != extension_id
                     or info_fields.get("Ref") != ref
                     or info_fields.get("Commit") != commit_id
                     or info_fields.get("Origin") != "flathub"
-                    or info_fields.get("Version") != receipt["version"]
+                    or info_version != receipt["version"]
                     or info_fields.get("License") != receipt["license"]
                     or subject_match is None
                     or subject_match.group(1) != source_commit):
