@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise actual GTK confirmation dialogs against the rootless fixture."""
 import json
+import os
 import subprocess
 import sys
 import time
@@ -34,11 +35,13 @@ errors = []
 deadline = time.monotonic() + 180
 phase = 0
 pointer_click_sent = False
-fixture = next(row for row in engine.inventory() if row.name == "localzet-rootless-ci")
+fixture_name = os.environ.get("LOCALZET_ROOTLESS_CI_CONTAINER", "localzet-rootless-ci")
+image_tag = os.environ.get("LOCALZET_ROOTLESS_CI_IMAGE", "localzet-rootless-ci:fixture")
+log_marker = os.environ.get("LOCALZET_ROOTLESS_CI_LOG", "localzet-rootless-ready")
+fixture = next(row for row in engine.inventory() if row.name == fixture_name)
 cid = fixture.id
-fixture_name = fixture.name
 image_id = next(row["ID"] for row in engine.resources("images")
-                if row["Repository"] + ":" + row["Tag"] == "localzet-rootless-ci:fixture")
+                if row["Repository"] + ":" + row["Tag"] == image_tag)
 compose_source = json.dumps({"services": {"studio": {"image": image_id}}})
 networks_before = {row["ID"] for row in engine.resources("networks")}
 volumes_before = {row["Name"] for row in engine.resources("volumes")}
@@ -313,7 +316,7 @@ def advance():
         elif phase == 7:
             buffer = app.detail_text.get_buffer()
             logs = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True)
-            assert "localzet-rootless-ready" in logs, logs
+            assert log_marker in logs, logs
             capture("rootless-logs")
             app.stop_button.emit("clicked")
         elif phase == 8:
@@ -441,7 +444,7 @@ def advance():
                 return GLib.SOURCE_CONTINUE
         elif phase == 28:
             assert compose_rows() == (), "Compose Down left managed containers behind"
-            assert {row.name for row in engine.inventory()} == {"localzet-rootless-ci"}
+            assert {row.name for row in engine.inventory()} == {fixture_name}
             assert {row["ID"] for row in engine.resources("networks")} == networks_before
             assert {row["Name"] for row in engine.resources("volumes")} == volumes_before
             capture("rootless-compose-down")
