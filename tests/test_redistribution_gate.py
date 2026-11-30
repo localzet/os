@@ -297,18 +297,18 @@ class RedistributionGateTests(unittest.TestCase):
         )
         license_root = payload_root / "share/licenses"
         license_root.mkdir(parents=True)
-        license_bytes = b"Freedesktop codecs-extra LGPL-2.1 fixture\\n"
+        license_bytes = b"Freedesktop codecs-extra LGPL-2.1 fixture\n"
         (license_root / "COPYING").write_bytes(license_bytes)
         self.telegram_payloads[ref] = payload_root
         license_sha = hashlib.sha256(license_bytes).hexdigest()
         with (self.telegram / "refs.tsv").open("a", encoding="utf-8") as stream:
-            stream.write(f"{ref}\\t{commit}\\tflathub\\n")
+            stream.write(f"{ref}\t{commit}\tflathub\n")
         with (self.telegram / "provenance.tsv").open("a", encoding="utf-8") as stream:
             stream.write(
-                f"{ref}\\t{commit}\\tflathub\\t26.08-extra\\tLGPL-2.1\\t{element_sha}\\t1\\n"
+                f"{ref}\t{commit}\tflathub\t26.08-extra\tLGPL-2.1\t{element_sha}\t1\n"
             )
         with (self.telegram / "licenses.tsv").open("a", encoding="utf-8") as stream:
-            stream.write(f"{ref}\\tCOPYING\\t{license_sha}\\n")
+            stream.write(f"{ref}\tCOPYING\t{license_sha}\n")
         for name in ("refs.tsv", "provenance.tsv", "licenses.tsv"):
             (installed_review / name).write_bytes((self.telegram / name).read_bytes())
 
