@@ -74,17 +74,7 @@ dbus-run-session -- bash -eu -c '
   grep -Fq "GET /v1/devices" out/connect/mock-api.log
   sleep 1
   import -window root out/connect/live-window.png
-
-  python3 - <<'"'"'PY'
-from PIL import Image
-for name in ("disabled-window.png", "live-window.png"):
-    image = Image.open("out/connect/" + name).convert("RGB")
-    if image.width < 900 or image.height < 600:
-        raise SystemExit(f"Unexpected framebuffer size for {name}: {image.size}")
-    if len(set(image.resize((80, 50)).getdata())) < 20:
-        raise SystemExit(f"Blank/undrawn GTK window: {name}")
-    print(f"GTK window captured: {name} {image.size}")
-PY
+  python3 scripts/ci/check-connect-screens.py
   kill -0 "$app_pid"
 '
 
