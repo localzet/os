@@ -178,6 +178,15 @@ def all_widgets():
                 yield widget
 
 
+def find_button_in(root, label):
+    matches = [widget for widget in walk_widgets(root)
+               if isinstance(widget, Gtk.Button) and widget.get_label() == label
+               and widget.get_mapped()]
+    if len(matches) > 1:
+        raise AssertionError(f"Expected one mapped button {label!r}, found {len(matches)}")
+    return matches[0] if matches else None
+
+
 def find_button(label):
     matches = [widget for widget in all_widgets()
                if isinstance(widget, Gtk.Button) and widget.get_label() == label
@@ -214,11 +223,29 @@ def compose_rows():
     return engine.studio_status(compose_source)
 
 
+last_wait_report = 0.0
+
+
 def advance():
-    global phase
+    global phase, last_wait_report
     try:
-        assert time.monotonic() < deadline, f"Rootless GTK timed out in phase {phase}"
+        if time.monotonic() >= deadline:
+            try:
+                capture("rootless-timeout")
+            except Exception:
+                pass
+            visible = app.pages.get_visible_child_name() if app.pages else None
+            raise AssertionError(
+                f"Rootless GTK timed out in phase {phase}; busy={app.busy}; "
+                f"active_page={app.active_page}; visible_page={visible}; "
+                f"status={app.status.get_label()!r}"
+            )
         if app.busy:
+            if phase >= 10 and time.monotonic() - last_wait_report >= 10:
+                last_wait_report = time.monotonic()
+                print(f"WAIT rootless GTK phase={phase} busy=True page={app.active_page} "
+                      f"visible={app.pages.get_visible_child_name()} "
+                      f"status={app.status.get_label()!r}", flush=True)
             return GLib.SOURCE_CONTINUE
         if phase == 0:
             app.engine_chosen(None, "rootless")
@@ -281,8 +308,21 @@ def advance():
             print("PASS: rootless GTK cancel, confirmed start/stop, real metrics and logs", flush=True)
             app.navigate("compose")
         elif phase == 10:
-            button = find_button("Открыть Compose Studio")
+            # The Compose entrypoint belongs to the resource page. Traverse
+            # that concrete GTK subtree instead of relying on Gtk.Window's
+            # internal child traversal, which differs across GTK backends.
+            button = find_button_in(app.resource_page, "Открыть Compose Studio")
             if button is None:
+                if time.monotonic() - last_wait_report >= 10:
+                    last_wait_report = time.monotonic()
+                    labels = [widget.get_label() for widget in walk_widgets(app.resource_page)
+                              if isinstance(widget, Gtk.Label) and widget.get_mapped()]
+                    print(f"WAIT Compose Studio button not mapped; page={app.pages.get_visible_child_name()} "
+                          f"labels={labels!r}", flush=True)
+                    try:
+                        capture("rootless-compose-navigation")
+                    except Exception:
+                        pass
                 return GLib.SOURCE_CONTINUE
             button.emit("clicked")
         elif phase == 11:
