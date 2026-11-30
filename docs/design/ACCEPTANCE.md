@@ -41,6 +41,10 @@ candidate acceptance. The upstream app requests broad host-filesystem and
 network permissions; the App Center must disclose both before consent.
 The Flatpak payload remains outside the Localzet ISO.
 
+## Flatpak license inventory policy — 2026-11-30
+
+For the engineering-only Telegram preload, every deployed Flatpak app, runtime and permitted extension is tied to its exact OSTree commit, Flathub origin, version, declared license and source/build receipt. The license inventory includes regular non-empty files and relative file symlinks only when the exact link text is recorded and the resolved target remains inside the same ref's `files/` payload. Symlinked directories, absolute, dangling or escaping links, empty files, special files, duplicate paths and changed targets fail closed. The installed receipt must match the build-time evidence byte-for-byte. This is provenance evidence, not redistribution approval; the patent-restricted `*-extra` codec extensions remain masked and excluded.
+
 ## Current distribution boundary
 
 - The native ONLYOFFICE DEB \`10.0.0-169\` remains engineering-only until
