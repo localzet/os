@@ -29,6 +29,21 @@ grep -Fx "$app_id" "$out/installed-apps.txt"
 flatpak info --user --show-commit "$app_id" > "$out/installed-commit.txt"
 flatpak info --user --show-permissions "$app_id" > "$out/permissions.txt"
 flatpak remotes --user --show-details > "$out/remotes.txt"
+app_location="$(flatpak info --user --show-location "$app_id")"
+desktop_dir="$app_location/files/share/applications"
+[[ -d "$desktop_dir" ]] || { echo "FAIL: ONLYOFFICE exported desktop entries are missing" >&2; exit 1; }
+desktop_files="$(find "$desktop_dir" -maxdepth 1 -type f -name '*.desktop' -print)"
+[[ -n "$desktop_files" ]] || { echo "FAIL: ONLYOFFICE desktop entry is missing" >&2; exit 1; }
+mime_text="$(while IFS= read -r entry; do grep -h '^MimeType=' "$entry" || true; done <<< "$desktop_files")"
+for mime in \
+    application/vnd.openxmlformats-officedocument.wordprocessingml.document \
+    application/vnd.openxmlformats-officedocument.spreadsheetml.sheet \
+    application/vnd.openxmlformats-officedocument.presentationml.presentation; do
+    grep -Fq "$mime" <<< "$mime_text" || { echo "FAIL: ONLYOFFICE desktop entry does not declare $mime" >&2; exit 1; }
+done
+printf '%s\n' "$desktop_files" > "$out/desktop-entry-paths.txt"
+printf '%s\n' "$mime_text" > "$out/desktop-entry-mime-types.txt"
+echo "PASS: ONLYOFFICE exports DOCX/XLSX/PPTX file handlers"
 python3 - "$out/permissions.txt" <<'PY'
 from pathlib import Path
 import sys
@@ -102,6 +117,20 @@ wait_for_rendered_document() {
     xwininfo -root -tree > "$out/$stem-window-tree.txt" 2>&1 || true
     cat "$out/$stem.log"
     echo "FAIL: rendered text not found after 120 seconds: $marker" >&2
+    return 1
+}
+
+wait_for_archive_marker() {
+    local file="$1" format="$2" marker="$3"
+    for attempt in $(seq 1 45); do
+        if python3 "$repo/scripts/ci/office-roundtrip-check.py" "$file" "$format" "$marker" >/dev/null 2>&1; then
+            python3 "$repo/scripts/ci/office-roundtrip-check.py" "$file" "$format" "$marker"
+            return 0
+        fi
+        sleep 1
+    done
+    python3 "$repo/scripts/ci/office-roundtrip-check.py" "$file" "$format" "$marker" || true
+    echo "FAIL: $format edit was not saved to the original archive" >&2
     return 1
 }
 
@@ -225,6 +254,53 @@ PY
         # second activation against a window that may already be closing.
         normalize "$out/$file-ocr.txt" "$roundtrip"
         echo "PASS: Flathub ONLYOFFICE DOCX edit/save/reopen round-trip"
+    elif [[ "$file" == "Localzet-offline-review.xlsx" ]]; then
+        roundtrip="LOCALZET XLSX ROUNDTRIP"
+        # The fixture is a 1100x760 window; C5 is an empty, visible cell.
+        xdotool mousemove --window "$window" 576 310 click 1
+        xdotool type --clearmodifiers --delay 35 "$roundtrip"
+        xdotool key --clearmodifiers Return
+        xdotool key --clearmodifiers ctrl+s
+        wait_for_archive_marker "$work/documents/$file" xlsx "$roundtrip"
+        close_document "$window"
+        open_document "$work/documents/$file" "$marker"
+        window="$(cat "$out/$file-window-id.txt")"
+        normalize "$out/$file-ocr.txt" "$roundtrip"
+        echo "PASS: Flathub ONLYOFFICE XLSX edit/save/reopen round-trip"
+    elif [[ "$file" == "Localzet-offline-review.pptx" ]]; then
+        roundtrip="LOCALZET PPTX ROUNDTRIP"
+        # Enter the body text box, append a new paragraph, and preserve the
+        # original Cyrillic/render marker for the reopen assertion.
+        xdotool mousemove --window "$window" 520 350 click --repeat 2 --delay 100 1
+        xdotool key --clearmodifiers ctrl+End
+        xdotool key --clearmodifiers Return
+        xdotool type --clearmodifiers --delay 35 "$roundtrip"
+        xdotool key --clearmodifiers ctrl+s
+        wait_for_archive_marker "$work/documents/$file" pptx "$roundtrip"
+        close_document "$window"
+        open_document "$work/documents/$file" "$marker"
+        window="$(cat "$out/$file-window-id.txt")"
+        normalize "$out/$file-ocr.txt" "$roundtrip"
+        echo "PASS: Flathub ONLYOFFICE PPTX edit/save/reopen round-trip"
+    elif [[ "$file" == "Localzet-offline-review.pdf" ]]; then
+        xdotool key --clearmodifiers ctrl+p
+        sleep 3
+        import -window root "$out/pdf-print-dialog.png" || exit 1
+        tesseract "$out/pdf-print-dialog.png" stdout -l eng+rus --psm 6 2>/dev/null > "$out/pdf-print-dialog-ocr.txt"
+        grep -Eiq 'print|печать' "$out/pdf-print-dialog-ocr.txt" || {
+            xwininfo -root -tree > "$out/pdf-print-window-tree.txt" 2>&1 || true
+            echo "FAIL: ONLYOFFICE PDF print interface did not appear" >&2
+            cat "$out/pdf-print-dialog-ocr.txt" >&2
+            exit 1
+        }
+        grep -Eiq 'cancel|отмена|save as pdf|save to pdf' "$out/pdf-print-dialog-ocr.txt" || {
+            echo "FAIL: PDF print dialog has no visible cancel or PDF destination control" >&2
+            cat "$out/pdf-print-dialog-ocr.txt" >&2
+            exit 1
+        }
+        echo "PASS: PDF print dialog opened and exposed a safe cancel/PDF destination"
+        xdotool key --clearmodifiers Escape
+        sleep 1
     fi
     close_document "$window"
 done
