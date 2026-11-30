@@ -534,4 +534,5 @@ def restore_prefix(data_home: Path, archive_path: Path, profile: str) -> dict:
         shutil.rmtree(temporary, ignore_errors=True)
         raise
     return {"operation": "restore", "profile": profile, "path": str(destination),
-            "entries": len(expected), "bytes": total}
+            "entries": len(expected), "bytes": total,
+            "omitted_device_links": len(omitted_device_links)}
