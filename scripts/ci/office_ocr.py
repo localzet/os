@@ -7,6 +7,16 @@ import sys
 from pathlib import Path
 
 
+# Tesseract can emit Cyrillic glyphs for visually identical Latin characters
+# in an otherwise English UI. Normalize only the unambiguous ASCII lookalikes
+# before matching; this is OCR tolerance, not transliteration of arbitrary text.
+_CYRILLIC_ASCII_CONFUSABLES = str.maketrans({
+    "А": "A", "В": "B", "С": "C", "Е": "E", "Н": "H",
+    "К": "K", "М": "M", "О": "O", "Р": "P", "Т": "T",
+    "Х": "X", "У": "Y", "І": "I",
+})
+
+
 def edit_distance_at_most_one(left: str, right: str) -> bool:
     if left == right:
         return True
@@ -35,8 +45,10 @@ def edit_distance_at_most_one(left: str, right: str) -> bool:
 
 
 def contains_marker(text: str, marker: str) -> bool:
-    actual = re.findall(r"[A-Z0-9]+", text.upper())
-    expected = re.findall(r"[A-Z0-9]+", marker.upper())
+    normalized_text = text.upper().translate(_CYRILLIC_ASCII_CONFUSABLES)
+    normalized_marker = marker.upper().translate(_CYRILLIC_ASCII_CONFUSABLES)
+    actual = re.findall(r"[A-Z0-9]+", normalized_text)
+    expected = re.findall(r"[A-Z0-9]+", normalized_marker)
     if len(expected) < 2 or not actual:
         return False
 
