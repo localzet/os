@@ -115,7 +115,7 @@ PY
             manifest_sha="$(sha256sum "$manifest" | awk '{print $1}')"
             metadata_file="$root$location/metadata"
             [[ -s "$metadata_file" ]]
-            cp -- "$info" "$receipt/infos/$slug.txt"
+            printf '%s\n' "$info" > "$receipt/infos/$slug.txt"
             cp -- "$metadata_file" "$receipt/metadata/$slug.ini"
             python3 - "$receipt/sources/$slug.json" "$ref" "$resolved" "$origin" \
                 "$version" "$license" "$source_commit" "$element_path" "$manifest_sha" <<'PY'
