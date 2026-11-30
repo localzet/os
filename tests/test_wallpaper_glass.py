@@ -110,6 +110,7 @@ class WallpaperGlassTests(unittest.TestCase):
         self.assertIn("ImageFilter.GaussianBlur(radius=6)", smoke)
         self.assertIn("ImageChops.difference(base, base_low)", smoke)
         self.assertIn("ImageChops.difference(glass, glass_low)", smoke)
+        self.assertIn("GNOME devkit has no working notification bus", smoke)
         self.assertIn("int(w*.30)", smoke)
         self.assertIn("int(w*.75)", smoke)
         self.assertIn("high_ratio >= .15", smoke)
