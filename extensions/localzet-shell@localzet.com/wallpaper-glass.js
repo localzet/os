@@ -142,7 +142,7 @@ export class WallpaperGlass {
         // teardown. Their destroy signals own disposal; never call methods on
         // a Clutter actor after it has started destruction.
         this._actorDestroyId = menu.actor.connect('destroy', () => this._dispose());
-        this._boxDestroyId = menu.box.connect('destroy', () => this._dispose());
+        this._boxDestroyId = menu.box?.connect('destroy', () => this._dispose()) ?? 0;
     }
 
     _dispose() {
@@ -269,7 +269,7 @@ export class WallpaperGlass {
             this._effectActor = effectActor;
             this._effect = effect;
             this._menu.actor.add_style_class_name('localzet-wallpaper-glass');
-            this._menu.box.add_style_class_name('localzet-wallpaper-glass');
+            this._menu.box?.add_style_class_name('localzet-wallpaper-glass');
             const bounds = [x, y, width, height].map(Math.round).join(',');
             console.log('Localzet Glass: wallpaper compositor effect active ' + this._surface +
                 ' mode=' + effect.get_mode() + ' radius=' + effect.get_radius() +
@@ -359,7 +359,7 @@ export class WallpaperGlass {
         // Both PopupMenu actors carry the state so only the real menu surface
         // becomes transparent; the stage-level backdrop owns the tinted blur.
         this._menu.actor.remove_style_class_name('localzet-wallpaper-glass');
-        this._menu.box.remove_style_class_name('localzet-wallpaper-glass');
+        this._menu.box?.remove_style_class_name('localzet-wallpaper-glass');
     }
 
     destroy() {
@@ -372,7 +372,8 @@ export class WallpaperGlass {
         }
         if (!this._disposed) {
             this._menu.actor.disconnect(this._actorDestroyId);
-            this._menu.box.disconnect(this._boxDestroyId);
+            if (this._boxDestroyId && this._menu.box)
+                this._menu.box.disconnect(this._boxDestroyId);
         }
         for (const [object, id] of this._signals) {
             try { object.disconnect(id); } catch (_) {}
