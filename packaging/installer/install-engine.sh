@@ -28,6 +28,7 @@ case "$mode" in
         ;;
     interactive)
         [[ -f /usr/lib/localzet/installer-enabled ]]
+        qemu_guest || { echo "Physical installation is disabled in this engineering image" >&2; exit 2; }
         if grep -qw 'localzet.install-test=1' /proc/cmdline; then exit 2; fi
         ;;
     *) exit 2 ;;
