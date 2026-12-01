@@ -136,6 +136,7 @@ export class AuroraPanel {
         if (this._settings.get_boolean('high-contrast')) {
             if (this._glassEnabled)
                 console.log('Localzet Glass: panel opaque fallback reason=high-contrast');
+            console.log('Localzet Glass: high-contrast opaque fallback active');
             return; // Respect native GNOME high-contrast styling.
         }
         // The dock is the single Localzet app launcher; keep GNOME Activities native.
