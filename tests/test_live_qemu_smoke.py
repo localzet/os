@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 import tempfile
+import subprocess
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,26 +13,30 @@ SPEC.loader.exec_module(QEMU_ISO)
 
 class QemuVisibleDesktopTests(unittest.TestCase):
     def test_aurora_plymouth_visual_requires_violet_frame_and_logo(self):
-        from PIL import Image, ImageDraw
+        def write_ppm(path, width, height, pixel):
+            payload = bytearray()
+            for y in range(height):
+                for x in range(width):
+                    payload.extend(pixel(x, y))
+            path.write_bytes(f"P6\\n{width} {height}\\n255\\n".encode("ascii") + payload)
 
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "plymouth.ppm"
-            image = Image.new("RGB", (800, 600))
-            pixels = image.load()
-            for y in range(600):
-                for x in range(800):
-                    pixels[x, y] = (16 + x // 40, 9 + y // 40, 30 + (x + y) // 80)
-            draw = ImageDraw.Draw(image)
-            draw.ellipse((360, 230, 440, 310), outline=(245, 240, 255), width=7)
-            draw.line((400, 240, 420, 290), fill=(255, 126, 0), width=6)
-            image.save(path, format="PPM")
+
+            def aurora_pixel(x, y):
+                if 360 <= x <= 440 and 230 <= y <= 310 and (x in range(365, 436) or y in range(235, 306)):
+                    return (245, 240, 255)
+                if 395 <= x <= 405 and 250 <= y <= 350:
+                    return (255, 126, 0)
+                return (16 + x // 40, 9 + y // 40, 30 + (x + y) // 80)
+
+            write_ppm(path, 800, 600, aurora_pixel)
             metrics = QEMU_ISO.validate_plymouth_screenshot(path)
             self.assertGreater(metrics["aurora_violet_ratio"], 0.60)
             self.assertGreater(metrics["white_logo_pixels"], 40)
 
-            dark = Image.new("RGB", (800, 600), (0, 0, 0))
             dark_path = Path(directory) / "black.ppm"
-            dark.save(dark_path, format="PPM")
+            write_ppm(dark_path, 800, 600, lambda _x, _y: (0, 0, 0))
             with self.assertRaisesRegex(RuntimeError, "not visibly rendered"):
                 QEMU_ISO.validate_plymouth_screenshot(dark_path)
 
