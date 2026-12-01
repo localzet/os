@@ -41,6 +41,36 @@ def capture_screen(monitor: Path, output: Path) -> None:
                 read_response(request_id)
 
 
+def validate_grub_screenshot(path: Path) -> dict[str, float | int]:
+    """Require the rendered Aurora GRUB theme, not a firmware or text screen."""
+    if not path.is_file() or path.is_symlink() or path.stat().st_size < 4096:
+        raise RuntimeError("GRUB screenshot is missing or unexpectedly small")
+    try:
+        from PIL import Image
+        with Image.open(path) as source:
+            image = source.convert("RGB")
+            width, height = image.size
+            if width < 640 or height < 480:
+                raise RuntimeError(f"GRUB screenshot resolution is too small: {width}x{height}")
+            pixels = list(image.getdata())
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"Cannot decode GRUB screenshot: {exc}") from exc
+    total = len(pixels)
+    dark = sum(1 for r, g, b in pixels if r < 70 and g < 48 and b < 105)
+    orange = sum(1 for r, g, b in pixels
+                 if r >= 125 and g >= 35 and g <= 185 and b <= 105 and r > g * 1.25)
+    dark_ratio = dark / total
+    metrics = {"width": width, "height": height,
+               "dark_violet_ratio": round(dark_ratio, 4),
+               "orange_accent_pixels": orange}
+    print("Aurora GRUB visual evidence:", metrics, flush=True)
+    # The canonical theme has a deep-violet full-screen field and an orange
+    # selected entry. A black firmware screen or GRUB text fallback is not a
+    # graphical-theme pass, even if the machine subsequently boots.
+    if dark_ratio < 0.45 or orange < 24:
+        raise RuntimeError("Aurora graphical GRUB theme was not visibly rendered")
+    return metrics
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("iso", type=Path)
@@ -53,9 +83,12 @@ def main():
     parser.add_argument("--accel", choices=("auto", "kvm", "tcg"), default="auto",
                         help="Explicitly exercise software emulation or hardware acceleration")
     parser.add_argument("--log", type=Path, required=True)
+    parser.add_argument("--grub-screenshot", type=Path,
+                        help="Require and save the actual GRUB menu before the guest boots")
+    parser.add_argument("--grub-capture-delay", type=float, default=2.5)
     args = parser.parse_args()
-    if not args.marker.strip() or args.timeout <= 0:
-        parser.error("nonempty marker and positive timeout required")
+    if not args.marker.strip() or args.timeout <= 0 or args.grub_capture_delay < 0:
+        parser.error("nonempty marker, positive timeout and nonnegative GRUB capture delay required")
     if not args.iso.is_file():
         parser.error("ISO does not exist")
     qemu = shutil.which("qemu-system-x86_64")
@@ -92,6 +125,13 @@ def main():
             proc = subprocess.Popen(cmd, stdout=errors, stderr=errors)
             found = False
             try:
+                if args.grub_screenshot is not None:
+                    time.sleep(args.grub_capture_delay)
+                    if proc.poll() is not None:
+                        raise RuntimeError("QEMU exited before the GRUB menu could be captured")
+                    args.grub_screenshot.parent.mkdir(parents=True, exist_ok=True)
+                    capture_screen(monitor, args.grub_screenshot)
+                    validate_grub_screenshot(args.grub_screenshot)
                 deadline = time.monotonic() + args.timeout
                 while time.monotonic() < deadline:
                     if serial.exists() and marker in serial.read_bytes().splitlines():
