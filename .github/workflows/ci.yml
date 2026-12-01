@@ -28,6 +28,6 @@ jobs:
           python3 -m py_compile scripts/qemu-iso-smoke.py packaging/live/localzet-live-ready.py
       - name: Check Live build scripts
         run: |
-          for script in scripts/build-live-rootfs.sh scripts/assemble-live-iso.sh packaging/live/customize-rootfs.sh; do
+          for script in scripts/build-live-rootfs.sh scripts/assemble-live-iso.sh packaging/live/customize-rootfs.sh packaging/live/localzet-live-plymouth-handoff; do
             bash -n "$script"
           done
