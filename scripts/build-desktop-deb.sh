@@ -27,7 +27,7 @@ Architecture: all
 Maintainer: Localzet OS <https://github.com/localzet/os>
 Section: x11
 Priority: optional
-Depends: python3 (>= 3.11), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, gnome-shell (>= 50), gnome-shell (<< 51), pkexec, curl, gnupg, budgie-wallpapers-resolute, python3-pil${containers_dep}
+Depends: python3 (>= 3.11), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, gnome-shell (>= 50), gnome-shell (<< 51), libglib2.0-bin, libglib2.0-dev-bin, pkexec, curl, gnupg, budgie-wallpapers-resolute, python3-pil${containers_dep}
 Description: Localzet Aurora desktop components
  GNOME Shell extension, system settings, module catalog and Aurora wallpaper.
 EOF
@@ -87,6 +87,7 @@ install -m 0644 "$repo/LICENSE" "$pkg/usr/share/doc/localzet-desktop/copyright"
 install -m 0755 "$repo/apps/localzet-connect/localzet-connect" "$pkg/usr/bin/localzet-connect"
 install -m 0644 "$repo/packaging/com.localzet.Connect.desktop" "$pkg/usr/share/applications/"
 install -m 0755 "$repo/packaging/nectarlink/install-nectarlink" "$pkg/usr/lib/localzet/"
+install -m 0755 "$repo/scripts/build-gdm-theme.py" "$pkg/usr/lib/localzet/build-gdm-theme.py"
 install -m 0644 "$repo/packaging/nectarlink/org.localzet.install-nectarlink.policy" "$pkg/usr/share/polkit-1/actions/"
 install -m 0644 "$repo/packaging/nectarlink/release.toml" "$pkg/opt/localzet-os/packaging/nectarlink/"
 install -m 0644 "$repo/scripts/fetch-nectarlink-deb.py" "$repo/scripts/check-nectarlink-control.py" "$pkg/opt/localzet-os/scripts/"
@@ -95,17 +96,32 @@ install -m 0644 "$repo/scripts/fetch-nectarlink-deb.py" "$repo/scripts/check-nec
 cat > "$pkg/DEBIAN/postinst" <<'POSTINST'
 #!/bin/sh
 set -eu
-if [ "$1" = configure ]; then
-    /usr/bin/python3 /opt/localzet-os/scripts/build-executive-wallpaper.py \
-        /usr/share/backgrounds/budgie/mont_blanc_from_arpy_lake_by_puffettacicciottella.jpg \
-        /usr/share/backgrounds/localzet/executive-dusk.jpg
-fi
+case "$1" in
+    configure)
+        /usr/bin/python3 /opt/localzet-os/scripts/build-executive-wallpaper.py \
+            /usr/share/backgrounds/budgie/mont_blanc_from_arpy_lake_by_puffettacicciottella.jpg \
+            /usr/share/backgrounds/localzet/executive-dusk.jpg
+        ;;
+    triggered)
+        if ! /usr/bin/python3 /usr/lib/localzet/build-gdm-theme.py /; then
+            /usr/bin/update-alternatives --remove gdm-theme.gresource /usr/share/localzet/gdm/gnome-shell-theme.gresource || true
+            /usr/bin/logger -t localzet-gdm-theme "refresh failed after GNOME theme update; upstream GDM theme restored"
+        fi
+        ;;
+esac
 POSTINST
+cat > "$pkg/DEBIAN/triggers" <<'TRIGGERS'
+interest-noawait /usr/share/gnome-shell
+TRIGGERS
 cat > "$pkg/DEBIAN/postrm" <<'POSTRM'
 #!/bin/sh
 set -eu
 case "$1" in
-    remove|purge) rm -f /usr/share/backgrounds/localzet/executive-dusk.jpg /usr/share/backgrounds/localzet/executive-dusk-glass.jpg ;;
+    remove|purge)
+        /usr/bin/update-alternatives --remove gdm-theme.gresource /usr/share/localzet/gdm/gnome-shell-theme.gresource || true
+        rm -rf /usr/share/localzet/gdm
+        rm -f /usr/share/backgrounds/localzet/executive-dusk.jpg /usr/share/backgrounds/localzet/executive-dusk-glass.jpg
+        ;;
 esac
 POSTRM
 chmod 0755 "$pkg/DEBIAN/postinst" "$pkg/DEBIAN/postrm"
