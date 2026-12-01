@@ -137,6 +137,8 @@ def inspect_archive(path: Path, kind: str) -> dict:
         "update_verify.h": f"{root}/Telegram/SourceFiles/core/update_verify.h",
         "update_keys.h": f"{root}/Telegram/SourceFiles/core/update_keys.h",
         "updater_linux.cpp": f"{root}/Telegram/SourceFiles/_other/updater_linux.cpp",
+        "icon512.png": f"{root}/Telegram/Resources/art/icon512.png",
+        "icon256.png": f"{root}/Telegram/Resources/art/icon256.png",
     }
     for label, exact_path in required_paths.items():
         if names.get(exact_path) != "file":
