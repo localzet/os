@@ -41,6 +41,47 @@ def capture_screen(monitor: Path, output: Path) -> None:
                 read_response(request_id)
 
 
+def ppm_info(path: Path) -> dict:
+    """Return dimensions and sampled unique RGB colors from a binary P6 PPM."""
+    with path.open("rb") as stream:
+        def token():
+            while True:
+                char = stream.read(1)
+                if not char:
+                    raise ValueError("truncated PPM header")
+                if char == b"#":
+                    stream.readline()
+                    continue
+                if char.isspace():
+                    continue
+                break
+            value = bytearray(char)
+            while True:
+                char = stream.read(1)
+                if not char:
+                    raise ValueError("truncated PPM header token")
+                if char.isspace():
+                    if char == b"\\r":
+                        position = stream.tell()
+                        if stream.read(1) != b"\\n":
+                            stream.seek(position)
+                    break
+                value.extend(char)
+            return bytes(value)
+        magic = token()
+        width = int(token())
+        height = int(token())
+        maximum = int(token())
+        if magic != b"P6" or maximum != 255 or width <= 0 or height <= 0:
+            raise ValueError("unsupported PPM screen format")
+        pixels = stream.read()
+    expected = width * height * 3
+    if len(pixels) != expected:
+        raise ValueError("PPM pixel payload length mismatch")
+    colors = len({pixels[offset:offset + 3] for offset in range(0, expected, 12)})
+    return {"width": width, "height": height, "sampled_unique_colors": colors}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("iso", type=Path)
@@ -50,10 +91,12 @@ def main():
     parser.add_argument("--marker", required=True,
                         help="Exact guest serial marker emitted after readiness checks")
     parser.add_argument("--timeout", type=int, default=300)
+    parser.add_argument("--screen-min-colors", type=int, default=1000,
+                        help="Minimum sampled colors required to reject a Plymouth-only frame")
     parser.add_argument("--log", type=Path, required=True)
     args = parser.parse_args()
-    if not args.marker.strip() or args.timeout <= 0:
-        parser.error("nonempty marker and positive timeout required")
+    if not args.marker.strip() or args.timeout <= 0 or args.screen_min_colors <= 0:
+        parser.error("nonempty marker, positive timeout and positive screen threshold required")
     if not args.iso.is_file():
         parser.error("ISO does not exist")
     qemu = shutil.which("qemu-system-x86_64")
@@ -96,13 +139,20 @@ def main():
                         break
                     time.sleep(0.5)
             finally:
-                if proc.poll() is None:
+                if found and proc.poll() is None:
+                    # The serial probe confirms a live GNOME session; allow
+                    # GDM/Plymouth hand-off and at least one compositor frame.
+                    time.sleep(8)
                     try:
                         capture_screen(monitor, screen)
-                        if screen.is_file():
-                            shutil.copyfile(screen, args.log.with_suffix(".ppm"))
                     except (OSError, ValueError) as exc:
                         print(f"QMP screenshot unavailable: {exc}", file=sys.stderr)
+                if proc.poll() is None:
+                    if not screen.is_file():
+                        try:
+                            capture_screen(monitor, screen)
+                        except (OSError, ValueError) as exc:
+                            print(f"QMP diagnostic screenshot unavailable: {exc}", file=sys.stderr)
                     proc.terminate()
                     try:
                         proc.wait(timeout=10)
@@ -115,10 +165,22 @@ def main():
                         log.write(serial.read_bytes())
                     log.write(b"\n--- QEMU diagnostics ---\n")
                     log.write(errors.read())
+        screen_ok = False
+        if screen.is_file():
+            shutil.copyfile(screen, args.log.with_suffix(".ppm"))
+            try:
+                info = ppm_info(screen)
+                print(f"QEMU visible-screen probe: {info}", flush=True)
+                screen_ok = info["width"] >= 1024 and info["height"] >= 600 and info["sampled_unique_colors"] >= args.screen_min_colors
+            except (OSError, ValueError) as exc:
+                print(f"QEMU visible-screen probe failed: {exc}", file=sys.stderr)
         if not found:
             print(f"FAIL: readiness marker not observed; see {args.log}", file=sys.stderr)
             return 1
-        print(f"PASS: {args.firmware} ({accel}) guest readiness marker observed; see {args.log}")
+        if not screen_ok:
+            print(f"FAIL: GNOME session marker arrived but a visible desktop frame was not verified (minimum colors={args.screen_min_colors}); see {args.log}", file=sys.stderr)
+            return 1
+        print(f"PASS: {args.firmware} ({accel}) GNOME session and visible desktop frame verified; see {args.log}")
         return 0
 
 
