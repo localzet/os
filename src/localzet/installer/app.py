@@ -70,8 +70,11 @@ def create_application():
             title.set_xalign(0)
             page.append(title)
             introduction = Gtk.Label(
-                label="Первоначальная установка на отдельный пустой внутренний SSD. "
-                      "Требуется UEFI без Secure Boot. Остальные накопители должны быть отключены.",
+                label=("Тестовая установка на пустой виртуальный диск QEMU/KVM. "
+                       "Физические накопители этим инженерным образом изменять нельзя."
+                       if self.qemu_engineering else
+                       "Только чтение: проверка видимых накопителей и контроллеров. "
+                       "Физическая установка в этом инженерном образе отключена."),
                 wrap=True, xalign=0)
             introduction.add_css_class("dim-label")
             page.append(introduction)
