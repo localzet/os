@@ -45,7 +45,7 @@ class AuroraCompleteRcTriggerTests(unittest.TestCase):
             2,
         )
 
-    def test_candidate_pull_request_uses_same_complete_preloads(self):
+    def test_candidate_push_uses_preloads_only_on_the_integrated_branch(self):
         self.assertIn("github.base_ref == 'integration/aurora-professional-candidate'", WORKFLOW)
         self.assertEqual(WORKFLOW.count("GITHUB_BASE_REF"), 0)
         self.assertIn('if [[ "$GITHUB_REF_NAME" == integration/aurora-professional-candidate ]]', WORKFLOW)
