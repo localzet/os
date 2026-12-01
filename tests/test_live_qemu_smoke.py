@@ -11,6 +11,53 @@ SPEC.loader.exec_module(QEMU_ISO)
 
 
 class QemuVisibleDesktopTests(unittest.TestCase):
+    def test_aurora_plymouth_visual_requires_violet_frame_and_logo(self):
+        from PIL import Image, ImageDraw
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plymouth.ppm"
+            image = Image.new("RGB", (800, 600))
+            pixels = image.load()
+            for y in range(600):
+                for x in range(800):
+                    pixels[x, y] = (16 + x // 40, 9 + y // 40, 30 + (x + y) // 80)
+            draw = ImageDraw.Draw(image)
+            draw.ellipse((360, 230, 440, 310), outline=(245, 240, 255), width=7)
+            draw.line((400, 240, 420, 290), fill=(255, 126, 0), width=6)
+            image.save(path, format="PPM")
+            metrics = QEMU_ISO.validate_plymouth_screenshot(path)
+            self.assertGreater(metrics["aurora_violet_ratio"], 0.60)
+            self.assertGreater(metrics["white_logo_pixels"], 40)
+
+            dark = Image.new("RGB", (800, 600), (0, 0, 0))
+            dark_path = Path(directory) / "black.ppm"
+            dark.save(dark_path, format="PPM")
+            with self.assertRaisesRegex(RuntimeError, "not visibly rendered"):
+                QEMU_ISO.validate_plymouth_screenshot(dark_path)
+
+    def test_live_handoff_delays_only_for_the_explicit_qemu_probe(self):
+        helper = (ROOT / "packaging/live/localzet-live-plymouth-handoff").read_text()
+        unit = (ROOT / "packaging/live/localzet-live-plymouth-handoff.service").read_text()
+        customize = (ROOT / "packaging/live/customize-rootfs.sh").read_text()
+        self.assertIn("localzet-plymouth-probe", helper)
+        self.assertIn("LOCALZET_PLYMOUTH_READY", helper)
+        self.assertIn("sleep 5", helper)
+        self.assertIn("ExecStart=/usr/lib/localzet/live-plymouth-handoff", unit)
+        self.assertIn('install -D -m 0755 "$LOCALZET_REPO/packaging/live/localzet-live-plymouth-handoff"', customize)
+
+    def test_candidate_captures_plymouth_in_both_firmware_modes(self):
+        workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text()
+        bios = workflow.split("Boot the exact candidate in BIOS", 1)[1].split(
+            "Boot the exact candidate in UEFI", 1
+        )[0]
+        uefi = workflow.split("Boot the exact candidate in UEFI", 1)[1].split(
+            "Verify foreign-disk refusal", 1
+        )[0]
+        self.assertIn("--plymouth-screenshot dist/plymouth-bios.ppm", bios)
+        self.assertIn("--plymouth-screenshot dist/plymouth-uefi.ppm", uefi)
+        self.assertIn("dist/plymouth-bios.ppm", workflow)
+        self.assertIn("dist/plymouth-uefi.ppm", workflow)
+
     def write_ppm(self, path, width, height, pixels):
         path.write_bytes(f"P6\n{width} {height}\n255\n".encode() + pixels)
 
