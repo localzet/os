@@ -96,6 +96,30 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertNotIn('pkill -u "$uid" -x "$app"', script)
         subprocess.run(["bash", "-n"], input=script, text=True, check=True)
 
+    def test_installed_gdm_greeter_is_captured_before_authentication(self):
+        source = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
+        installed = source.split('installed = Guest(args, directory, disk, script, "candidate-installed", False)', 1)[1]
+        capture = 'installed.visual_capture("gdm-greeter", wake=True)'
+        self.assertIn(capture, installed)
+        self.assertLess(installed.index(capture), installed.index('installed.key("ret")'))
+        self.assertIn("gdm_screen.read_bytes() == desktop_screen.read_bytes()", installed)
+
+    def test_installed_control_center_about_and_appearance_are_captured(self):
+        script = module.installed_script("complete", True, True, True, True, branded_control_center=True)
+        for marker in (
+            "gnome-control-center info",
+            "gnome-control-center appearance",
+            "LOCALZET_CANDIDATE_ABOUT_CAPTURE_READY",
+            "LOCALZET_CANDIDATE_APPEARANCE_CAPTURE_READY",
+        ):
+            self.assertIn(marker, script)
+        source = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
+        self.assertIn('self.capture("about")', source)
+        self.assertIn('self.capture("appearance")', source)
+        self.assertIn("actual installed Control Center About page identifies Localzet OS", source)
+        self.assertIn("actual installed Appearance settings page shows dark-style controls", source)
+        subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+
     def test_installed_files_has_a_separate_real_screen_capture(self):
         script = module.installed_script("complete", native_files=True)
         self.assertIn("launch_app_x11 localzet-candidate-nautilus nautilus", script)
