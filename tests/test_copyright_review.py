@@ -39,6 +39,12 @@ License: CC-BY-SA-4.0
         self.assertFalse(any(reviewer.classify_expression(x).get("redistribution_approved") is True
                              for x in ("GPL-2+", "MIT")))
 
+    def test_openssl_exception_is_not_misclassified_as_a_license(self):
+        result = reviewer.classify_expression("GPL-2+ with OpenSSL exception")
+        self.assertEqual(result["status"], "recognized-open-license-candidate")
+        self.assertIn("exception:openssl-exception", result["recognized"])
+        self.assertNotIn("OpenSSL", result["recognized"])
+
     def test_unknown_and_restrictive_identifiers_need_human_review(self):
         unknown = reviewer.classify_expression("Custom-Vendor-License-1.0")
         restrictive = reviewer.classify_expression("Proprietary; all rights reserved")
