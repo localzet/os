@@ -113,7 +113,11 @@ class AssetsTests(unittest.TestCase):
         self.assertIn("update-alternatives", builder)
         self.assertIn("interest-noawait /usr/share/gnome-shell", package)
         self.assertIn('    triggered)', package)
+        self.assertIn("libglib2.0-dev-bin", package)
+        self.assertIn("build-gdm-theme.py", package)
+        self.assertIn("libglib2.0-dev-bin", (ROOT / "scripts/build-live-rootfs.sh").read_text())
         self.assertIn("build-gdm-theme.py", rootfs)
+        self.assertIn("background-size: cover", builder)
         self.assertIn("actual installed GDM greeter shows the Aurora wallpaper", smoke)
         self.assertIn("flat fallback", smoke)
 
