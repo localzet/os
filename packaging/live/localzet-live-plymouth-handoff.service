@@ -7,6 +7,6 @@ Before=gdm.service
 [Service]
 Type=oneshot
 ExecCondition=/usr/bin/plymouth --ping
-ExecStart=/usr/bin/plymouth quit
+ExecStart=/usr/lib/localzet/live-plymouth-handoff
 TimeoutStartSec=20
 RemainAfterExit=yes
