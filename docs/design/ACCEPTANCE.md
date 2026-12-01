@@ -15,7 +15,7 @@ readiness. See [physical-test rework](../PHYSICAL-TEST-REWORK.md).
 | Settings | One Control Center entry, all upstream panels intact, working Localzet integrations and About branding; capture the actual installed About and Appearance pages and verify OS identity, version and dark-style controls. |
 | Office/apps | Standard/Complete App Center offers ONLYOFFICE Desktop Editors from the signed Flathub remote after explicit user consent; no LibreOffice fallback. Capture the actual editor window and verify DOCX/XLSX/PPTX open/edit/save/reopen, PDF, printing, Cyrillic, file associations and offline use. Record the upstream permission set. Telegram is mandatory in Standard/Complete; test launch and proxy-failure behavior. |
 | Third-party redistribution | Every bundled third-party binary or Flatpak must have pinned identity, license, corresponding-source/build evidence and redistribution review. The Complete candidate workflow exports a deterministic notice/source review packet with APT source files and signed InRelease evidence; it deliberately does not approve packages or claim package-to-index/.deb hash verification. The ONLYOFFICE Flathub payload is external and is not bundled by Localzet OS; its broad filesystem/network permissions must be disclosed. Native ONLYOFFICE DEB and UserNet Linux DEB remain engineering-only until their source/build, license and update gates pass. |
-| Containers | Rootful/rootless backend lifecycle, Compose and volume archives pass disposable CI; rootless GTK lifecycle is covered. PR190 adds actual rootless Compose Studio validate/save/reopen/confirm/action UI coverage and must pass before this row is considered closed. Remote rootless contexts, physical hosts, remaining resource administration, accessibility and parity review remain open. |
+| Containers | Rootful/rootless backend lifecycle, Compose and volume archives pass disposable CI. On every exact candidate push, `containers-rootless.yml` must pass the real unprivileged engine and Compose Studio validate/save/open/up/inspect/stop/start/restart/down lifecycle; `containers-gtk.yml` must capture and pixel-check the Aurora dark palette, native light fallback and system high-contrast fallback. Remote rootless contexts, physical hosts, remaining resource administration, accessibility and parity review remain open. |
 | Windows | Installed candidate QEMU smoke verifies EXE/MSI, 32/64-bit, private per-user profile directories, explicit launch consent, menu integration, and Wine-prefix backup/restore into a new profile with per-file SHA-256 checks and no-overwrite behavior. Host serial and optical-drive mappings are omitted from portable archives. Backup archives are not encrypted/signed. Uninstall/purge, DXVK/VKD3D, Steam/Proton/GOG and legal Witcher 3 hardware testing remain open. |
 | Gaming | Legally acquired Witcher 3: installation, launch, in-game operation, save/load, GPU performance, relaunch; Steam/Proton/GOG sources and constraints. |
 | Network | NetBird + UserNet route/DNS coexistence; Telegram/Discord proxy-only no direct bypass including IPv6/UDP/DNS and reconnect; fail closed when proxy is unavailable; no credentials in logs. |
@@ -27,9 +27,10 @@ readiness. See [physical-test rework](../PHYSICAL-TEST-REWORK.md).
 The unified `aurora-complete-rc.yml` workflow is the only automatic ISO
 builder. Its installed-image job runs on a push or explicit dispatch of
 `integration/aurora-professional-candidate`; pull requests run source, GTK and
-package checks without launching duplicate ISO/QEMU builds. Specialized Live,
-UEFI, Office, Telegram, Containers, profile and network image diagnostics are
-manual and restricted to that same candidate branch. The final candidate run
+package checks without launching duplicate ISO/QEMU builds. The rootless Compose
+Studio and Containers palette workflows also run on each exact candidate push;
+other specialized Live, UEFI, Office, Telegram, profile and network image
+diagnostics remain manual and restricted to that same candidate branch. The final candidate run
 therefore builds and boots one exact integrated SHA rather than a succession
 of partial PR images.
 
