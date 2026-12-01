@@ -52,7 +52,8 @@ jobs:
       - name: Build exact branded candidate
         run: |
           sudo apt-get update
-          sudo apt-get install -y mmdebstrap ubuntu-keyring squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf acl gcc-mingw-w64-x86-64 python3-pil
+          # OCR validates the real installed GDM/desktop screenshots; host-only, never added to the ISO.
+          sudo apt-get install -y mmdebstrap ubuntu-keyring squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf acl gcc-mingw-w64-x86-64 python3-pil tesseract-ocr
           if test -c /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
           mkdir -p dist
           sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_INSTALLER=1 LOCALZET_WINDOWS=1 LOCALZET_CONTROL_CENTER_BUNDLE="$PWD/out/control-center" bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/branded-root"
