@@ -1,8 +1,12 @@
 import unittest
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
-from localzet.installer.interactive import eligible_plan, confirmation_for, validate_request, secure_boot_disabled, EFI_GUID
+from localzet.installer.interactive import (
+    eligible_plan, confirmation_for, validate_request, secure_boot_disabled,
+    qemu_installer_enabled, EFI_GUID,
+)
 
 
 def disk(path="/dev/nvme0n1", serial="TARGET", **kwargs):
@@ -85,6 +89,75 @@ class InteractiveInstallerTests(unittest.TestCase):
                 request[field] = value
                 with self.assertRaises(ValueError):
                     validate_request(request)
+
+
+class QemuOnlyInstallerTests(unittest.TestCase):
+    def test_requires_enabled_marker_dmi_and_qemu_virtualization(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dmi = root / "dmi"
+            dmi.mkdir()
+            marker = root / "installer-enabled"
+            marker.touch()
+            (dmi / "sys_vendor").write_text("QEMU")
+            (dmi / "product_name").write_text("Standard PC (Q35)")
+            with patch("localzet.installer.interactive.subprocess.check_output",
+                       return_value="kvm\\n") as detect:
+                self.assertTrue(qemu_installer_enabled(enabled_marker=marker, dmi_root=dmi))
+                detect.assert_called_once()
+
+    def test_physical_hardware_is_rejected_even_with_installer_marker(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dmi = root / "dmi"
+            dmi.mkdir()
+            marker = root / "installer-enabled"
+            marker.touch()
+            (dmi / "sys_vendor").write_text("Dell Inc.")
+            (dmi / "product_name").write_text("Precision Workstation")
+            with patch("localzet.installer.interactive.subprocess.check_output",
+                       return_value="none\\n"):
+                self.assertFalse(qemu_installer_enabled(enabled_marker=marker, dmi_root=dmi))
+
+    def test_qemu_dmi_without_virtualization_confirmation_fails_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dmi = root / "dmi"
+            dmi.mkdir()
+            marker = root / "installer-enabled"
+            marker.touch()
+            (dmi / "sys_vendor").write_text("QEMU")
+            (dmi / "product_name").write_text("Standard PC")
+            with patch("localzet.installer.interactive.subprocess.check_output",
+                       return_value="none\\n"):
+                self.assertFalse(qemu_installer_enabled(enabled_marker=marker, dmi_root=dmi))
+
+    def test_missing_installer_marker_fails_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dmi = root / "dmi"
+            dmi.mkdir()
+            (dmi / "sys_vendor").write_text("QEMU")
+            (dmi / "product_name").write_text("Standard PC")
+            with patch("localzet.installer.interactive.subprocess.check_output",
+                       return_value="kvm\\n"):
+                self.assertFalse(qemu_installer_enabled(
+                    enabled_marker=root / "missing", dmi_root=dmi))
+
+    def test_shell_writer_rechecks_qemu_before_interactive_disk_operations(self):
+        engine = (Path(__file__).resolve().parents[1] /
+                  "packaging/installer/install-engine.sh").read_text()
+        interactive = engine.split("    interactive)", 1)[1].split(";;", 1)[0]
+        self.assertIn("qemu_guest", interactive)
+        self.assertIn("installer-enabled", interactive)
+        self.assertIn("systemd-detect-virt --vm", engine)
+
+    def test_physical_ui_hides_destructive_controls(self):
+        app = (Path(__file__).resolve().parents[1] /
+               "src/localzet/installer/app.py").read_text()
+        self.assertIn("if not self.qemu_engineering:", app)
+        self.assertIn("self.install.set_visible(self.qemu_engineering)", app)
+        self.assertIn("self.disk_select.set_visible(self.qemu_engineering)", app)
 
 
 class SecureBootTests(unittest.TestCase):

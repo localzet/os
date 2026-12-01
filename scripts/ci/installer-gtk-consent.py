@@ -39,7 +39,8 @@ def main():
          "children": []},
     ]}
     fake = FakeProcess()
-    with patch.object(app, "read_lsblk", return_value=payload), \
+    with patch.object(app, "qemu_installer_enabled", return_value=True), \
+         patch.object(app, "read_lsblk", return_value=payload), \
          patch.object(app, "live_source_disk", return_value="/dev/sdb"), \
          patch.object(app, "spawn_backend", return_value=fake) as spawn:
         wizard = app.create_application()

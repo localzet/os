@@ -97,6 +97,7 @@ def create_application():
             self.disk_select.set_hexpand(True)
             self.disk_select.set_model(Gtk.StringList.new([]))
             self.disk_select.connect("notify::selected", self.select_target)
+            self.disk_select.set_visible(self.qemu_engineering)
             page.append(self.disk_select)
             self.diagnostics = Gtk.Label(wrap=True, selectable=True, xalign=0)
             self.diagnostics.add_css_class("dim-label")
@@ -110,9 +111,10 @@ def create_application():
             for row in (self.username, self.password, self.repeat):
                 account.add(row)
             page.append(account)
+            account.set_visible(self.qemu_engineering)
 
             self.automatic_hardware = Gtk.CheckButton(label="Автоматически настроить оборудование, драйверы и CUDA (экспериментально)")
-            self.automatic_hardware.set_visible(Path("/usr/lib/localzet/hardware-auto-enabled").is_file())
+            self.automatic_hardware.set_visible(self.qemu_engineering and Path("/usr/lib/localzet/hardware-auto-enabled").is_file())
             self.automatic_hardware.set_tooltip_text("Загружает firmware, микрокод, графические драйверы и CUDA из подписанных репозиториев после первого запуска. Может потребоваться перезагрузка; при ошибке настройка останавливается.")
             page.append(self.automatic_hardware)
             confirmation = Adw.PreferencesGroup(title="3. Подтверждение установки",
@@ -122,7 +124,9 @@ def create_application():
             self.phrase = Gtk.Label(wrap=True, selectable=True, xalign=0)
             confirmation.add(self.phrase)
             page.append(confirmation)
+            confirmation.set_visible(self.qemu_engineering)
             self.backup = Gtk.CheckButton(label="Я проверил накопитель и сохранил важные данные")
+            self.backup.set_visible(self.qemu_engineering)
             page.append(self.backup)
 
             buttons = Gtk.Box(spacing=12)
@@ -134,6 +138,8 @@ def create_application():
             buttons.append(self.install)
             buttons.append(self.spinner)
             page.append(buttons)
+            buttons.set_visible(self.qemu_engineering)
+            self.install.set_visible(self.qemu_engineering)
             self.status = Gtk.Label(wrap=True, xalign=0, selectable=True)
             page.append(self.status)
             for row in (self.username, self.password, self.repeat, self.confirm):
@@ -186,6 +192,27 @@ def create_application():
 
         def refresh(self, *_):
             if self.running:
+                return
+            if not self.qemu_engineering:
+                self.set_disk_options([])
+                self.confirm.set_text("")
+                self.backup.set_active(False)
+                self.diagnostics.set_label("")
+                try:
+                    payload = read_lsblk()
+                    try:
+                        boot_disk = live_source_disk()
+                    except Exception:
+                        self.diagnostics.set_label(describe(report(
+                            payload, None, storage_controllers(), source_known=False)))
+                        raise
+                    self.diagnostics.set_label(describe(report(
+                        payload, boot_disk, storage_controllers())))
+                    self.status.set_label(
+                        "Только read-only диагностика. Запись на физические накопители отключена.")
+                except Exception as error:
+                    self.status.set_label(f"Диагностика недоступна: {error}")
+                self.install.set_sensitive(False)
                 return
             self.set_disk_options([])
             self.confirm.set_text("")
@@ -240,6 +267,9 @@ def create_application():
             return data
 
         def update(self):
+            if not self.qemu_engineering:
+                self.install.set_sensitive(False)
+                return
             if self.running:
                 self.install.set_sensitive(False)
                 return
@@ -250,6 +280,9 @@ def create_application():
                 self.install.set_sensitive(False)
 
         def start(self, *_):
+            if not self.qemu_engineering:
+                self.status.set_label("Физическая установка отключена; доступна только read-only диагностика.")
+                return
             if self.running:
                 return
             try:
