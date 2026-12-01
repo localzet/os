@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from localzet import app_catalog as c
 
@@ -66,3 +67,31 @@ class AppCatalogTests(unittest.TestCase):
         self.assertEqual(c.action_source("telegram", "launch", (c.FLATPAK, "run", "org.telegram.desktop")), "Flatpak")
         self.assertEqual(c.action_source("vlc", "launch", ("/usr/bin/vlc",)), "Локально")
         self.assertEqual(c.action_source("steam", "install", c.terminal_command("steam")), "Flathub")
+
+    def test_vendor_icons_keep_upstream_brand_and_use_aurora_fallback(self):
+        cases = (
+            ("vlc", "vlc", "localzet-catalog-vlc"),
+            ("qbittorrent", "qbittorrent", "localzet-catalog-qbittorrent"),
+            ("gimp", "gimp", "localzet-catalog-gimp"),
+        )
+        for key, upstream, fallback in cases:
+            with self.subTest(key=key):
+                self.assertEqual(c.APPS[key].fallback_icon, fallback)
+                self.assertEqual(c.resolve_icon(key, lambda name: name == upstream), upstream)
+                self.assertEqual(c.resolve_icon(key, lambda name: name == fallback), fallback)
+        self.assertEqual(
+            c.resolve_icon("vlc", lambda name: name == "application-x-executable"),
+            "application-x-executable",
+        )
+
+    def test_catalog_fallback_icons_exist_in_aurora_aliases(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "aurora_icons", Path(__file__).resolve().parents[1] / "scripts/build-aurora-icons.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        aliases = {name for names in module.GROUPS["apps"].values() for name in names.split()}
+        for app in c.APPS.values():
+            if app.fallback_icon:
+                self.assertIn(app.fallback_icon, aliases)
