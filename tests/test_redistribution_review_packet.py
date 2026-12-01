@@ -159,7 +159,7 @@ class RedistributionReviewPacketTests(unittest.TestCase):
     def test_missing_package_license_mapping_fails_closed(self):
         self.analysis["packages"] = []
         self.write_inputs()
-        with self.assertRaisesRegex(ValueError, "Package count mismatch"):
+        with self.assertRaisesRegex(ValueError, "do not cover the same binaries"):
             self.build()
 
     def test_notice_symlink_cannot_escape_rootfs(self):
@@ -189,7 +189,7 @@ class RedistributionReviewPacketTests(unittest.TestCase):
         self.assertEqual(report["status"], "verified-signatures-present")
         self.assertEqual(report["valid_inrelease_signatures"], 1)
         self.assertEqual(report["inrelease"][0]["signer_fingerprints"], ["AABBCCDDEEFF00112233445566778899AABBCCDD"])
-        self.assertIn("apt-sources/ubuntu.sources", files)
+        self.assertIn("apt-sources/sources.list.d/ubuntu.sources", files)
         self.assertIn("apt-inrelease/archive_ubuntu_dists_resolute_InRelease", files)
 
 
