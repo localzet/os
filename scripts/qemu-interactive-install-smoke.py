@@ -1092,6 +1092,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import tarfile
 
 from localzet.windows_prefix_archive import backup_prefix, prefix_exists, restore_prefix
@@ -1109,6 +1110,10 @@ assert source.is_dir()
 assert (source / "system.reg").is_file() and (source / "user.reg").is_file()
 assert os.readlink(source / "dosdevices/c:") == "../drive_c"
 assert os.readlink(source / "dosdevices/z:") == "/"
+optical_mapping = source / "dosdevices/d::"
+assert optical_mapping.is_symlink(), "Wine prefix is missing its host optical-drive mapping"
+optical_target = os.readlink(optical_mapping)
+assert re.fullmatch(r"/dev/(?:sr[0-9]{1,3}|cdrom|dvd|cdrw|dvdrw)", optical_target), optical_target
 
 backup_dir = data_home / "localzet/windows/backups"
 backup_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1118,6 +1123,8 @@ assert archive.is_file() and archive.stat().st_size > 0
 with tarfile.open(archive, "r:gz") as bundle:
     manifest = json.load(bundle.extractfile("manifest.json"))
 assert manifest["schema"] == 2
+assert {"path": "dosdevices/d::", "target": optical_target} in manifest["omitted_device_links"]
+assert saved["omitted_device_links"] >= 1
 assert saved["entries"] == len(manifest["entries"])
 files = [entry for entry in manifest["entries"] if entry["type"] == "file"]
 assert files, "Wine prefix backup contains no regular files"
