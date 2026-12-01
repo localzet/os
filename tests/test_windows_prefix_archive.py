@@ -49,9 +49,11 @@ class PrefixArchiveTests(unittest.TestCase):
         os.symlink("/dev/ttyS0", dos / "com1")
         os.symlink("/dev/ttyS31", dos / "com32")
         os.symlink("/dev/sr0", dos / "d::")
+        os.symlink("/dev/lp0", dos / "lpt1")
+        os.symlink("/dev/lp1", dos / "lpt2")
         archive = self.root / "game-backup.tar.gz"
         saved = backup_prefix(self.data, "game", archive)
-        self.assertEqual(saved["omitted_device_links"], 3)
+        self.assertEqual(saved["omitted_device_links"], 5)
         with tarfile.open(archive, "r:gz") as tar:
             manifest = json.load(tar.extractfile("manifest.json"))
         self.assertEqual(manifest["schema"], 2)
@@ -59,14 +61,40 @@ class PrefixArchiveTests(unittest.TestCase):
             {"path": "dosdevices/com1", "target": "/dev/ttyS0"},
             {"path": "dosdevices/com32", "target": "/dev/ttyS31"},
             {"path": "dosdevices/d::", "target": "/dev/sr0"},
+            {"path": "dosdevices/lpt1", "target": "/dev/lp0"},
+            {"path": "dosdevices/lpt2", "target": "/dev/lp1"},
         ])
         restored = restore_prefix(self.data, archive, "restored-devices")
         target = Path(restored["path"])
-        self.assertEqual(restored["omitted_device_links"], 3)
-        for name in ("com1", "com32", "d::"):
+        self.assertEqual(restored["omitted_device_links"], 5)
+        for name in ("com1", "com32", "d::", "lpt1", "lpt2"):
             self.assertFalse((target / "dosdevices" / name).is_symlink())
         self.assertEqual(os.readlink(target / "dosdevices/c:"), "../drive_c")
         self.assertEqual(os.readlink(target / "dosdevices/z:"), "/")
+
+    def test_backup_rejects_unrecognized_parallel_device_mapping(self):
+        os.symlink("/etc/passwd", self.prefix / "dosdevices/lpt1")
+        with self.assertRaisesRegex(ValueError, "escapes"):
+            backup_prefix(self.data, "game", self.root / "unsafe-parallel.tar.gz")
+
+    def test_restore_rejects_unrecognized_parallel_device_mapping(self):
+        digest = hashlib.sha256(b"").hexdigest()
+        manifest = {
+            "schema": 2,
+            "profile": "game",
+            "created_utc": "2026-11-30T00:00:00+00:00",
+            "entries": [
+                {"path": "dosdevices", "type": "dir", "mode": 0o700, "size": 0, "mtime": 0},
+                {"path": "system.reg", "type": "file", "mode": 0o600,
+                 "size": 0, "mtime": 0, "sha256": digest},
+                {"path": "user.reg", "type": "file", "mode": 0o600,
+                 "size": 0, "mtime": 0, "sha256": digest},
+            ],
+            "total_bytes": 0,
+            "omitted_device_links": [{"path": "dosdevices/lpt1", "target": "/etc/passwd"}],
+        }
+        with self.assertRaisesRegex(ValueError, "omitted host-device"):
+            _validate_manifest(manifest)
 
     def test_backup_rejects_unrecognized_optical_device_mapping(self):
         os.symlink("/etc/passwd", self.prefix / "dosdevices/d::")
