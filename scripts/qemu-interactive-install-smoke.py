@@ -2338,6 +2338,20 @@ def main():
             if "localzet" not in compact_ocr_alnum(gdm_ocr):
                 raise RuntimeError("Pre-authentication GDM greeter did not expose the Localzet test account: " +
                                    repr(gdm_ocr[:700]))
+            from PIL import Image
+            with Image.open(gdm_screen) as greeter:
+                rgb = greeter.convert("RGB")
+                width, height = rgb.size
+                sample_points = [
+                    (int(width * x), int(height * y))
+                    for x, y in ((0.05, 0.12), (0.25, 0.12), (0.75, 0.12), (0.95, 0.12),
+                                 (0.05, 0.88), (0.25, 0.88), (0.75, 0.88), (0.95, 0.88))
+                ]
+                samples = [rgb.getpixel(point) for point in sample_points]
+            if len(set(samples)) < 5 or max(max(pixel) for pixel in samples) - min(min(pixel) for pixel in samples) < 24:
+                raise RuntimeError("Installed GDM greeter is still a flat fallback instead of the Aurora wallpaper: " +
+                                   repr(samples))
+            print("PASS: actual installed GDM greeter shows the Aurora wallpaper", samples, flush=True)
             print("PASS: captured the actual installed GDM greeter before authentication", flush=True)
             installed.key("ret")
             time.sleep(4)
