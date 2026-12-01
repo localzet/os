@@ -96,6 +96,10 @@ class AssetsTests(unittest.TestCase):
         self.assertIn("ADW_DEBUG_COLOR_SCHEME=prefer-light", smoke)
         self.assertIn("window-light.png", smoke)
         self.assertIn("p{500,300}", smoke)
+        self.assertIn("PASS: installed Aurora GTK palette and orange primary action", smoke)
+        self.assertIn("PASS: native light appearance fallback", smoke)
+        self.assertIn("PASS: high-contrast appearance fallback", smoke)
+        self.assertIn("window-high-contrast.png", smoke)
 
     def test_app_center_uses_professional_appearance(self):
         source = (ROOT / "src/localzet/app_center.py").read_text()
