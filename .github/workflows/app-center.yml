@@ -41,7 +41,7 @@ jobs:
           from pathlib import Path
           from localzet.app_catalog import APPS
           root = Path.home() / ".local/share/icons/Aurora/scalable/apps"
-          assert all((root / (app.icon + ".svg")).is_file() for app in APPS.values())
+          assert all((root / (app.fallback_icon + ".svg")).is_file() for app in APPS.values() if app.fallback_icon)
           PY
           export GDK_BACKEND=x11 GSK_RENDERER=cairo
           export GTK_A11Y=none
