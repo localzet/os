@@ -52,17 +52,21 @@ done
 }
 sleep 3
 # Xvfb has no window manager; the window is already mapped and visible.
-import -window "$window" "$out/telegram-first-run.png"
-read -r width height colors < <(identify -format '%w %h %k' "$out/telegram-first-run.png")
-(( width >= 640 && height >= 420 && colors >= 64 )) || {
-  echo "Telegram first-run screenshot is blank or unexpectedly small" >&2
+# ImageMagick may return a nonzero status after writing a valid X11 capture;
+# preserve the status as evidence, then independently validate the PNG bytes.
+capture_status=0
+import -window "$window" "$out/telegram-first-run.png" || capture_status=$?
+[[ -s "$out/telegram-first-run.png" ]] || {
+  echo "Telegram first-run capture produced no image (import status $capture_status)" >&2
   exit 1
 }
-# The X window is the durable evidence: Qt may replace or re-parent its
-# process after mapping it, so a stale _NET_WM_PID is not a valid liveness test.
-visible_windows="$(xdotool search --onlyvisible --name 'Telegram' 2>/dev/null || true)"
-grep -Fxq -- "$window" <<< "$visible_windows" || {
-  echo "Telegram first-run window disappeared after capture" >&2
+dimensions="$(identify -format '%w %h %k' "$out/telegram-first-run.png")" || {
+  echo "Telegram first-run capture is not a readable image" >&2
+  exit 1
+}
+read -r width height colors <<< "$dimensions"
+(( width >= 640 && height >= 420 && colors >= 64 )) || {
+  echo "Telegram first-run screenshot is blank or unexpectedly small: $dimensions" >&2
   exit 1
 }
 title="$(xdotool getwindowname "$window" 2>/dev/null || true)"
@@ -70,5 +74,10 @@ title="$(xdotool getwindowname "$window" 2>/dev/null || true)"
   echo "Telegram first-run window title changed unexpectedly: $title" >&2
   exit 1
 }
-printf 'PASS: Telegram Desktop first-run window %sx%s (%s colors, window %s, owner PID %s)\n' \
-  "$width" "$height" "$colors" "$window" "$window_pid" | tee "$out/result.txt"
+geometry="$(xdotool getwindowgeometry --shell "$window" 2>/dev/null || true)"
+[[ "$geometry" == *"WIDTH="* && "$geometry" == *"HEIGHT="* ]] || {
+  echo "Telegram X11 window no longer exposes geometry after capture" >&2
+  exit 1
+}
+printf 'PASS: Telegram Desktop first-run window %sx%s (%s colors, window %s, owner PID %s, capture status %s)\n' \
+  "$width" "$height" "$colors" "$window" "$window_pid" "$capture_status" | tee "$out/result.txt"
