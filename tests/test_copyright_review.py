@@ -40,7 +40,7 @@ License: CC-BY-SA-4.0
         for expression in (
             "GPL-2+", "LGPL-2+", "LGPL-2.1+", "MIT", "Expat",
             "BSD-3-clause", "Apache-2.0", "GPL-2+ or Artistic",
-            "GPL-2+ with OpenSSL exception", "FSFAP", "FSFUL", "FSFULLR",
+            "GPL-2+ with OpenSSL exception", "FSFAP",
             "0BSD", "AFL-2.1", "W3C", "ZPL-2.1",
             "BSD-2-Clause-Patent", "SIL-1.1", "PostgreSQL",
         ):
@@ -50,13 +50,20 @@ License: CC-BY-SA-4.0
                 self.assertFalse(result.get("redistribution_approved", False))
 
     def test_identified_but_not_preapproved_spdx_ids_still_need_human_review(self):
-        for expression in ("GPL-1+", "GFDL-NIV-1.3", "CC-BY-SA-4.0", "public domain"):
+        for expression in ("GPL-1+", "GFDL-NIV-1.3", "FSFUL", "FSFULLR", "public domain"):
             with self.subTest(expression=expression):
                 result = reviewer.classify_expression(expression)
                 self.assertEqual(result["status"], "spdx-identified-needs-human-review")
                 self.assertTrue(result["recognized"])
-        self.assertIn("CC-BY-SA-4.0",
-                      reviewer.classify_expression("CC-BY-SA-4.0")["not_preapproved"])
+        for expression in ("FSFUL", "FSFULLR"):
+            self.assertIn(expression,
+                          reviewer.classify_expression(expression)["not_preapproved"])
+
+    def test_fsf_libre_metadata_is_a_candidate_not_an_approval(self):
+        result = reviewer.classify_expression("CC-BY-SA-4.0")
+        self.assertEqual(result["status"], "recognized-open-license-candidate")
+        self.assertIn("CC-BY-SA-4.0", result["recognized"])
+        self.assertFalse(result.get("redistribution_approved", False))
 
     def test_unknown_debian_tags_are_not_guessed(self):
         for expression in ("Unicode", "Hybrid-BSD", "GPL-3+ with Bison exception",
@@ -127,7 +134,7 @@ class RootfsReviewTests(unittest.TestCase):
 
     def test_non_preapproved_spdx_metadata_remains_a_manual_gate(self):
         self.notice.write_text(
-            "Format: x\n\nFiles: *\nCopyright: Fixture\nLicense: CC-BY-SA-4.0\n",
+            "Format: x\n\nFiles: *\nCopyright: Fixture\nLicense: GFDL-NIV-1.3\n",
             encoding="utf-8")
         self.inventory["packages"][0]["copyright"]["sha256"] = hashlib.sha256(
             self.notice.read_bytes()).hexdigest()
