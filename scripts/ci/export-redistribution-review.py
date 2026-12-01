@@ -46,7 +46,7 @@ def read_root_file(root: Path, relative: str, limit: int = MAX_EVIDENCE_FILE) ->
 
 def notice_bytes(root: Path, package: dict, analysis: dict) -> bytes:
     copyright = package.get("copyright")
-    if not isinstance(copyright, dict) or copyright.get("status") != "present-unreviewed":
+    if not isinstance(copyright, dict) or not str(copyright.get("status", "")).startswith("present"):
         raise ValueError(f"Copyright notice is not present for {package.get('binary')}")
     path = copyright.get("resolved_path") or copyright.get("path")
     if not isinstance(path, str):
@@ -149,7 +149,14 @@ def archive_evidence(root: Path) -> tuple[dict, dict[str, bytes]]:
             })
 
     valid_signatures = sum(row.get("signature_status") == "valid" for row in inrelease_records)
-    evidence_status = "verified-signatures-present" if valid_signatures else "signature-evidence-incomplete"
+    if not inrelease_records:
+        evidence_status = "signature-evidence-incomplete"
+    elif valid_signatures == len(inrelease_records):
+        evidence_status = "verified-signatures-present"
+    elif valid_signatures:
+        evidence_status = "partial-signature-verification"
+    else:
+        evidence_status = "signature-verification-failed"
     report = {
         "status": evidence_status,
         "apt_source_files": source_records,
@@ -173,8 +180,8 @@ def build_packet(rootfs: Path, inventory_path: Path, analysis_path: Path,
     root = rootfs.resolve(strict=True)
     if root == Path("/") or not root.is_dir():
         raise ValueError("Use a prepared disposable rootfs, not the host")
-    output = output_path.absolute()
-    summary_file = summary_path.absolute()
+    output = output_path.resolve(strict=False)
+    summary_file = summary_path.resolve(strict=False)
     if output.is_relative_to(root) or summary_file.is_relative_to(root):
         raise ValueError("Review packet output must be outside the target rootfs")
     if output.is_symlink() or summary_file.is_symlink():
@@ -295,13 +302,14 @@ def build_packet(rootfs: Path, inventory_path: Path, analysis_path: Path,
         "items": review_items,
         "approval_instructions": "A qualified reviewer must inspect the exact notice and corresponding source for every item, then explicitly record reviewer, reviewed_at, notes and approval. This template is never an approval.",
     }
+    unique_notice_count = len({row["notice_sha256"] for row in package_rows})
     readme = (
         "# Localzet OS redistribution review packet\n\n"
         "**This packet is not legal advice and does not approve redistribution.** "
         "Every package remains pending. Do not publish the ISO because this packet exists.\n\n"
         f"- Binary packages: {len(package_rows)}\n"
         f"- Grouped source/notice review items: {len(review_items)}\n"
-        f"- Unique copyright notices: {len(entries) - len(archive_files)} (includes metadata files separately)\n"
+        f"- Unique copyright notices: {unique_notice_count}\n"
         f"- SPDX expressions: {len(expression_rows)}\n"
         f"- Signed Ubuntu InRelease records verified: {archive_report['valid_inrelease_signatures']}\n"
         "- Exact installed package-to-index mapping and downloaded .deb payload hashes are not verified by this packet.\n"

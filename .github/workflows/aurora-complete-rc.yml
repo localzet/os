@@ -119,6 +119,15 @@ jobs:
         run: |
           python3 scripts/review-deb-copyrights.py "$RUNNER_TEMP/candidate-root" \
             --inventory dist/package-inventory.json --output dist/license-analysis.json
+      - name: Export a reproducible package redistribution review packet
+        if: ${{ !cancelled() && steps.inventory.outcome == 'success' && steps['license-analysis'].outcome == 'success' }}
+        run: |
+          python3 scripts/ci/export-redistribution-review.py \
+            --rootfs "$RUNNER_TEMP/candidate-root" \
+            --inventory dist/package-inventory.json \
+            --license-analysis dist/license-analysis.json \
+            --output dist/redistribution-review-packet.zip \
+            --summary dist/redistribution-review-summary.json
       - name: Boot the exact candidate in BIOS
         run: python3 scripts/qemu-iso-smoke.py dist/localzet-aurora-complete-rc.iso --firmware bios --timeout 480 --marker LOCALZET_LIVE_READY --log dist/bios.log --grub-screenshot dist/grub-bios.ppm --grub-capture-delay 1.0 --plymouth-screenshot dist/plymouth-bios.ppm
       - name: Boot the exact candidate in UEFI (TCG)
@@ -221,6 +230,8 @@ jobs:
             dist/filesystem.manifest
             dist/package-inventory.json
             dist/license-analysis.json
+            dist/redistribution-review-packet.zip
+            dist/redistribution-review-summary.json
           compression-level: 0
           retention-days: 30
           if-no-files-found: warn
