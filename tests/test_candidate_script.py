@@ -118,6 +118,15 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertIn('self.capture("appearance")', source)
         self.assertIn("actual installed Control Center About page identifies Localzet OS", source)
         self.assertIn("actual installed Appearance settings page shows dark-style controls", source)
+        # Linux comm names are limited to 15 bytes; pgrep -x misses this binary.
+        # Probe the exact executable owned by the authenticated test session.
+        self.assertIn("for executable in /proc/[0-9]*/exe; do", script)
+        self.assertIn("stat -c '%u'", script)
+        self.assertIn('readlink "$executable"', script)
+        self.assertIn("control_center_running", script)
+        self.assertIn("stop_control_center", script)
+        self.assertNotIn("pgrep -u localzet-test -x gnome-control-center", script)
+        self.assertNotIn("pkill -x gnome-control-center", script)
         subprocess.run(["bash", "-n"], input=script, text=True, check=True)
 
     def test_installed_files_has_a_separate_real_screen_capture(self):
