@@ -1,7 +1,10 @@
 # Interactive Localzet OS installation candidate
 
-This is the first interactive, dedicated-disk installer candidate. It is
-separate from the ordinary Live ISO and the disposable automated test ISO.
+This is a QEMU-only engineering installation harness, not a production or
+physical-hardware installer. The disposable candidate ISO includes it solely
+for installed-image CI. The same launcher opens read-only storage diagnostics
+on physical hardware: the destructive wizard is hidden, the privileged backend
+rejects the request, and the final shell writer independently requires QEMU/KVM.
 
 The native Russian GTK/libadwaita wizard shows the target model, capacity,
 device and stable identity. The target dropdown starts with **no selection**;
@@ -13,11 +16,11 @@ revalidates the device and partition layout, refuses filesystem signatures,
 uses a stable by-id path and invokes the same installation engine used in the
 virtual two-disk test.
 
-The first candidate deliberately supports only:
+The QEMU-only test harness deliberately supports only:
 
 - amd64, UEFI, Secure Boot disabled;
-- an empty internal NVMe/SATA SSD of at least 32 GiB;
-- all other disks disconnected except the direct ISO boot medium;
+- one empty virtual NVMe/SATA disk of at least 32 GiB;
+- no other target disks, except the direct ISO boot medium;
 - GPT, an ESP on the same SSD, ext4, no encryption or dual boot;
 - a directly written ISO9660 USB or optical medium, not a loop-based loader.
 
@@ -29,8 +32,11 @@ Stable identifiers and repeated checks do not constitute an atomic hotplug lock:
 never connect or disconnect drives during installation.
 
 The candidate CI builds the exact image, boots it in QEMU with an emulated
-NVMe SSD, opens the actual installer UI and exercises the real privileged backend using a
-host-supplied request (the wizard's button-to-backend interaction is not yet automated),
+NVMe SSD, opens the actual QEMU-only installer UI and exercises the real
+privileged backend using a host-supplied request (the wizard's
+button-to-backend interaction is not yet automated). On a physical host,
+the launcher exposes only read-only storage/controller diagnostics; it never
+offers a disk target or install action.
 boots the installed SSD without ISO or other drives, authenticates the test user
 in GDM and requires an active Wayland session, Aurora extension, Settings, Windows Runtime and Localzet Connect.
 Test input is provided by the QEMU host, not baked into the ISO.

@@ -1,8 +1,10 @@
 # Localzet OS — dedicated SSD installer safety contract
 
-**Status: design and read-only disk preflight only. This does not install an OS.**
+**Status: production installer disabled. The repository also contains a
+QEMU/KVM-only destructive test harness for disposable virtual disks; it is
+not available for physical hardware and is not a supported installation path.**
 
-The final Localzet OS must install to an explicitly chosen **separate physical SSD** from a signed, verified USB installation medium. Do not expose an "Install" button in the Live ISO until this contract has been tested in QEMU with multiple virtual disks, UEFI and BIOS modes, reboot, updates and failure recovery.
+The final Localzet OS must install to an explicitly chosen **separate physical SSD** from a signed, verified USB installation medium. The current candidate is intentionally read-only on physical hardware. Its engineering installer is available only in QEMU/KVM and can modify only a disposable virtual disk. Do not expose a physical-install action in the Live ISO until this contract has been tested with multiple virtual disks, UEFI and BIOS modes, reboot, updates and failure recovery.
 
 ## Intended installer
 
