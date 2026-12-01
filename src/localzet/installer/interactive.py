@@ -116,13 +116,16 @@ def validate_request(request: dict) -> None:
 
 def stable_device(path: str) -> Path:
     target = Path(path).resolve(strict=True)
-    candidate = Path("/dev/disk/by-id/nvme-LZ_TEST_NVME")
-    try:
-        if not candidate.is_symlink() or candidate.resolve(strict=True) != target:
-            raise ValueError("Цель не является выделенным виртуальным диском LZ_TEST_NVME.")
-    except OSError:
-        raise ValueError("Не найден выделенный виртуальный диск LZ_TEST_NVME.") from None
-    return candidate
+    candidates = []
+    for candidate in Path("/dev/disk/by-id").glob("nvme-*LZ_TEST_NVME"):
+        try:
+            if candidate.is_symlink() and candidate.resolve(strict=True) == target:
+                candidates.append(candidate)
+        except OSError:
+            continue
+    if len(candidates) != 1:
+        raise ValueError("Не найден единственный by-id путь виртуального диска LZ_TEST_NVME.")
+    return candidates[0]
 
 
 EFI_GUID = "8be4df61-93ca-11d2-aa0d-00e098032b8c"

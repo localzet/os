@@ -22,7 +22,7 @@ virtual two-disk test.
 The QEMU-only test harness deliberately supports only:
 
 - amd64, UEFI, Secure Boot disabled;
-- one empty virtual NVMe/SATA disk of at least 32 GiB;
+- one empty virtual NVMe disk of at least 32 GiB;
 - no other target disks, except the direct ISO boot medium;
 - GPT, an ESP on the same SSD, ext4, no encryption or dual boot;
 - a directly written ISO9660 USB or optical medium, not a loop-based loader.
