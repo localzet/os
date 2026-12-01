@@ -2,6 +2,7 @@
 """Boot an ISO in an isolated QEMU guest and require a serial readiness marker."""
 import argparse
 import json
+import math
 import socket
 import os
 from pathlib import Path
@@ -12,8 +13,17 @@ import tempfile
 import time
 
 
+def choose_accel(requested: str, kvm_available: bool) -> str:
+    """Choose deterministic QEMU acceleration without silently ignoring a request."""
+    if requested not in ("auto", "kvm", "tcg"):
+        raise ValueError("acceleration must be auto, kvm or tcg")
+    if requested == "kvm" and not kvm_available:
+        raise ValueError("KVM requested but unavailable")
+    return ("kvm" if kvm_available else "tcg") if requested == "auto" else requested
+
+
 def capture_screen(monitor: Path, output: Path) -> None:
-    """Best-effort screenshot; never changes the readiness result."""
+    """Capture the current QEMU display through QMP."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.settimeout(5)
         connection.connect(str(monitor))
@@ -41,8 +51,53 @@ def capture_screen(monitor: Path, output: Path) -> None:
                 read_response(request_id)
 
 
+
+def ppm_info(path: Path) -> dict[str, int]:
+    """Parse a bounded binary P6 PPM and count sampled distinct RGB colors."""
+    with path.open("rb") as stream:
+        def token() -> bytes:
+            while True:
+                char = stream.read(1)
+                if not char:
+                    raise ValueError("truncated PPM header")
+                if char == b"#":
+                    stream.readline()
+                    continue
+                if char.isspace():
+                    continue
+                break
+            value = bytearray(char)
+            while True:
+                char = stream.read(1)
+                if not char:
+                    raise ValueError("truncated PPM header token")
+                if char.isspace():
+                    if char == b"\r":
+                        position = stream.tell()
+                        if stream.read(1) != b"\n":
+                            stream.seek(position)
+                    break
+                value.extend(char)
+            return bytes(value)
+
+        magic = token()
+        width = int(token())
+        height = int(token())
+        maximum = int(token())
+        if magic != b"P6" or maximum != 255 or width <= 0 or height <= 0:
+            raise ValueError("unsupported PPM screen format")
+        if width > 8192 or height > 8192:
+            raise ValueError("PPM screen dimensions exceed the safety limit")
+        pixels = stream.read()
+    expected = width * height * 3
+    if len(pixels) != expected:
+        raise ValueError("PPM pixel payload length mismatch")
+    colors = len({pixels[offset:offset + 3] for offset in range(0, expected, 12)})
+    return {"width": width, "height": height, "sampled_unique_colors": colors}
+
+
 def validate_grub_screenshot(path: Path) -> dict[str, float | int]:
-    """Require the rendered Aurora GRUB theme, not a firmware or text screen."""
+    """Require the rendered Aurora GRUB theme and orange selection inside the menu."""
     if not path.is_file() or path.is_symlink() or path.stat().st_size < 4096:
         raise RuntimeError("GRUB screenshot is missing or unexpectedly small")
     try:
@@ -52,24 +107,32 @@ def validate_grub_screenshot(path: Path) -> dict[str, float | int]:
             width, height = image.size
             if width < 640 or height < 480:
                 raise RuntimeError(f"GRUB screenshot resolution is too small: {width}x{height}")
-            pixels = list(image.getdata())
-    except (OSError, ValueError) as exc:
+            dark = sum(1 for r, g, b in image.getdata()
+                       if r < 70 and g < 48 and b < 105)
+            # packaging/grub/theme.txt places the boot menu inside this
+            # central rectangle. Orange branding elsewhere is not a selection.
+            left, right = int(width * 0.12), int(width * 0.88)
+            top, bottom = int(height * 0.36), int(height * 0.74)
+            menu = image.crop((left, top, right, bottom))
+            orange_menu = sum(
+                1 for r, g, b in menu.getdata()
+                if r >= 125 and 35 <= g <= 150 and b <= 80 and r > g * 1.35
+            )
+    except (ImportError, OSError, ValueError) as exc:
         raise RuntimeError(f"Cannot decode GRUB screenshot: {exc}") from exc
-    total = len(pixels)
-    dark = sum(1 for r, g, b in pixels if r < 70 and g < 48 and b < 105)
-    orange = sum(1 for r, g, b in pixels
-                 if r >= 125 and g >= 35 and g <= 150 and b <= 80 and r > g * 1.35)
+    total = width * height
     dark_ratio = dark / total
-    metrics = {"width": width, "height": height,
-               "dark_violet_ratio": round(dark_ratio, 4),
-               "orange_accent_pixels": orange}
+    metrics = {
+        "width": width,
+        "height": height,
+        "dark_violet_ratio": round(dark_ratio, 4),
+        "orange_menu_pixels": orange_menu,
+    }
     print("Aurora GRUB visual evidence:", metrics, flush=True)
-    # The canonical theme has a deep-violet full-screen field and an orange
-    # selected entry. A black firmware screen or GRUB text fallback is not a
-    # graphical-theme pass, even if the machine subsequently boots.
-    if dark_ratio < 0.72 or orange < 24:
+    if dark_ratio < 0.72 or orange_menu < 24:
         raise RuntimeError("Aurora graphical GRUB theme was not visibly rendered")
     return metrics
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -82,13 +145,16 @@ def main():
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--accel", choices=("auto", "kvm", "tcg"), default="auto",
                         help="Explicitly exercise software emulation or hardware acceleration")
+    parser.add_argument("--screen-min-colors", type=int, default=1000,
+                        help="Minimum sampled colors required to reject a Plymouth-only frame")
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--grub-screenshot", type=Path,
                         help="Require and save the actual GRUB menu before the guest boots")
     parser.add_argument("--grub-capture-delay", type=float, default=2.5)
     args = parser.parse_args()
-    if not args.marker.strip() or args.timeout <= 0 or args.grub_capture_delay < 0:
-        parser.error("nonempty marker, positive timeout and nonnegative GRUB capture delay required")
+    if (not args.marker.strip() or args.timeout <= 0 or args.screen_min_colors <= 0
+            or not math.isfinite(args.grub_capture_delay) or args.grub_capture_delay < 0):
+        parser.error("nonempty marker, positive timeout, positive screen threshold and finite nonnegative GRUB delay required")
     if not args.iso.is_file():
         parser.error("ISO does not exist")
     qemu = shutil.which("qemu-system-x86_64")
@@ -105,9 +171,10 @@ def main():
         monitor = Path(tmp) / "qmp.sock"
         screen = Path(tmp) / "screen.ppm"
         kvm_available = os.access("/dev/kvm", os.R_OK | os.W_OK)
-        if args.accel == "kvm" and not kvm_available:
-            parser.error("KVM requested but unavailable")
-        accel = ("kvm" if kvm_available else "tcg") if args.accel == "auto" else args.accel
+        try:
+            accel = choose_accel(args.accel, kvm_available)
+        except ValueError as exc:
+            parser.error(str(exc))
         cpu = "host" if accel == "kvm" else "max"
         cmd = [qemu, "-machine", "q35", "-accel", accel, "-cpu", cpu,
                "-m", "6144", "-smp", "4", "-nic", "none",
@@ -121,6 +188,7 @@ def main():
             cmd += ["-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf_code.resolve()}",
                     "-drive", f"if=pflash,format=raw,file={vars_copy}"]
         print(f"QEMU firmware={args.firmware} accel={accel} cpu={cpu} memory=6144MiB vcpus=4", flush=True)
+        screen_error = None
         with tempfile.TemporaryFile() as errors:
             proc = subprocess.Popen(cmd, stdout=errors, stderr=errors)
             found = False
@@ -152,12 +220,18 @@ def main():
                     time.sleep(0.5)
             finally:
                 if proc.poll() is None:
+                    # After the serial readiness marker, allow GDM/Plymouth to
+                    # hand off and the compositor to paint a real desktop frame.
+                    if found:
+                        time.sleep(8)
                     try:
                         capture_screen(monitor, screen)
-                        if screen.is_file():
-                            shutil.copyfile(screen, args.log.with_suffix(".ppm"))
                     except (OSError, ValueError) as exc:
-                        print(f"QMP screenshot unavailable: {exc}", file=sys.stderr)
+                        screen_error = exc
+                        if not found:
+                            print(f"QMP diagnostic screenshot unavailable: {exc}", file=sys.stderr)
+                    if screen.is_file():
+                        shutil.copyfile(screen, args.log.with_suffix(".ppm"))
                     proc.terminate()
                     try:
                         proc.wait(timeout=10)
@@ -173,7 +247,21 @@ def main():
         if not found:
             print(f"FAIL: readiness marker not observed; see {args.log}", file=sys.stderr)
             return 1
-        print(f"PASS: {args.firmware} ({accel}) guest readiness marker observed; see {args.log}")
+        screen_ok = False
+        if screen_error is not None:
+            print(f"FAIL: desktop screenshot capture failed: {screen_error}", file=sys.stderr)
+        elif screen.is_file():
+            try:
+                info = ppm_info(screen)
+                print(f"QEMU visible-screen probe: {info}", flush=True)
+                screen_ok = (info["width"] >= 1024 and info["height"] >= 600
+                             and info["sampled_unique_colors"] >= args.screen_min_colors)
+            except (OSError, ValueError) as exc:
+                print(f"QEMU visible-screen probe failed: {exc}", file=sys.stderr)
+        if not screen_ok:
+            print(f"FAIL: GNOME readiness marker arrived but a visible desktop frame was not verified (minimum colors={args.screen_min_colors}); see {args.log}", file=sys.stderr)
+            return 1
+        print(f"PASS: {args.firmware} ({accel}) GNOME session and visible desktop frame verified; see {args.log}")
         return 0
 
 
