@@ -207,7 +207,10 @@ class CandidateScriptTests(unittest.TestCase):
         script = module.installed_script("complete", True, True, True, True, branded_control_center=True)
         for marker in ("installed branded Control Center About and Appearance pages launched", "+localzet3",
                        "localzet-about-dark.svg", "control-center.BUILD-COMMIT",
-                       "nautilus.BUILD-COMMIT", "launch_app gnome-control-center"):
+                       "nautilus.BUILD-COMMIT", "launch_app_args about /usr/bin/gnome-control-center info",
+                       "launch_app_args appearance /usr/bin/gnome-control-center appearance",
+                       "LOCALZET_CANDIDATE_ABOUT_CAPTURE_READY",
+                       "LOCALZET_CANDIDATE_APPEARANCE_CAPTURE_READY"):
             self.assertIn(marker, script)
         self.assertIn("cmp /usr/share/doc/localzet-desktop/control-center.BUILD-COMMIT /usr/share/doc/localzet-desktop/nautilus.BUILD-COMMIT", script)
         self.assertNotIn("installed branded Control Center package launched", module.installed_script())
@@ -464,13 +467,18 @@ class CandidateScriptTests(unittest.TestCase):
         phase_one = gtk.split("elif phase == 1:", 1)[1].split("elif phase == 2:", 1)[0]
         self.assertNotIn('app.search.set_text("localzet-rootless-ci")', phase_one)
 
-    def test_visual_evidence_branch_runs_the_unified_complete_candidate(self):
+    def test_candidate_image_build_is_serialized_on_integration_branch(self):
         workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text()
         self.assertEqual(workflow.count("github.head_ref == 'fix/aurora-complete-visual-evidence'"), 2)
         self.assertIn("github.base_ref == 'integration/aurora-professional-candidate'", workflow)
         self.assertIn("github.head_ref == 'design/aurora-glass-installed-acceptance'", workflow)
-        self.assertGreaterEqual(workflow.count("github.head_ref == 'fix/telegram-gl-extension-base-runtime'"), 3)
-        self.assertGreaterEqual(workflow.count("github.head_ref == 'fix/lock-screen-gdm-profile-wallpaper'"), 3)
+        self.assertEqual(workflow.count("github.head_ref == 'fix/telegram-gl-extension-base-runtime'"), 2)
+        self.assertEqual(workflow.count("github.head_ref == 'fix/lock-screen-gdm-profile-wallpaper'"), 2)
+        installed_image = workflow.split("  installed-image:", 1)[1].split("    runs-on:", 1)[0]
+        self.assertIn("github.ref == 'refs/heads/integration/aurora-professional-candidate'", installed_image)
+        self.assertIn("github.event_name == 'workflow_dispatch'", installed_image)
+        self.assertNotIn("github.head_ref", installed_image)
+        self.assertIn("workflow_dispatch:", workflow.split("  push:", 1)[0])
     def test_installed_glass_runs_before_app_windows_and_lock_remains_after_wine(self):
         script = module.installed_script("complete", True, True, True, True)
         glass = script.index("LOCALZET_GLASS_DIAG_STEP wallpaper-preflight")
