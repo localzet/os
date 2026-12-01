@@ -1921,7 +1921,7 @@ control_center_pids() {
         [[ "${target##*/}" == gnome-control-center ]] || continue
         pid="${process_dir##*/}"
         [[ "$pid" =~ ^[0-9]+$ ]] || continue
-        printf '%s\\n' "$pid"
+        printf '%s\n' "$pid"
     done
 }
 control_center_running() {
@@ -1949,14 +1949,14 @@ launch_app_args() {
 }
 launch_app_args about /usr/bin/gnome-control-center info
 sleep 5
-printf 'LOCALZET_CANDIDATE_ABOUT_CAPTURE_READY\\n'
+printf 'LOCALZET_CANDIDATE_ABOUT_CAPTURE_READY\n'
 sleep 8
 launch_app_args appearance /usr/bin/gnome-control-center appearance
 sleep 5
-printf 'LOCALZET_CANDIDATE_APPEARANCE_CAPTURE_READY\\n'
+printf 'LOCALZET_CANDIDATE_APPEARANCE_CAPTURE_READY\n'
 sleep 8
 stop_control_center
-printf '\\nPASS: installed branded Control Center About and Appearance pages launched\\n'
+printf '\nPASS: installed branded Control Center About and Appearance pages launched\n'
 """
         if native_files:
             check += r"""

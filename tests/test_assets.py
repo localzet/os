@@ -103,6 +103,20 @@ class AssetsTests(unittest.TestCase):
         self.assertIn("PASS: high-contrast appearance fallback", smoke)
         self.assertIn("window-high-contrast.png", smoke)
 
+    def test_installed_control_center_screenshots_use_real_line_markers(self):
+        smoke = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
+        block = smoke.split("if branded_control_center:", 1)[1].split(
+            "if executive_review and office:", 1)[0]
+        self.assertIn("printf '%s\\n' \"$pid\"", block)
+        self.assertIn("printf 'LOCALZET_CANDIDATE_ABOUT_CAPTURE_READY\\n'", block)
+        self.assertIn("printf 'LOCALZET_CANDIDATE_APPEARANCE_CAPTURE_READY\\n'", block)
+        self.assertNotIn("printf '%s\\\\n' \"$pid\"", block)
+        self.assertNotIn("CAPTURE_READY\\\\n'", block)
+        self.assertIn('self.capture("about")', smoke)
+        self.assertIn('self.capture("appearance")', smoke)
+        self.assertIn("Installed Control Center About page is blank or visually insufficient", smoke)
+        self.assertIn("Installed Appearance settings page is blank or visually insufficient", smoke)
+
     def test_gdm_greeter_wallpaper_uses_a_separate_update_safe_resource(self):
         builder = (ROOT / "scripts/build-gdm-theme.py").read_text()
         package = (ROOT / "scripts/build-desktop-deb.sh").read_text()
