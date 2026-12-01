@@ -15,7 +15,7 @@
 
 window {
     color: #f8f0ff;
-    background-color: rgba(32, 17, 46, 0.84);
+    background-color: transparent;
     border: 1px solid rgba(195, 145, 223, 0.38);
     border-radius: 14px;
 }
@@ -23,7 +23,7 @@ window {
 window.background,
 window.background.csd {
     color: @window_fg_color;
-    background-color: @window_bg_color;
+    background-color: transparent;
 }
 
 window headerbar,

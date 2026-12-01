@@ -124,7 +124,11 @@ class AppearanceTests(unittest.TestCase):
             purple_css = css_path.read_text(encoding="utf-8")
             self.assertIn(GTK_CSS_START, purple_css)
             self.assertIn("@define-color accent_bg_color #bb84e8;", purple_css)
-            self.assertIn("background-color: rgba(32, 17, 46, 0.84);", purple_css)
+            self.assertRegex(
+                purple_css,
+                r"window\.background,\s*window\.background\.csd\s*"
+                r"\{[^}]*background-color:\s*transparent;",
+            )
             self.assertNotIn("@import", purple_css)
             self.assertIn("Keep the user's GTK rules", purple_css)
 

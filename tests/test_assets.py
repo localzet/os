@@ -73,6 +73,11 @@ class AssetsTests(unittest.TestCase):
                 self.assertIn('window.background.csd', css)
                 self.assertIn('window .navigation-sidebar', css)
                 self.assertIn('window .view', css)
+                self.assertRegex(
+                    css,
+                    r'window\.background,\s*window\.background\.csd\s*'
+                    r'\{[^}]*background-color:\s*transparent;',
+                )
                 self.assertIn('border-radius: 14px', css)
 
     def test_appearance_boxed_lists_follow_each_aurora_surface(self):
