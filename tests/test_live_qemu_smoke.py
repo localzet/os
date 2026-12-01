@@ -48,12 +48,17 @@ class VisibleDesktopProbeTests(unittest.TestCase):
                 MODULE.ppm_info(path)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-    def test_live_workflow_prefers_kvm_and_keeps_tcg_fallback(self):
+    def test_live_workflow_reapplies_kvm_acl_before_uefi(self):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / ".github/workflows/live-iso.yml").read_text(encoding="utf-8")
-        self.assertIn("UEFI smoke (KVM preferred; TCG fallback)", workflow)
-        self.assertIn("--firmware uefi --accel auto", workflow)
-        self.assertNotIn("--firmware uefi --accel tcg", workflow)
+        uefi = workflow.split("      - name: UEFI smoke (KVM preferred; TCG fallback)", 1)[1].split(
+            "      - name: Publish UEFI diagnostic log", 1
+        )[0]
+        self.assertIn("sudo setfacl -m", uefi)
+        self.assertIn("getfacl /dev/kvm", uefi)
+        self.assertIn("--firmware uefi --accel auto", uefi)
+        self.assertNotIn("--firmware uefi --accel tcg", uefi)
+
+
+if __name__ == "__main__":
+    unittest.main()
