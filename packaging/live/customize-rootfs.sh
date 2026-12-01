@@ -147,11 +147,24 @@ grep -q '^Upstream package:' "$root/usr/share/localzet/gdm/NOTICE"
 grep -q '^Upstream copyright:' "$root/usr/share/localzet/gdm/NOTICE"
 gdm_resource="$root/usr/share/localzet/gdm/gnome-shell-theme.gresource"
 gdm_resource_sha_before="$(sha256sum "$gdm_resource" | awk '{print $1}')"
-gdm_trigger_log="$(chroot "$root" dpkg-trigger --no-await /usr/share/gnome-shell && chroot "$root" dpkg --triggers-only --pending 2>&1)"
-grep -Fq "PASS: GDM resource has a Localzet-owned lock-screen override" <<< "$gdm_trigger_log"
+# This test runs outside a maintainer script, so identify the triggerer
+# explicitly. Otherwise dpkg-trigger has no DPKG_MAINTSCRIPT_PACKAGE context
+# and the path trigger can remain unprocessed in the disposable rootfs.
+gdm_trigger_log="$(chroot "$root" dpkg-trigger --by-package=localzet-desktop --no-await /usr/share/gnome-shell && chroot "$root" dpkg --triggers-only --pending 2>&1)"
+if ! grep -Fq "PASS: GDM resource has a Localzet-owned lock-screen override" <<< "$gdm_trigger_log"; then
+    printf 'FAIL: GDM path trigger did not rebuild the resource. Trigger output:\n%s\n' "$gdm_trigger_log" >&2
+    exit 2
+fi
 gdm_resource_sha_after="$(sha256sum "$gdm_resource" | awk '{print $1}')"
-gdm_resource_sha_recorded="$(tr -d '\r\n' < "$root/usr/share/localzet/gdm/custom-resource.sha256")"
-[[ "$gdm_resource_sha_after" =~ ^[0-9a-f]{64}$ && "$gdm_resource_sha_after" == "$gdm_resource_sha_recorded" ]]
+gdm_resource_sha_recorded=""
+if [[ -s "$root/usr/share/localzet/gdm/custom-resource.sha256" ]]; then
+    gdm_resource_sha_recorded="$(tr -d '\r\n' < "$root/usr/share/localzet/gdm/custom-resource.sha256")"
+fi
+if [[ ! "$gdm_resource_sha_after" =~ ^[0-9a-f]{64}$ || "$gdm_resource_sha_after" != "$gdm_resource_sha_recorded" ]]; then
+    printf 'FAIL: GDM resource digest mismatch: before=%s after=%s recorded=%s\n' \
+        "$gdm_resource_sha_before" "$gdm_resource_sha_after" "$gdm_resource_sha_recorded" >&2
+    exit 2
+fi
 printf 'PASS: GDM path trigger rebuilt the resource (before=%s after=%s)\n' "$gdm_resource_sha_before" "$gdm_resource_sha_after"
 test -f "$root/usr/share/doc/budgie-wallpapers-resolute/copyright"
 chroot "$root" dconf update
