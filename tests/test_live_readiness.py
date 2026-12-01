@@ -25,7 +25,9 @@ class LiveReadinessTests(unittest.TestCase):
             raise AssertionError(args)
         with patch.object(probe.Path, "read_text", side_effect=[
             "boot=casper", 'ID=localzet'
-        ]), patch.object(probe, "run", side_effect=command):
+        ]), patch.object(probe, "run", side_effect=command), patch.object(
+            probe, "session_shell_ready", return_value=shell
+        ):
             return probe.readiness()
 
     def properties(self, **overrides):
