@@ -101,6 +101,7 @@ case "$1" in
         /usr/bin/python3 /opt/localzet-os/scripts/build-executive-wallpaper.py \
             /usr/share/backgrounds/budgie/mont_blanc_from_arpy_lake_by_puffettacicciottella.jpg \
             /usr/share/backgrounds/localzet/executive-dusk.jpg
+        chmod 0644 /usr/share/backgrounds/localzet/executive-dusk.jpg
         ;;
     triggered)
         if ! /usr/bin/python3 /usr/lib/localzet/build-gdm-theme.py /; then
