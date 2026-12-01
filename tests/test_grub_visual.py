@@ -94,7 +94,8 @@ class GrubVisualAcceptanceTests(unittest.TestCase):
     def test_nested_shell_is_stopped_before_pipewire_teardown(self):
         smoke = (ROOT / "scripts/ci/gnome50-visual-smoke.sh").read_text()
         cleanup = smoke.split("cleanup() {", 1)[1].split("\n  }", 1)[0]
-        self.assertLess(cleanup.index('kill "$shell_pid"'), cleanup.index('kill "$wireplumber_pid"'))
+        self.assertLess(cleanup.index('kill -TERM "$shell_pid"'), cleanup.index('kill "$wireplumber_pid"'))
+        self.assertLess(cleanup.index('kill -KILL "$shell_pid"'), cleanup.index('wait "$shell_pid"'))
         # Both audio services are terminated only after the nested shell has
         # exited; the cleanup intentionally sends one signal to both PIDs.
         audio_stop = 'kill "$wireplumber_pid" "$pipewire_pid"'
