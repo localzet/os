@@ -42,6 +42,14 @@ class ControlCenterBrandTests(unittest.TestCase):
             module.patch_about("upstream changed")
 
 
+class ControlCenterWorkflowTests(unittest.TestCase):
+    def test_installed_image_installs_host_only_ocr_tool(self):
+        root = PATH.parents[1]
+        workflow = (root / ".github/workflows/control-center-package.yml").read_text()
+        installed_image = workflow.split("  installed-image:", 1)[1]
+        self.assertRegex(installed_image, r"apt-get install -y[^\\n]*tesseract-ocr")
+
+
 class AboutLogoTests(unittest.TestCase):
     def test_only_background_removed(self):
         root = PATH.parents[1]
