@@ -18,7 +18,10 @@ build extracts that exact signed Ubuntu resource, patches only the
 group. It never overwrites Yaru or GNOME package-owned theme files. A dpkg
 path trigger rebuilds the Localzet resource from the current vendor resource
 after GNOME Shell theme updates; if refresh fails, the Localzet alternative is
-removed and the upstream theme is restored. The small Ubuntu-signed
+removed and the upstream theme is restored. The generated
+`/usr/share/localzet/gdm/NOTICE` records the source package/version, source
+resource path, both SHA-256 values and the upstream copyright-file path; the
+desktop package copyright notice points to it. The small Ubuntu-signed
 `libglib2.0-dev-bin` utility is retained for that update-safe rebuild.
 
 GNOME's authenticated unlock-dialog background is a separate
