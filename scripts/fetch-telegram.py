@@ -75,7 +75,7 @@ def _safe_member_path(name: str) -> str:
 def inspect_archive(path: Path, kind: str) -> dict:
     if kind not in ("linux-x64", "source"):
         raise ValueError("unknown Telegram archive kind")
-    names = set()
+    names = {}
     members = []
     unpacked = 0
     with tarfile.open(path, mode="r:*") as archive:
@@ -83,9 +83,12 @@ def inspect_archive(path: Path, kind: str) -> dict:
             if index >= MAX_ARCHIVE_FILES:
                 raise ValueError("Telegram archive contains too many entries")
             normalized = _safe_member_path(member.name)
+            member_kind = "directory" if member.isdir() else "file" if member.isfile() else "link"
             if normalized in names:
-                raise ValueError(f"duplicate archive path: {normalized}")
-            names.add(normalized)
+                if names[normalized] == "directory" and member_kind == "directory":
+                    continue
+                raise ValueError(f"duplicate non-directory archive path: {normalized}")
+            names[normalized] = member_kind
             if member.size < 0:
                 raise ValueError(f"negative archive member size: {normalized}")
             unpacked += member.size
@@ -95,7 +98,7 @@ def inspect_archive(path: Path, kind: str) -> dict:
                 pass
             elif member.issym() or member.islnk():
                 target = member.linkname
-                if not target or "\\" in target or target.startswith("/") or any(part == ".." for part in target.split("/")):
+                if not target or "\\" in target or target.startswith("/"):
                     raise ValueError(f"unsafe archive link: {normalized}")
                 resolved = (posixpath.normpath(posixpath.join(posixpath.dirname(normalized), target))
                             if member.issym() else posixpath.normpath(target))
@@ -112,10 +115,10 @@ def inspect_archive(path: Path, kind: str) -> dict:
         if len(executables) != 1:
             raise ValueError("expected exactly one executable Telegram binary")
         root = PurePosixPath(executables[0]).parts[0]
-        if not any(member.isfile() and PurePosixPath(name).name.lower() == "telegram.png" for name, member in members):
-            raise ValueError("Telegram archive is missing its desktop icon")
+        icons = sorted(name for name, member in members
+                       if member.isfile() and PurePosixPath(name).suffix.lower() in (".png", ".svg", ".xpm"))
         return {"kind": kind, "entries": len(members), "unpacked_bytes": unpacked,
-                "root": root, "executable": executables[0]}
+                "root": root, "executable": executables[0], "icon_candidates": icons[:40]}
     required = ("LEGAL", "LICENSE", "Telegram/SourceFiles/core/update_verify.h",
                 "Telegram/SourceFiles/core/update_keys.h", "Telegram/SourceFiles/_other/updater_linux.cpp")
     for suffix in required:
