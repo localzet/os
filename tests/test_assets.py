@@ -55,7 +55,9 @@ class AssetsTests(unittest.TestCase):
         self.assertIn('rgba(9, 22, 42, 0.62)', stylesheet)
         self.assertIn('icon-size: 20px', stylesheet)
         self.assertIn('icon-size: 24px', stylesheet)
-        self.assertIn('.workspace-indicator .workspace.active', stylesheet)
+        self.assertIn(
+            '.window-list-workspace-indicator .workspace.active', stylesheet,
+        )
         self.assertIn('localzet-quick-settings-blur', extension)
         self.assertIn("'localzet-settings', 'com.localzet.settings'", extension)
 
