@@ -107,8 +107,13 @@ def validate_grub_screenshot(path: Path) -> dict[str, float | int]:
             width, height = image.size
             if width < 640 or height < 480:
                 raise RuntimeError(f"GRUB screenshot resolution is too small: {width}x{height}")
-            dark = sum(1 for r, g, b in image.getdata()
-                       if r < 70 and g < 48 and b < 105)
+            # Match the actual Aurora SVG palette, not merely any dark
+            # framebuffer. A black GRUB text fallback with an orange menu
+            # selection must never satisfy the graphical-theme gate.
+            deep_violet = sum(
+                1 for r, g, b in image.getdata()
+                if r - g >= 3 and b - r >= 5 and r <= 75 and g <= 55 and b <= 110
+            )
             # packaging/grub/theme.txt places the boot menu inside this
             # central rectangle. Orange branding elsewhere is not a selection.
             left, right = int(width * 0.12), int(width * 0.88)
@@ -121,11 +126,12 @@ def validate_grub_screenshot(path: Path) -> dict[str, float | int]:
     except (ImportError, OSError, ValueError) as exc:
         raise RuntimeError(f"Cannot decode GRUB screenshot: {exc}") from exc
     total = width * height
-    dark_ratio = dark / total
+    dark_ratio = deep_violet / total
     metrics = {
         "width": width,
         "height": height,
         "dark_violet_ratio": round(dark_ratio, 4),
+        "deep_violet_pixels": deep_violet,
         "orange_menu_pixels": orange_menu,
     }
     print("Aurora GRUB visual evidence:", metrics, flush=True)
