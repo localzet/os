@@ -327,12 +327,20 @@ EMPTY_BUILD_LICENSE_PLACEHOLDER = (
     "8aba85f0de529e165481ae5e7162643aae8b85ef3522e09680b7fb7fa277dcac",
     "share/licenses/freedesktop-sdk/zstd/build/LICENSE",
 )
+EMPTY_BUILD_LICENSE_PLACEHOLDERS = {
+    EMPTY_BUILD_LICENSE_PLACEHOLDER,
+    (
+        "runtime/org.freedesktop.Platform/x86_64/26.08",
+        "95c9b964fabab97a570f3f11660ff1590215c20a474b04bee37f15d7a394b631",
+        "share/licenses/freedesktop-sdk/zstd/build/LICENSE",
+    ),
+}
 
 
 def empty_build_license_placeholder(path):
     try:
         relative = path.relative_to(files_root).as_posix()
-        if (ref, commit, relative) != EMPTY_BUILD_LICENSE_PLACEHOLDER:
+        if (ref, commit, relative) not in EMPTY_BUILD_LICENSE_PLACEHOLDERS:
             return False
         parts = path.relative_to(files_root).parts
         if (len(parts) != 6

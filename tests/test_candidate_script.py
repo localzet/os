@@ -286,6 +286,9 @@ class CandidateScriptTests(unittest.TestCase):
             'config.get("ExtensionOf", "ref"',
             'flatpak install --system --noninteractive --assumeyes --arch=x86_64 flathub "$base_ref"',
             'flatpak info --system --show-origin "$base_ref"',
+            'EMPTY_BUILD_LICENSE_PLACEHOLDERS',
+            'runtime/org.freedesktop.Platform/x86_64/26.08',
+            '95c9b964fabab97a570f3f11660ff1590215c20a474b04bee37f15d7a394b631',
         ):
             self.assertIn(marker, preload)
         install_base = preload.index(
