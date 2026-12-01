@@ -136,6 +136,11 @@ test -s "$root/usr/share/backgrounds/budgie/mont_blanc_from_arpy_lake_by_puffett
 test -s "$root/usr/share/backgrounds/localzet/executive-dusk.jpg"
 chmod 0644 "$root/usr/share/backgrounds/localzet/executive-dusk.jpg"
 python3 "$LOCALZET_REPO/scripts/build-gdm-theme.py" "$root"
+gdm_resource="$root/usr/share/localzet/gdm/gnome-shell-theme.gresource"
+gdm_resource_sha="$(sha256sum "$gdm_resource" | awk '{print $1}')"
+gdm_trigger_log="$(chroot "$root" dpkg-trigger --no-await /usr/share/gnome-shell && chroot "$root" dpkg --triggers-only --pending 2>&1)"
+grep -Fq "PASS: GDM uses a Localzet-owned resource" <<< "$gdm_trigger_log"
+test "$(sha256sum "$gdm_resource" | awk '{print $1}')" = "$gdm_resource_sha"
 test -f "$root/usr/share/doc/budgie-wallpapers-resolute/copyright"
 chroot "$root" dconf update
 test "$(chroot "$root" env DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get org.gnome.login-screen logo)" = "'/usr/share/localzet/brand/localzet-greeter.png'"
