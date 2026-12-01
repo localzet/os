@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import os
 from pathlib import Path
 import shutil
 import stat
@@ -92,6 +91,12 @@ def select_source(root: Path, custom_dir: Path) -> str:
             (10, "/usr/share/gnome-shell/gnome-shell-theme.gresource"),
         )
     )
+    theme_root = root / "usr/share/gnome-shell"
+    if theme_root.is_dir():
+        for candidate in theme_root.rglob("gnome-shell-theme.gresource"):
+            if candidate.is_file():
+                relative = "/" + candidate.relative_to(root).as_posix()
+                candidates.append((5, relative))
     for _priority, path in sorted(candidates, reverse=True):
         if path != CUSTOM and path.startswith("/usr/share/gnome-shell/"):
             if (root / path.lstrip("/")).is_file():
