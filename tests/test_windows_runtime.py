@@ -1,8 +1,10 @@
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
 
-from localzet.windows_runtime import launch_plan, OLE_HEADER
+from localzet.windows_runtime import launch_plan, OLE_HEADER, ensure_private_prefix
 
 
 class RuntimeTests(unittest.TestCase):
@@ -22,6 +24,44 @@ class RuntimeTests(unittest.TestCase):
         coff[:2] = machine.to_bytes(2, "little")
         coff[16:18] = optional_size.to_bytes(2, "little")
         self.exe.write_bytes(self.header + b"PE\x00\x00" + coff + magic.to_bytes(2, "little"))
+
+    def test_private_prefix_repairs_only_owned_application_directories(self):
+        data_home = self.root / "private-data"
+        data_home.mkdir(mode=0o700)
+        prefix = data_home / "localzet/windows/prefixes/game"
+        prefix.mkdir(mode=0o770, parents=True)
+        for directory in (
+            data_home / "localzet",
+            data_home / "localzet/windows",
+            data_home / "localzet/windows/prefixes",
+            prefix,
+        ):
+            os.chmod(directory, 0o770)
+        self.assertEqual(ensure_private_prefix(data_home, "game"), prefix)
+        for directory in (
+            data_home / "localzet",
+            data_home / "localzet/windows",
+            data_home / "localzet/windows/prefixes",
+            prefix,
+        ):
+            self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
+
+    def test_private_prefix_refuses_symlinked_component(self):
+        data_home = self.root / "private-data"
+        data_home.mkdir(mode=0o700)
+        outside = self.root / "outside"
+        outside.mkdir(mode=0o700)
+        os.symlink(outside, data_home / "localzet")
+        with self.assertRaisesRegex(ValueError, "not a symlink"):
+            ensure_private_prefix(data_home, "game")
+        self.assertFalse((outside / "windows").exists())
+
+    def test_private_prefix_refuses_group_writable_data_home(self):
+        data_home = self.root / "shared-data"
+        data_home.mkdir(mode=0o770)
+        os.chmod(data_home, 0o770)
+        with self.assertRaisesRegex(ValueError, "group/world writable"):
+            ensure_private_prefix(data_home, "game")
 
     def test_plan_uses_distinct_prefixes_without_creating_them(self):
         a = launch_plan(self.exe, "office", self.root)

@@ -53,7 +53,10 @@ def state():
 
 
 def select_fixture():
-    app.search.set_text("localzet-rootless-ci")
+    # The disposable engine contains only this fixture. Keep the search filter
+    # empty: Gtk.SearchEntry emits a debounced search-changed signal that can
+    # re-render the model after selection and discard an in-flight detail request.
+    assert app.search.get_text() == ""
     app.render()
     index = next(i for i in range(app.store.get_n_items())
                  if app.store.get_item(i).item.id == cid)
@@ -306,6 +309,8 @@ def advance():
             assert not app.last_error and state() == "running"
             select_fixture()
             assert app.stop_button.get_sensitive()
+            assert app.selected() is not None and app.selected().id == cid
+            assert app.metrics_button.get_sensitive()
             capture("rootless-running")
             app.metrics_button.emit("clicked")
         elif phase == 6:
@@ -326,8 +331,14 @@ def advance():
                 return GLib.SOURCE_CONTINUE
         elif phase == 9:
             assert not app.last_error and state() == "exited"
+            app.clear_detail()
             select_fixture()
+            buffer = app.detail_text.get_buffer()
+            overview = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True)
+            assert "Снимок не запрошен." in overview and "Метрики" in overview and "Логи" in overview, overview
+            capture("rootless-container-overview")
             capture("rootless-stopped")
+            print("PASS: selected container explains on-demand metrics/logs without background polling", flush=True)
             print("PASS: rootless GTK cancel, confirmed start/stop, real metrics and logs", flush=True)
             app.navigate("compose")
         elif phase == 10:

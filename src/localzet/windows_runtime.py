@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 
@@ -56,6 +57,39 @@ def launch_plan(file: Path, profile: str, data_home: Path) -> dict:
             "compatibility_verified": False}
 
 
+def ensure_private_prefix(data_home: Path, profile: str) -> Path:
+    """Create an owned Wine prefix path and remove group/world access from app directories."""
+    if not PROFILE.fullmatch(profile):
+        raise ValueError("Invalid profile: use lowercase letters, digits and hyphens")
+    data_home = Path(data_home)
+    if not data_home.is_absolute():
+        raise ValueError("Data home must be absolute")
+    data_home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    root = data_home.resolve(strict=True)
+    info = root.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_mode & 0o022):
+        raise ValueError("Wine data home must be a user-owned directory and not group/world writable")
+
+    current = root
+    for component in ("localzet", "windows", "prefixes", profile):
+        current = current / component
+        try:
+            current.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+        info = current.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)
+                or info.st_uid != os.geteuid()):
+            raise ValueError("Wine prefix directory must be a user-owned directory, not a symlink")
+        if info.st_mode & 0o077:
+            current.chmod(0o700)
+            info = current.lstat()
+        if info.st_mode & 0o077:
+            raise ValueError("Wine prefix directory is not private")
+    return current
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", type=Path)
@@ -73,13 +107,7 @@ def main(argv=None) -> int:
             raise ValueError("Never execute Windows applications as root")
         if not WINE.is_file() or not os.access(WINE, os.X_OK):
             raise ValueError("Wine is not installed")
-        prefix = Path(plan["prefix"])
-        prefix.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if prefix.is_symlink():
-            raise ValueError("Refusing symlinked Wine prefix")
-        prefix.mkdir(exist_ok=True, mode=0o700)
-        if not prefix.is_dir() or prefix.stat().st_uid != os.geteuid():
-            raise ValueError("Wine prefix is not owned by the current user")
+        prefix = ensure_private_prefix(data_home, args.profile)
         env = os.environ.copy()
         env["WINEPREFIX"] = str(prefix)
         env.pop("WINEARCH", None)
