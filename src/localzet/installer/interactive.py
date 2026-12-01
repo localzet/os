@@ -19,8 +19,29 @@ from localzet.installer.target import identity, read_only_target_plan, revalidat
 
 ENABLED = Path("/usr/lib/localzet/installer-enabled")
 ENGINE = Path("/usr/lib/localzet/install-engine.sh")
+DMI_ROOT = Path("/sys/class/dmi/id")
 USER = re.compile(r"[a-z][a-z0-9_-]{0,30}")
 MAX_REQUEST = 16384
+
+
+def qemu_installer_enabled(*, enabled_marker: Path = ENABLED,
+                           dmi_root: Path = DMI_ROOT) -> bool:
+    """Permit destructive installer tests only inside an explicitly enabled QEMU/KVM guest."""
+    if not enabled_marker.is_file():
+        return False
+    try:
+        vendor = (dmi_root / "sys_vendor").read_text().strip().lower()
+        product = (dmi_root / "product_name").read_text().strip().lower()
+        virtualization = subprocess.check_output(
+            ["systemd-detect-virt", "--vm"], text=True,
+            stderr=subprocess.DEVNULL, timeout=5,
+        ).strip().lower()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    dmi = f"{vendor} {product}"
+    return virtualization in {"qemu", "kvm"} and any(
+        marker in dmi for marker in ("qemu", "kvm")
+    )
 
 
 def command(*args: str) -> str:
