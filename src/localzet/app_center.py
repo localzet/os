@@ -33,6 +33,7 @@ def main() -> int:
                 return
             self.window = Adw.ApplicationWindow(application=self, title="Localzet — Приложения")
             self.window.add_css_class("localzet-app-workspace")
+            self.icon_theme = Gtk.IconTheme.get_for_display(self.window.get_display())
             self.appearance = apply_midnight(self.window)
             self.window.set_default_size(930, 620)
             self.window.set_size_request(720, 450)
@@ -130,7 +131,9 @@ def main() -> int:
                     page.append(self.groups[item.group])
                 row = Adw.ActionRow(title=item.name, subtitle=item.note, title_lines=1, subtitle_lines=1)
                 row.set_use_markup(False)
-                image = Gtk.Image.new_from_icon_name(item.icon)
+                image = Gtk.Image.new_from_icon_name(
+                    app_catalog.resolve_icon(key, self.icon_theme.has_icon)
+                )
                 image.set_pixel_size(28)
                 row.add_prefix(image)
                 state = Gtk.Label(xalign=1)
