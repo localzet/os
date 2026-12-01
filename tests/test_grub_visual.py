@@ -81,7 +81,7 @@ class GrubVisualAcceptanceTests(unittest.TestCase):
 
     def test_nested_shell_is_stopped_before_pipewire_teardown(self):
         smoke = (ROOT / "scripts/ci/gnome50-visual-smoke.sh").read_text()
-        cleanup = smoke.split("cleanup() {", 1)[1].split("\\n  }", 1)[0]
+        cleanup = smoke.split("cleanup() {", 1)[1].split("\n  }", 1)[0]
         self.assertLess(cleanup.index('kill "$shell_pid"'), cleanup.index('kill "$wireplumber_pid"'))
         self.assertLess(cleanup.index('wait "$shell_pid"'), cleanup.index('kill "$pipewire_pid"'))
 
