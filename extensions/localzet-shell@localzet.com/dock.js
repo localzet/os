@@ -116,9 +116,11 @@ export class LocalzetDock {
         const monitor = Main.layoutManager.primaryMonitor;
         if (!monitor)
             return;
-        const count = this._actor.get_n_children();
-        const naturalWidth = 15 + count * 63;
-        const width = Math.min(monitor.width - 24, Math.max(90, naturalWidth));
+        const [, preferredWidth] = this._actor.get_preferred_width(-1);
+        const width = Math.min(
+            monitor.width - 24,
+            Math.max(90, Math.ceil(preferredWidth)),
+        );
         const height = 70;
         this._actor.set_size(width, height);
         this._actor.set_position(
