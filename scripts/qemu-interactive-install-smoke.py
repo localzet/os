@@ -1828,6 +1828,30 @@ done
 test -s /usr/share/doc/localzet-desktop/control-center.BUILD-COMMIT
 test -s /usr/share/localzet/brand/localzet-about.svg
 test -s /usr/share/localzet/brand/localzet-about-dark.svg
+control_center_pids() {
+    local executable process_dir owner target pid
+    for executable in /proc/[0-9]*/exe; do
+        [[ -e "$executable" ]] || continue
+        process_dir="${executable%/exe}"
+        owner="$(stat -c '%u' "$process_dir" 2>/dev/null)" || continue
+        [[ "$owner" == "$uid" ]] || continue
+        target="$(readlink "$executable" 2>/dev/null)" || continue
+        [[ "${target##*/}" == gnome-control-center ]] || continue
+        pid="${process_dir##*/}"
+        [[ "$pid" =~ ^[0-9]+$ ]] || continue
+        printf '%s\\n' "$pid"
+    done
+}
+control_center_running() {
+    [[ -n "$(control_center_pids)" ]]
+}
+stop_control_center() {
+    local pid
+    while IFS= read -r pid; do
+        [[ "$pid" =~ ^[0-9]+$ ]] || continue
+        kill "$pid" 2>/dev/null || true
+    done < <(control_center_pids)
+}
 launch_app_args() {
     local unit="$1"
     shift
@@ -1835,7 +1859,7 @@ launch_app_args() {
         DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
         systemd-run --user --collect --unit="localzet-candidate-$unit" "$@"
     for attempt in $(seq 1 30); do
-        pgrep -u localzet-test -x gnome-control-center >/dev/null && return 0
+        control_center_running && return 0
         sleep 1
     done
     echo "Control Center page did not launch: $unit" >&2
@@ -1843,14 +1867,14 @@ launch_app_args() {
 }
 launch_app_args about /usr/bin/gnome-control-center info
 sleep 5
-printf 'LOCALZET_CANDIDATE_ABOUT_CAPTURE_READY\n'
+printf 'LOCALZET_CANDIDATE_ABOUT_CAPTURE_READY\\n'
 sleep 8
 launch_app_args appearance /usr/bin/gnome-control-center appearance
 sleep 5
-printf 'LOCALZET_CANDIDATE_APPEARANCE_CAPTURE_READY\n'
+printf 'LOCALZET_CANDIDATE_APPEARANCE_CAPTURE_READY\\n'
 sleep 8
-runuser -u localzet-test -- pkill -x gnome-control-center || true
-printf '\nPASS: installed branded Control Center About and Appearance pages launched\n'
+stop_control_center
+printf '\\nPASS: installed branded Control Center About and Appearance pages launched\\n'
 """
         if native_files:
             check += r"""
