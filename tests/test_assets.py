@@ -123,6 +123,8 @@ class AssetsTests(unittest.TestCase):
         self.assertIn("background-size: cover", builder)
         self.assertIn("dpkg-trigger --no-await /usr/share/gnome-shell", rootfs)
         self.assertIn("dpkg --triggers-only --pending", rootfs)
+        self.assertIn("Upstream package:", rootfs)
+        self.assertIn("Upstream copyright:", rootfs)
         self.assertIn("actual installed GDM greeter shows the Aurora wallpaper", smoke)
         self.assertIn("flat fallback", smoke)
 
