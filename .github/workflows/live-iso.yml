@@ -14,6 +14,9 @@ on:
       - 'scripts/build-desktop-deb.sh'
       - 'scripts/qemu-iso-smoke.py'
       - 'packaging/live/**'
+      - 'extensions/**'
+      - 'assets/brand/**'
+      - 'assets/wallpapers/**'
       - 'src/localzet/containers*.py'
 concurrency:
   group: live-iso-${{ github.event.pull_request.number || github.ref }}
@@ -81,7 +84,7 @@ jobs:
             dist/*.ppm
             dist/*candidate-packages.tsv
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 30
       - name: Upload development ISO only on manual request
         if: success() && github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
