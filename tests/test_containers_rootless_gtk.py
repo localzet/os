@@ -7,6 +7,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RootlessGtkScriptTests(unittest.TestCase):
+    def test_selected_container_explains_on_demand_detail_snapshots(self):
+        source = (ROOT / "src/localzet/containers_app.py").read_text(encoding="utf-8")
+        self.assertIn("Снимок не запрошен.", source)
+        self.assertIn("Выберите «Метрики» или «Логи»", source)
+        smoke = (ROOT / "scripts/ci/containers-rootless-gtk.py").read_text(encoding="utf-8")
+        self.assertIn('capture("rootless-container-overview")', smoke)
+        self.assertIn("selected container explains on-demand metrics/logs", smoke)
+
     def test_compose_studio_wraps_long_image_ids_and_localizes_removal(self):
         source = (ROOT / "src/localzet/containers_app.py").read_text(encoding="utf-8")
         compose = source[source.index("def compose_studio("):source.index("def rootless_dialog(")]
