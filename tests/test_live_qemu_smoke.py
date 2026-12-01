@@ -42,6 +42,7 @@ class QemuVisibleDesktopTests(unittest.TestCase):
         self.assertIn("localzet-plymouth-probe", helper)
         self.assertIn("LOCALZET_PLYMOUTH_READY", helper)
         self.assertIn("sleep 5", helper)
+        self.assertIn("modprobe qemu_fw_cfg", helper)
         self.assertIn("ExecStart=/usr/lib/localzet/live-plymouth-handoff", unit)
         self.assertIn('install -D -m 0755 "$LOCALZET_REPO/packaging/live/localzet-live-plymouth-handoff"', customize)
 
@@ -57,6 +58,9 @@ class QemuVisibleDesktopTests(unittest.TestCase):
         self.assertIn("--plymouth-screenshot dist/plymouth-uefi.ppm", uefi)
         self.assertIn("dist/plymouth-bios.ppm", workflow)
         self.assertIn("dist/plymouth-uefi.ppm", workflow)
+        qemu = (ROOT / "scripts/qemu-iso-smoke.py").read_text()
+        self.assertIn('name=opt/localzet/plymouth-probe', qemu)
+        self.assertIn("validate_plymouth_screenshot(args.plymouth_screenshot)", qemu)
 
     def write_ppm(self, path, width, height, pixels):
         path.write_bytes(f"P6\n{width} {height}\n255\n".encode() + pixels)
