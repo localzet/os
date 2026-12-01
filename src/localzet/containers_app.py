@@ -8,6 +8,86 @@ from localzet import rootless_docker
 from localzet.containers import Deployment, Engine, EngineError, RemoteEngine, RemoteStore, TLSEngine, StudioStore, deployment_args, metric_sample, build_argument_flags
 
 
+CONTAINERS_DARK_CSS = b"""
+window.localzet-midnight.aurora-containers {
+    background-color: @window_bg_color;
+    color: @window_fg_color;
+}
+.localzet-midnight.aurora-containers .workspace-sidebar {
+    background-color: @localzet_surface;
+    color: @window_fg_color;
+}
+.localzet-midnight.aurora-containers .workspace-sidebar button.active {
+    background-color: @localzet_selection;
+    color: @window_fg_color;
+}
+.localzet-midnight.aurora-containers .container-detail {
+    background-color: @localzet_surface_elevated;
+    color: @window_fg_color;
+    border: 1px solid @localzet_border;
+}
+.localzet-midnight.aurora-containers columnview {
+    background-color: @window_bg_color;
+    color: @window_fg_color;
+    border: 1px solid @localzet_border;
+}
+.localzet-midnight.aurora-containers columnview header button {
+    background-color: @localzet_surface;
+    color: @window_fg_color;
+}
+.localzet-midnight.aurora-containers columnview row:selected {
+    background-color: @localzet_selection;
+    color: @window_fg_color;
+}
+.localzet-midnight.aurora-containers textview,
+.localzet-midnight.aurora-containers textview text {
+    background-color: @window_bg_color;
+    color: @window_fg_color;
+}
+.localzet-midnight.aurora-containers button:focus-visible {
+    outline: 2px solid @localzet_orange;
+    outline-offset: 2px;
+}
+"""
+
+CONTAINERS_LAYOUT_CSS = b"""
+.aurora-containers .workspace-sidebar {
+    padding: 12px 8px;
+    border-right: 1px solid alpha(currentColor, .12);
+}
+.aurora-containers .workspace-sidebar button {
+    border-radius: 6px;
+    padding: 7px 9px;
+}
+.aurora-containers .workspace-sidebar button.active {
+    font-weight: 600;
+}
+.aurora-containers .workspace-heading {
+    font-size: 19px;
+    font-weight: 600;
+}
+.aurora-containers .container-detail {
+    border: 1px solid alpha(currentColor, .12);
+    border-radius: 8px;
+    padding: 10px;
+}
+.aurora-containers columnview {
+    border: 1px solid alpha(currentColor, .12);
+    border-radius: 8px;
+}
+.aurora-containers columnview row {
+    min-height: 32px;
+}
+.aurora-containers columnview header button {
+    min-height: 28px;
+}
+.aurora-containers .container-detail button {
+    min-height: 28px;
+    border-radius: 6px;
+}
+"""
+
+
 def spawn_terminal(terminal, argv, cancellable, callback):
     from gi.repository import GLib, Vte
     terminal.spawn_async(Vte.PtyFlags.DEFAULT, "/", list(argv), None,
@@ -44,41 +124,12 @@ def create_application():
                 self.window.present()
                 return
             self.window = Adw.ApplicationWindow(application=self, title="Localzet Containers")
-            self.appearance = apply_midnight(self.window)
+            self.window.add_css_class("aurora-containers")
+            self.appearance = apply_midnight(self.window, extra_css=CONTAINERS_DARK_CSS)
             self.window.set_default_size(1120, 680)
             self.window.set_size_request(900, 540)
-            self.window.add_css_class("aurora-containers")
-            style = Adw.StyleManager.get_default()
-            def update_style(*_):
-                if style.get_dark() and not style.get_high_contrast():
-                    self.window.add_css_class("aurora-dark")
-                else:
-                    self.window.remove_css_class("aurora-dark")
-            self.style = style
-            self.style_handlers = [style.connect("notify::dark", update_style),
-                                   style.connect("notify::high-contrast", update_style)]
-            update_style()
             provider = Gtk.CssProvider()
-            provider.load_from_data(b"""
-                 .aurora-containers .workspace-sidebar { padding: 12px 8px; border-right: 1px solid alpha(currentColor, .12); }
-                .aurora-containers .workspace-sidebar button { border-radius: 5px; padding: 7px 9px; }
-                .aurora-containers .workspace-sidebar button.active { background-color: alpha(currentColor, .12); font-weight: 600; }
-                .aurora-containers .workspace-heading { font-size: 19px; font-weight: 600; }
-                .aurora-containers .container-detail { border: 1px solid alpha(currentColor, .12); border-radius: 6px; padding: 10px; }
-                .aurora-containers columnview { border: 1px solid alpha(currentColor, .12); }
-                window.aurora-containers.aurora-dark { background-color: #202124; color: #f0f0f2; }
-                .aurora-dark headerbar { background-color: #292a2e; color: #f0f0f2; }
-                .aurora-dark .workspace-sidebar { background-color: #343539; color: #f0f0f2; }
-                .aurora-dark columnview, .aurora-dark .container-detail { background-color: #2f3034; }
-                .aurora-dark columnview header button { background-color: #343539; color: #d2d3d8; }
-                .aurora-dark columnview row:selected { background-color: #39495e; color: #f0f0f2; }
-                .aurora-dark .workspace-sidebar button.active { background-color: #45464b; color: #f0f0f2; }
-                .aurora-dark textview, .aurora-dark textview text { background-color: #202124; color: #f0f0f2; }
-                .aurora-dark button.suggested-action { background-color: #2874c8; color: #ffffff; }
-                .aurora-containers columnview row { min-height: 32px; }
-                .aurora-containers columnview header button { min-height: 28px; }
-                .aurora-containers .container-detail button { min-height: 28px; border-radius: 6px; }
-            """)
+            provider.load_from_data(CONTAINERS_LAYOUT_CSS)
             Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider,
                                                        Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
             toolbar = Adw.ToolbarView()
@@ -129,6 +180,7 @@ def create_application():
             self.engine_label.add_css_class("dim-label")
             sidebar.append(self.engine_label)
             self.engine_button = Gtk.Button(label="Выбрать движок")
+            self.engine_button.add_css_class("suggested-action")
             self.engine_button.connect("clicked", self.choose_engine)
             sidebar.append(self.engine_button)
             self.rootless_button = Gtk.Button(label="Настроить rootless")
