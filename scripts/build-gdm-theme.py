@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Build a Localzet-owned GDM theme resource without overwriting Ubuntu files.
+"""Build a Localzet-owned GNOME lock-screen theme derivative without overwriting Ubuntu files.
 
-The active Ubuntu GDM theme is selected through the gdm-theme.gresource
-update-alternatives group. We extract that exact vendor resource, patch only
-the #lockDialogGroup background rule, compile a separate resource under
-/usr/share/localzet, then select it through the same alternatives group.
-A dpkg path trigger reruns this after GNOME Shell theme updates.
+Ubuntu's pre-authentication GDM wallpaper is configured separately through
+com.ubuntu.login-screen. This resource patch only styles the #lockDialogGroup
+lock-screen backdrop while preserving the active signed vendor resource.
+A dpkg path trigger rebuilds the derivative after GNOME Shell theme updates.
 """
 from __future__ import annotations
 
@@ -23,9 +22,9 @@ LINK = "/usr/share/gnome-shell/gdm-theme.gresource"
 GROUP = "gdm-theme.gresource"
 CUSTOM = "/usr/share/localzet/gdm/gnome-shell-theme.gresource"
 WALLPAPER = "/usr/share/backgrounds/localzet/executive-dusk.jpg"
-MARKER = "Localzet Aurora GDM background v1"
+MARKER = "Localzet Aurora lock-screen background v1"
 CSS = f"""
-/* {MARKER}; generated from the active Ubuntu GDM theme. */
+/* {MARKER}; generated from the active Ubuntu lock-screen theme resource. */
 #lockDialogGroup {{
     background-color: #10091E;
     background-image: url("file://{WALLPAPER}");
@@ -157,7 +156,7 @@ def main() -> int:
             ET.SubElement(resource_group, "file", {"alias": resource.lstrip("/")}).text = relative
 
         if not css_patched:
-            raise RuntimeError("No active GDM stylesheet contains #lockDialogGroup; refusing a no-op theme")
+            raise RuntimeError("No active lock-screen stylesheet contains #lockDialogGroup; refusing a no-op theme")
 
         ET.indent(xml_root, space="  ")
         manifest = work / "gnome-shell-theme.gresource.xml"
@@ -186,7 +185,7 @@ def main() -> int:
                 stderr=subprocess.PIPE,
             ).stdout.decode("utf-8")
             if MARKER not in extracted or WALLPAPER not in extracted or "background-size: cover" not in extracted:
-                raise RuntimeError(f"Compiled GDM stylesheet is missing the Aurora wallpaper override: {resource}")
+                raise RuntimeError(f"Compiled lock-screen stylesheet is missing the Aurora wallpaper override: {resource}")
 
         original_file = custom_dir / "original-resource.path"
         if not original_file.exists():
@@ -235,7 +234,7 @@ def main() -> int:
         if active_after != CUSTOM:
             raise RuntimeError(f"GDM alternative did not select the Localzet resource: {active_after!r}")
         print(
-            "PASS: GDM uses a Localzet-owned resource with Aurora wallpaper; "
+            "PASS: GDM resource has a Localzet-owned lock-screen override; "
             f"upstream={source_rel}, patched={','.join(css_patched)}"
         )
     finally:

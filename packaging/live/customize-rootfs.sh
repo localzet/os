@@ -119,8 +119,13 @@ cat > "$root/etc/dconf/db/localzet-gdm.d/00-brand" <<'EOF'
 [org/gnome/login-screen]
 logo='/usr/share/localzet/brand/localzet-greeter.png'
 
-# The lock-screen BackgroundManager reads the screensaver URI from the
-# GDM profile. Keep it aligned with the authenticated desktop and greeter.
+# Ubuntu 26.04's pre-authentication greeter uses this vendor schema.
+# org.gnome.desktop.background is not the GDM login-wallpaper control.
+[com/ubuntu/login-screen]
+background-picture-uri='file:///usr/share/backgrounds/localzet/executive-dusk.jpg'
+background-size='zoom'
+
+# The authenticated lock-screen BackgroundManager reads the screensaver URI.
 [org/gnome/desktop/screensaver]
 picture-uri='file:///usr/share/backgrounds/localzet/executive-dusk.jpg'
 picture-options='zoom'
@@ -143,11 +148,13 @@ grep -q '^Upstream copyright:' "$root/usr/share/localzet/gdm/NOTICE"
 gdm_resource="$root/usr/share/localzet/gdm/gnome-shell-theme.gresource"
 gdm_resource_sha="$(sha256sum "$gdm_resource" | awk '{print $1}')"
 gdm_trigger_log="$(chroot "$root" dpkg-trigger --no-await /usr/share/gnome-shell && chroot "$root" dpkg --triggers-only --pending 2>&1)"
-grep -Fq "PASS: GDM uses a Localzet-owned resource" <<< "$gdm_trigger_log"
+grep -Fq "PASS: GDM resource has a Localzet-owned lock-screen override" <<< "$gdm_trigger_log"
 test "$(sha256sum "$gdm_resource" | awk '{print $1}')" = "$gdm_resource_sha"
 test -f "$root/usr/share/doc/budgie-wallpapers-resolute/copyright"
 chroot "$root" dconf update
 test "$(chroot "$root" env DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get org.gnome.login-screen logo)" = "'/usr/share/localzet/brand/localzet-greeter.png'"
+test "$(chroot "$root" env DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get com.ubuntu.login-screen background-picture-uri)" = "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
+test "$(chroot "$root" env DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get com.ubuntu.login-screen background-size)" = "'zoom'"
 test "$(chroot "$root" env DCONF_PROFILE=user GSETTINGS_BACKEND=dconf gsettings get org.gnome.desktop.screensaver picture-uri)" = "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
 test "$(chroot "$root" env DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get org.gnome.desktop.background picture-uri)" = "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
 test "$(chroot "$root" env DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get org.gnome.desktop.screensaver picture-uri)" = "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"

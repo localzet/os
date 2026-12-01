@@ -2338,20 +2338,42 @@ def main():
             if "localzet" not in compact_ocr_alnum(gdm_ocr):
                 raise RuntimeError("Pre-authentication GDM greeter did not expose the Localzet test account: " +
                                    repr(gdm_ocr[:700]))
-            from PIL import Image
+            from PIL import Image, ImageFilter, ImageStat
+            background_regions = {
+                "top-left": (0.03, 0.12, 0.28, 0.34),
+                "top-right": (0.72, 0.12, 0.97, 0.34),
+                "bottom-left": (0.03, 0.66, 0.28, 0.84),
+                "bottom-right": (0.72, 0.66, 0.97, 0.84),
+            }
+            photographic_regions = []
+            wallpaper_metrics = {}
             with Image.open(gdm_screen) as greeter:
                 rgb = greeter.convert("RGB")
                 width, height = rgb.size
-                sample_points = [
-                    (int(width * x), int(height * y))
-                    for x, y in ((0.05, 0.12), (0.25, 0.12), (0.75, 0.12), (0.95, 0.12),
-                                 (0.05, 0.88), (0.25, 0.88), (0.75, 0.88), (0.95, 0.88))
-                ]
-                samples = [rgb.getpixel(point) for point in sample_points]
-            if len(set(samples)) < 5 or max(max(pixel) for pixel in samples) - min(min(pixel) for pixel in samples) < 24:
-                raise RuntimeError("Installed GDM greeter is still a flat fallback instead of the Aurora wallpaper: " +
-                                   repr(samples))
-            print("PASS: actual installed GDM greeter shows the Aurora wallpaper", samples, flush=True)
+                for name, (left, top, right, bottom) in background_regions.items():
+                    region = rgb.crop((
+                        round(width * left), round(height * top),
+                        round(width * right), round(height * bottom),
+                    )).resize((48, 48))
+                    stats = ImageStat.Stat(region)
+                    edge_mean = sum(ImageStat.Stat(
+                        region.filter(ImageFilter.FIND_EDGES)).mean) / 3
+                    unique_colors = len(region.getcolors(maxcolors=48 * 48) or [])
+                    metric = {
+                        "stddev_max": round(max(stats.stddev), 2),
+                        "edge_mean": round(edge_mean, 2),
+                        "unique_colors": unique_colors,
+                    }
+                    wallpaper_metrics[name] = metric
+                    if metric["stddev_max"] >= 8 and metric["edge_mean"] >= 8 and unique_colors >= 200:
+                        photographic_regions.append(name)
+            if len(photographic_regions) < 3:
+                raise RuntimeError(
+                    "Installed GDM greeter does not show the photographic Aurora wallpaper "
+                    "in at least three unobstructed background regions: " + repr(wallpaper_metrics)
+                )
+            print("PASS: actual installed GDM greeter shows photographic Aurora wallpaper",
+                  wallpaper_metrics, flush=True)
             print("PASS: captured the actual installed GDM greeter before authentication", flush=True)
             installed.key("ret")
             time.sleep(4)

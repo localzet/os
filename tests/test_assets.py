@@ -125,8 +125,16 @@ class AssetsTests(unittest.TestCase):
         self.assertIn("dpkg --triggers-only --pending", rootfs)
         self.assertIn("Upstream package:", rootfs)
         self.assertIn("Upstream copyright:", rootfs)
-        self.assertIn("actual installed GDM greeter shows the Aurora wallpaper", smoke)
-        self.assertIn("flat fallback", smoke)
+        self.assertIn("[com/ubuntu/login-screen]", rootfs)
+        self.assertIn("background-picture-uri='file:///usr/share/backgrounds/localzet/executive-dusk.jpg'", rootfs)
+        self.assertIn("background-size='zoom'", rootfs)
+        self.assertIn("gsettings get com.ubuntu.login-screen background-picture-uri", rootfs)
+        self.assertIn("gsettings get com.ubuntu.login-screen background-size", rootfs)
+        self.assertIn("PASS: GDM resource has a Localzet-owned lock-screen override", rootfs)
+        self.assertIn("ImageFilter.FIND_EDGES", smoke)
+        self.assertIn("photographic_regions", smoke)
+        self.assertIn("actual installed GDM greeter shows photographic Aurora wallpaper", smoke)
+        self.assertIn("at least three unobstructed background regions", smoke)
 
     def test_app_center_uses_professional_appearance(self):
         source = (ROOT / "src/localzet/app_center.py").read_text()

@@ -9,29 +9,34 @@ GDM uses the documented `org.gnome.login-screen.logo` key in a dedicated
 dconf database ahead of distribution defaults. The build checks the effective
 key. It does not alter authentication or disable password requirements.
 
-The greeter wallpaper is not reliably controlled by
-`org.gnome.desktop.background`. Ubuntu 26.04 selects the active greeter
-stylesheet through the `gdm-theme.gresource` update-alternatives group. The
-build extracts that exact signed Ubuntu resource, patches only the
-`#lockDialogGroup` background rule, compiles a separate resource under
-`/usr/share/localzet/gdm`, and selects it through the same alternatives
-group. It never overwrites Yaru or GNOME package-owned theme files. A dpkg
-path trigger rebuilds the Localzet resource from the current vendor resource
+The pre-authentication Ubuntu 26.04 GDM greeter uses the Ubuntu-owned
+`com.ubuntu.login-screen` schema, not `org.gnome.desktop.background`.
+The Localzet GDM dconf database sets `background-picture-uri` to the
+packaged Aurora photograph and `background-size` to `zoom`; the build
+reads both values back through the active `gdm` profile. The installed-image
+QEMU gate captures the actual unauthenticated greeter and measures photographic
+texture in four unobstructed background regions. A flat color or gradient
+fallback cannot pass by merely varying the top bar or login controls.
+
+The separate `gdm-theme.gresource` derivative patches only the GNOME
+`#lockDialogGroup` lock-screen backdrop. It is built from the active signed
+Ubuntu resource, compiled under `/usr/share/localzet/gdm`, and selected
+through the existing update-alternatives group without overwriting Yaru or
+GNOME package-owned files. A dpkg path trigger rebuilds the Localzet derivative
 after GNOME Shell theme updates; if refresh fails, the Localzet alternative is
-removed and the upstream theme is restored. The generated
+removed and the upstream resource is restored. The generated
 `/usr/share/localzet/gdm/NOTICE` records the source package/version, source
 resource path, both SHA-256 values and the upstream copyright-file path; the
 desktop package copyright notice points to it. The small Ubuntu-signed
 `libglib2.0-dev-bin` utility is retained for that update-safe rebuild.
 
-GNOME's authenticated unlock-dialog background is a separate
+GNOME's authenticated lock-screen background is a separate
 `org.gnome.desktop.screensaver picture-uri`. The installed rootfs sets it in
 both the user and dedicated `gdm` dconf profiles, pointing to the same
-packaged Aurora wallpaper. It verifies the effective values after
+packaged Aurora photograph, and verifies the effective values after
 `dconf update`. The CSS extension only styles the native clock and
-notifications. It is not used to theme the pre-authentication greeter.
-The installed-image smoke captures GDM before authentication and rejects a
-flat-color fallback; the real screenshot remains acceptance evidence.
+notifications. The installed-image smoke keeps the greeter and lock-screen
+screenshots distinct; both remain acceptance evidence.
 
 The OS exposes `LOGO=localzet-logo` and packages the original logo in hicolor.
 GNOME Control Center 50 upstream reads LOGO **only if** distributor-logo
