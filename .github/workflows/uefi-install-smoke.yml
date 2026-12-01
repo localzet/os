@@ -21,7 +21,7 @@ concurrency:
 jobs:
   install:
     # The unified candidate pipeline owns the single exact ISO run for this PR.
-    if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'fix/aurora-candidate-visual-acceptance' && github.base_ref == 'integration/aurora-professional-candidate') }}
+    if: ${{ github.ref == 'refs/heads/integration/aurora-professional-candidate' && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:

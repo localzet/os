@@ -52,8 +52,8 @@ def capture_screen(monitor: Path, output: Path) -> None:
 
 
 
-def ppm_info(path: Path) -> dict[str, int]:
-    """Parse a bounded binary P6 PPM and count sampled distinct RGB colors."""
+def read_ppm(path: Path) -> tuple[int, int, bytes]:
+    """Parse a bounded binary P6 PPM and return its exact RGB payload."""
     with path.open("rb") as stream:
         def token() -> bytes:
             while True:
@@ -92,7 +92,13 @@ def ppm_info(path: Path) -> dict[str, int]:
     expected = width * height * 3
     if len(pixels) != expected:
         raise ValueError("PPM pixel payload length mismatch")
-    colors = len({pixels[offset:offset + 3] for offset in range(0, expected, 12)})
+    return width, height, pixels
+
+
+def ppm_info(path: Path) -> dict[str, int]:
+    """Count sampled distinct RGB colors in a bounded binary P6 PPM."""
+    width, height, pixels = read_ppm(path)
+    colors = len({pixels[offset:offset + 3] for offset in range(0, len(pixels), 12)})
     return {"width": width, "height": height, "sampled_unique_colors": colors}
 
 
@@ -140,6 +146,38 @@ def validate_grub_screenshot(path: Path) -> dict[str, float | int]:
     return metrics
 
 
+def validate_plymouth_screenshot(path: Path) -> dict[str, float | int]:
+    """Require the actual Aurora Plymouth frame, not GRUB, black or desktop output."""
+    if not path.is_file() or path.is_symlink() or path.stat().st_size < 4096:
+        raise RuntimeError("Plymouth screenshot is missing or unexpectedly small")
+    try:
+        width, height, pixels = read_ppm(path)
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"Cannot decode Plymouth screenshot: {exc}") from exc
+    if width < 640 or height < 480:
+        raise RuntimeError(f"Plymouth screenshot resolution is too small: {width}x{height}")
+    total = width * height
+    violet = white = orange = 0
+    for offset in range(0, len(pixels), 3):
+        r, g, b = pixels[offset], pixels[offset + 1], pixels[offset + 2]
+        violet += r <= 65 and g <= 45 and b <= 100 and b > r
+        white += r >= 190 and g >= 190 and b >= 190
+        orange += r >= 160 and 45 <= g <= 170 and b <= 90 and r > g * 1.35
+    colors = len({pixels[offset:offset + 3] for offset in range(0, len(pixels), 12)})
+    metrics = {
+        "width": width,
+        "height": height,
+        "aurora_violet_ratio": round(violet / total, 4),
+        "white_logo_pixels": white,
+        "orange_brand_pixels": orange,
+        "sampled_unique_colors": colors,
+    }
+    print("Aurora Plymouth visual evidence:", metrics, flush=True)
+    if violet / total < 0.60 or white < 40 or colors < 32:
+        raise RuntimeError("Aurora Plymouth splash was not visibly rendered")
+    return metrics
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("iso", type=Path)
@@ -157,6 +195,8 @@ def main():
     parser.add_argument("--grub-screenshot", type=Path,
                         help="Require and save the actual GRUB menu before the guest boots")
     parser.add_argument("--grub-capture-delay", type=float, default=2.5)
+    parser.add_argument("--plymouth-screenshot", type=Path,
+                        help="Capture and validate the actual Aurora splash before GDM takes over")
     args = parser.parse_args()
     if (not args.marker.strip() or args.timeout <= 0 or args.screen_min_colors <= 0
             or not math.isfinite(args.grub_capture_delay) or args.grub_capture_delay < 0):
@@ -170,6 +210,12 @@ def main():
         p and p.is_file() for p in (args.ovmf_code, args.ovmf_vars)
     ):
         parser.error("UEFI requires matching OVMF code and vars images")
+    if args.plymouth_screenshot is not None and args.plymouth_screenshot.resolve() in {
+        args.log.resolve(),
+        args.iso.resolve(),
+        args.grub_screenshot.resolve() if args.grub_screenshot else Path("/__no_grub_screenshot__"),
+    }:
+        parser.error("Plymouth screenshot must use a distinct output path")
     args.log.parent.mkdir(parents=True, exist_ok=True)
     marker = args.marker.encode()
     with tempfile.TemporaryDirectory(prefix="localzet-qemu-") as tmp:
@@ -188,6 +234,10 @@ def main():
                "-qmp", f"unix:{monitor},server=on,wait=off",
                "-no-reboot", "-boot", "order=d", "-cdrom",
                str(args.iso.resolve()), "-serial", f"file:{serial}"]
+        if args.plymouth_screenshot is not None:
+            probe = Path(tmp) / "plymouth-probe"
+            probe.write_text("localzet-plymouth-probe", encoding="ascii")
+            cmd += ["-fw_cfg", f"name=opt/localzet/plymouth-probe,file={probe}"]
         if args.firmware == "uefi":
             vars_copy = Path(tmp) / "vars.fd"
             shutil.copyfile(args.ovmf_vars, vars_copy)
@@ -216,6 +266,20 @@ def main():
                             time.sleep(0.25)
                     else:
                         raise RuntimeError(f"Unable to capture the graphical GRUB menu: {last_error}")
+                if args.plymouth_screenshot is not None:
+                    args.plymouth_screenshot.parent.mkdir(parents=True, exist_ok=True)
+                    plymouth_marker = b"LOCALZET_PLYMOUTH_READY"
+                    plymouth_deadline = time.monotonic() + min(args.timeout, 90)
+                    while time.monotonic() < plymouth_deadline:
+                        if serial.exists() and plymouth_marker in serial.read_bytes().splitlines():
+                            capture_screen(monitor, args.plymouth_screenshot)
+                            validate_plymouth_screenshot(args.plymouth_screenshot)
+                            break
+                        if proc.poll() is not None:
+                            raise RuntimeError("QEMU exited before the Aurora Plymouth splash could be captured")
+                        time.sleep(0.1)
+                    else:
+                        raise RuntimeError("Aurora Plymouth handoff marker was not observed")
                 deadline = time.monotonic() + args.timeout
                 while time.monotonic() < deadline:
                     if serial.exists() and marker in serial.read_bytes().splitlines():

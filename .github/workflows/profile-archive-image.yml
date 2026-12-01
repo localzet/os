@@ -13,6 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   standard:
+    if: ${{ github.ref == 'refs/heads/integration/aurora-professional-candidate' && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 75
     steps:

@@ -390,6 +390,43 @@ class Guest:
                     )
                 print("PASS: OCR confirms the actual populated GNOME Files drawable", flush=True)
                 self._files_drawable_captured = True
+            if b"LOCALZET_CANDIDATE_ABOUT_CAPTURE_READY" in lines and not getattr(self, "_about_qmp_captured", False):
+                self.wake_display()
+                time.sleep(2)
+                self.capture("about")
+                path = self.screen.with_name(f"{self.screen.stem}-about.ppm")
+                metrics = evidence_module().visual_metrics(path)
+                print("Installed About page visual evidence:", metrics, flush=True)
+                if not evidence_module().meaningful(metrics):
+                    raise RuntimeError("Installed Control Center About page is blank or visually insufficient")
+                about_ocr = subprocess.run(
+                    ["tesseract", str(path), "stdout", "-l", "eng"],
+                    check=True, capture_output=True, text=True, timeout=30,
+                ).stdout.casefold()
+                if "localzet" not in compact_ocr_alnum(about_ocr):
+                    raise RuntimeError("Installed About page does not identify Localzet OS: " + repr(about_ocr[:700]))
+                if not any(token in about_ocr for token in ("version", "gnome", "memory")):
+                    raise RuntimeError("Installed About page is missing system details: " + repr(about_ocr[:700]))
+                print("PASS: actual installed Control Center About page identifies Localzet OS", flush=True)
+                self._about_qmp_captured = True
+            if b"LOCALZET_CANDIDATE_APPEARANCE_CAPTURE_READY" in lines and not getattr(self, "_appearance_qmp_captured", False):
+                self.wake_display()
+                time.sleep(2)
+                self.capture("appearance")
+                path = self.screen.with_name(f"{self.screen.stem}-appearance.ppm")
+                metrics = evidence_module().visual_metrics(path)
+                print("Installed Appearance settings visual evidence:", metrics, flush=True)
+                if not evidence_module().meaningful(metrics):
+                    raise RuntimeError("Installed Appearance settings page is blank or visually insufficient")
+                appearance_ocr = subprocess.run(
+                    ["tesseract", str(path), "stdout", "-l", "eng"],
+                    check=True, capture_output=True, text=True, timeout=30,
+                ).stdout.casefold()
+                if "appearance" not in appearance_ocr or "dark" not in appearance_ocr:
+                    raise RuntimeError("Installed Appearance page does not show the dark-style controls: " +
+                                       repr(appearance_ocr[:700]))
+                print("PASS: actual installed Appearance settings page shows dark-style controls", flush=True)
+                self._appearance_qmp_captured = True
             if b"LOCALZET_CANDIDATE_CONTAINERS_CAPTURE_READY" in lines and not getattr(self, "_containers_qmp_captured", False):
                 # Earlier first-session probes can leave the GNOME Shell
                 # application launcher above the newly activated window. Close
@@ -1791,8 +1828,29 @@ done
 test -s /usr/share/doc/localzet-desktop/control-center.BUILD-COMMIT
 test -s /usr/share/localzet/brand/localzet-about.svg
 test -s /usr/share/localzet/brand/localzet-about-dark.svg
-launch_app gnome-control-center /usr/bin/gnome-control-center
-printf '\nPASS: installed branded Control Center package launched\n'
+launch_app_args() {
+    local unit="$1"
+    shift
+    runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+        systemd-run --user --collect --unit="localzet-candidate-$unit" "$@"
+    for attempt in $(seq 1 30); do
+        pgrep -u localzet-test -x gnome-control-center >/dev/null && return 0
+        sleep 1
+    done
+    echo "Control Center page did not launch: $unit" >&2
+    return 1
+}
+launch_app_args about /usr/bin/gnome-control-center info
+sleep 5
+printf 'LOCALZET_CANDIDATE_ABOUT_CAPTURE_READY\n'
+sleep 8
+launch_app_args appearance /usr/bin/gnome-control-center appearance
+sleep 5
+printf 'LOCALZET_CANDIDATE_APPEARANCE_CAPTURE_READY\n'
+sleep 8
+runuser -u localzet-test -- pkill -x gnome-control-center || true
+printf '\nPASS: installed branded Control Center About and Appearance pages launched\n'
 """
         if native_files:
             check += r"""
@@ -2161,6 +2219,16 @@ def main():
             # Installed image has no test service or automatic login.
             # Drive the actual GDM greeter using the ephemeral account.
             time.sleep(45 if installed.accel == "kvm" else 120)
+            installed.visual_capture("gdm-greeter", wake=True)
+            gdm_screen = installed.screen.with_name(f"{installed.screen.stem}-gdm-greeter.ppm")
+            gdm_ocr = subprocess.run(
+                ["tesseract", str(gdm_screen), "stdout", "-l", "eng"],
+                check=True, capture_output=True, text=True, timeout=30,
+            ).stdout
+            if "localzet" not in compact_ocr_alnum(gdm_ocr):
+                raise RuntimeError("Pre-authentication GDM greeter did not expose the Localzet test account: " +
+                                   repr(gdm_ocr[:700]))
+            print("PASS: captured the actual installed GDM greeter before authentication", flush=True)
             installed.key("ret")
             time.sleep(4)
             installed.text(password)
@@ -2169,6 +2237,9 @@ def main():
             # Authenticate the installed system via GDM, then switch to the
             # real TTY before launching applications. No GUI key queue.
             installed.capture("desktop-before-console")
+            desktop_screen = installed.screen.with_name(f"{installed.screen.stem}-desktop-before-console.ppm")
+            if gdm_screen.read_bytes() == desktop_screen.read_bytes():
+                raise RuntimeError("GDM greeter screenshot is identical to the authenticated desktop")
             installed.key("esc")
             installed.key("ctrl-alt-f3")
             time.sleep(20 if installed.accel == "kvm" else 45)

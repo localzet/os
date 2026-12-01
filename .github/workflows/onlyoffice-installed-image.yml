@@ -12,11 +12,6 @@ on:
           - isolated-x11
         default: native
         required: true
-  push:
-    branches:
-      - fix/onlyoffice-virtio-gpu-kvm
-      - integration/aurora-professional-candidate
-      - design/aurora-glass-installed-acceptance # temporary diagnostic trigger; not for release
   pull_request:
     branches:
       - integration/aurora-professional-candidate
@@ -40,6 +35,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   candidate:
+    if: ${{ github.ref == 'refs/heads/integration/aurora-professional-candidate' && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     env:

@@ -146,6 +146,7 @@ install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-live-ready.service" "
 # In slow Live sessions Plymouth can still own the initial VT when GDM's
 # delayed splash quit fires. Complete the splash handoff before GDM starts.
 install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-live-plymouth-handoff.service" "$root/usr/lib/systemd/system/localzet-live-plymouth-handoff.service"
+install -D -m 0755 "$LOCALZET_REPO/packaging/live/localzet-live-plymouth-handoff" "$root/usr/lib/localzet/live-plymouth-handoff"
 install -D -m 0644 "$LOCALZET_REPO/packaging/live/gdm-live-handoff.conf" "$root/etc/systemd/system/gdm.service.d/90-localzet-live-handoff.conf"
 systemctl --root="$root" enable localzet-live-ready.service NetworkManager.service
 systemctl --root="$root" set-default graphical.target
