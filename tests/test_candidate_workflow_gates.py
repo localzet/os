@@ -49,6 +49,19 @@ class CandidateWorkflowGateTests(unittest.TestCase):
                 self.assertIn("  workflow_dispatch:", (ROOT / path).read_text(encoding="utf-8"))
                 self.assertEqual(job_condition(path, job), MANUAL_ONLY)
 
+    def test_redistribution_review_packet_is_evidence_only(self):
+        workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text(encoding="utf-8")
+        self.assertIn("scripts/ci/export-redistribution-review.py", workflow)
+        distributable = workflow.split(
+            "name: Upload distributable Complete RC image", 1
+        )[1].split("name: Upload non-distributable Complete RC evidence", 1)[0]
+        non_distributable = workflow.split(
+            "name: Upload non-distributable Complete RC evidence", 1
+        )[1]
+        self.assertNotIn("redistribution-review-packet.zip", distributable)
+        self.assertIn("redistribution-review-packet.zip", non_distributable)
+        self.assertIn("redistribution-review-summary.json", non_distributable)
+
     def test_network_and_telegram_iso_diagnostics_are_manual_or_called_on_candidate(self):
         for path, job in (
             (".github/workflows/network-preloaded.yml", "installed"),
