@@ -53,12 +53,13 @@ def state():
 
 
 def select_fixture():
-    app.search.set_text("localzet-rootless-ci")
-    app.render()
-    index = next(i for i in range(app.store.get_n_items())
-                 if app.store.get_item(i).item.id == cid)
-    app.selection.set_selected(index)
-    assert app.selected().id == cid
+    # Keep Gtk.SearchEntry empty throughout the smoke. Its debounced
+    # search-changed callback can otherwise rebuild the model after selection
+    # and silently discard the row before the next button action.
+    assert app.search.get_text() == "", app.search.get_text()
+    assert app.store.get_n_items() == 1, app.store.get_n_items()
+    app.selection.set_selected(0)
+    assert app.selected() is not None and app.selected().id == cid
 
 
 def capture(label):
@@ -306,15 +307,21 @@ def advance():
             assert not app.last_error and state() == "running"
             select_fixture()
             assert app.stop_button.get_sensitive()
+            assert app.metrics_button.get_sensitive()
             capture("rootless-running")
             app.metrics_button.emit("clicked")
+            assert app.busy and app.detail_id == cid, "Metrics action did not start for the selected container"
         elif phase == 6:
+            assert app.detail_id == cid, "Metrics response lost its selected-container identity"
             buffer = app.detail_text.get_buffer()
             metrics = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True)
             assert all(label in metrics for label in ("CPU:", "Память:", "Сеть:", "Диск:", "Процессы:")), metrics
             capture("rootless-metrics")
+            assert app.logs_button.get_sensitive()
             app.logs_button.emit("clicked")
+            assert app.busy and app.detail_id == cid, "Logs action did not start for the selected container"
         elif phase == 7:
+            assert app.detail_id == cid, "Logs response lost its selected-container identity"
             buffer = app.detail_text.get_buffer()
             logs = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True)
             assert log_marker in logs, logs
@@ -326,8 +333,14 @@ def advance():
                 return GLib.SOURCE_CONTINUE
         elif phase == 9:
             assert not app.last_error and state() == "exited"
+            app.clear_detail()
             select_fixture()
+            buffer = app.detail_text.get_buffer()
+            overview = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True)
+            assert "Снимок не запрошен." in overview and "Метрики" in overview and "Логи" in overview, overview
+            capture("rootless-container-overview")
             capture("rootless-stopped")
+            print("PASS: selected container explains on-demand metrics/logs without background polling", flush=True)
             print("PASS: rootless GTK cancel, confirmed start/stop, real metrics and logs", flush=True)
             app.navigate("compose")
         elif phase == 10:
