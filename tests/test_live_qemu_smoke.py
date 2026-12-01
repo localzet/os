@@ -30,6 +30,16 @@ class VisibleDesktopProbeTests(unittest.TestCase):
             self.write_ppm(path, 64, 64, bytes(pixels))
             self.assertGreater(MODULE.ppm_info(path)["sampled_unique_colors"], 1000)
 
+    def test_acceleration_selection_is_explicit_and_deterministic(self):
+        self.assertEqual(MODULE.choose_accel("auto", True), "kvm")
+        self.assertEqual(MODULE.choose_accel("auto", False), "tcg")
+        self.assertEqual(MODULE.choose_accel("tcg", True), "tcg")
+        self.assertEqual(MODULE.choose_accel("kvm", True), "kvm")
+        with self.assertRaisesRegex(ValueError, "KVM requested but unavailable"):
+            MODULE.choose_accel("kvm", False)
+        with self.assertRaisesRegex(ValueError, "acceleration must be"):
+            MODULE.choose_accel("invalid", True)
+
     def test_rejects_truncated_ppm(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "bad.ppm"

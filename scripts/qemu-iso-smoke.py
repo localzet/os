@@ -12,6 +12,15 @@ import tempfile
 import time
 
 
+def choose_accel(requested: str, kvm_available: bool) -> str:
+    """Choose deterministic QEMU acceleration without silently ignoring a request."""
+    if requested not in ("auto", "kvm", "tcg"):
+        raise ValueError("acceleration must be auto, kvm or tcg")
+    if requested == "kvm" and not kvm_available:
+        raise ValueError("KVM requested but unavailable")
+    return ("kvm" if kvm_available else "tcg") if requested == "auto" else requested
+
+
 def capture_screen(monitor: Path, output: Path) -> None:
     """Best-effort screenshot; never changes the readiness result."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
@@ -90,7 +99,9 @@ def main():
     parser.add_argument("--ovmf-vars", type=Path)
     parser.add_argument("--marker", required=True,
                         help="Exact guest serial marker emitted after readiness checks")
-    parser.add_argument("--timeout", type=int, default=300)
+    parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--accel", choices=("auto", "kvm", "tcg"), default="auto",
+                        help="Use KVM when available, or explicitly exercise TCG")
     parser.add_argument("--screen-min-colors", type=int, default=1000,
                         help="Minimum sampled colors required to reject a Plymouth-only frame")
     parser.add_argument("--log", type=Path, required=True)
@@ -112,10 +123,14 @@ def main():
         serial = Path(tmp) / "serial.log"
         monitor = Path(tmp) / "qmp.sock"
         screen = Path(tmp) / "screen.ppm"
-        accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
+        kvm_available = os.access("/dev/kvm", os.R_OK | os.W_OK)
+        try:
+            accel = choose_accel(args.accel, kvm_available)
+        except ValueError as exc:
+            parser.error(str(exc))
         cpu = "host" if accel == "kvm" else "max"
         cmd = [qemu, "-machine", "q35", "-accel", accel, "-cpu", cpu,
-               "-m", "4096", "-smp", "2", "-nic", "none",
+               "-m", "6144", "-smp", "4", "-nic", "none",
                "-vga", "virtio", "-display", "none", "-monitor", "none",
                "-qmp", f"unix:{monitor},server=on,wait=off",
                "-no-reboot", "-boot", "order=d", "-cdrom",
@@ -125,7 +140,7 @@ def main():
             shutil.copyfile(args.ovmf_vars, vars_copy)
             cmd += ["-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf_code.resolve()}",
                     "-drive", f"if=pflash,format=raw,file={vars_copy}"]
-        print(f"QEMU firmware={args.firmware} accel={accel} cpu={cpu}", flush=True)
+        print(f"QEMU firmware={args.firmware} accel={accel} cpu={cpu} memory=6144MiB vcpus=4", flush=True)
         with tempfile.TemporaryFile() as errors:
             proc = subprocess.Popen(cmd, stdout=errors, stderr=errors)
             found = False
