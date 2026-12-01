@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from localzet.installer.interactive import (
-    confirmation_for, eligible_plan, live_source_disk, validate_request
+    confirmation_for, eligible_plan, live_source_disk, qemu_installer_enabled, validate_request
 )
 from localzet.installer.preflight import read_lsblk
 from localzet.installer.target import identity
