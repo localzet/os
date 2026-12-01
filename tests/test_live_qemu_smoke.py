@@ -45,6 +45,7 @@ class QemuVisibleDesktopTests(unittest.TestCase):
         self.assertIn("modprobe qemu_fw_cfg", helper)
         self.assertIn("ExecStart=/usr/lib/localzet/live-plymouth-handoff", unit)
         self.assertIn('install -D -m 0755 "$LOCALZET_REPO/packaging/live/localzet-live-plymouth-handoff"', customize)
+        subprocess.run(["bash", "-n", str(ROOT / "packaging/live/localzet-live-plymouth-handoff")], check=True)
 
     def test_candidate_captures_plymouth_in_both_firmware_modes(self):
         workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text()
