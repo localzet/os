@@ -34,6 +34,7 @@ def create_application():
                              flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
             self.plan = None
             self.plans = []
+            self.qemu_engineering = qemu_installer_enabled()
             self._setting_disk_model = False
             self.running = False
             self.window = None
