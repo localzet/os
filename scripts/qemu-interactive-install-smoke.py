@@ -760,7 +760,9 @@ printf '\\nLOCALZET_CANDIDATE_FOREIGN_REFUSED\\n'
 """
 
 
-def installed_script(archive_profile=None, containers=False, office=False, executive_review=False, native_files=False, office_render_mode="default", branded_control_center=False, windows_matrix=False, telegram=False, network_preload=False):
+def installed_script(archive_profile=None, containers=False, office=False, executive_review=False, native_files=False, office_render_mode="default", branded_control_center=False, windows_matrix=False, telegram=False, network_preload=False, windows_prefix_archive=False):
+    if windows_prefix_archive and not windows_matrix:
+        raise ValueError("Wine prefix archive acceptance requires the installed x86/MSI matrix")
     if office_render_mode not in ("default", "software-disable-gpu", "fresh-profile", "isolated-x11"):
         raise ValueError("Invalid Office render mode")
     if office_render_mode != "default" and not (office and executive_review):
@@ -1043,11 +1045,84 @@ printf 'Localzet original MSI fixture\n' | cmp - "$found"
 test -z "$(find "$original/drive_c" -type f -path "*/LocalzetFixture/payload.txt")"
 printf 'PASS: installed Wine x86 and original MSI verified in distinct prefixes\n'
 """
+
+        if windows_prefix_archive:
+            matrix_run += r"""
+export WINEPREFIX="$data/localzet/windows/prefixes/ci-smoke"
+"$WINESERVER" -w
+PYTHONPATH=/opt/localzet-os/src python3 - <<'PY'
+import hashlib
+import json
+import os
+from pathlib import Path
+import tarfile
+
+from localzet.windows_prefix_archive import backup_prefix, prefix_exists, restore_prefix
+
+def digest(path):
+    value = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            value.update(chunk)
+    return value.hexdigest()
+
+data_home = Path(os.environ["XDG_DATA_HOME"])
+source = data_home / "localzet/windows/prefixes/ci-smoke"
+assert source.is_dir()
+assert (source / "system.reg").is_file() and (source / "user.reg").is_file()
+assert os.readlink(source / "dosdevices/c:") == "../drive_c"
+assert os.readlink(source / "dosdevices/z:") == "/"
+
+backup_dir = data_home / "localzet/windows/backups"
+backup_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+archive = backup_dir / "ci-smoke.tar.gz"
+saved = backup_prefix(data_home, "ci-smoke", archive)
+assert archive.is_file() and archive.stat().st_size > 0
+with tarfile.open(archive, "r:gz") as bundle:
+    manifest = json.load(bundle.extractfile("manifest.json"))
+assert manifest["schema"] == 2
+assert saved["entries"] == len(manifest["entries"])
+files = [entry for entry in manifest["entries"] if entry["type"] == "file"]
+assert files, "Wine prefix backup contains no regular files"
+
+restored = restore_prefix(data_home, archive, "ci-smoke-restored")
+target = Path(restored["path"])
+assert prefix_exists(data_home, "ci-smoke-restored")
+for entry in files:
+    path = target / entry["path"]
+    assert path.is_file(), entry["path"]
+    assert digest(path) == entry["sha256"], entry["path"]
+assert os.readlink(target / "dosdevices/c:") == "../drive_c"
+assert os.readlink(target / "dosdevices/z:") == "/"
+
+archive_hash = digest(archive)
+try:
+    backup_prefix(data_home, "ci-smoke", archive)
+except FileExistsError:
+    pass
+else:
+    raise AssertionError("Wine prefix backup overwrote an existing archive")
+assert digest(archive) == archive_hash
+
+user_reg = target / "user.reg"
+user_reg_hash = digest(user_reg)
+try:
+    restore_prefix(data_home, archive, "ci-smoke-restored")
+except FileExistsError:
+    pass
+else:
+    raise AssertionError("Wine prefix restore overwrote an existing profile")
+assert digest(user_reg) == user_reg_hash
+
+print("PASS: installed Wine prefix backup/restore with per-file SHA-256 and no-overwrite")
+print("LOCALZET_CANDIDATE_WINDOWS_PREFIX_ARCHIVE_READY")
+PY
+"""
         run_marker = 'test -s "$WINEPREFIX/system.reg"\nUSERTEST'
         assert script.count(run_marker) == 1
         script = script.replace(run_marker, 'test -s "$WINEPREFIX/system.reg"\n' + matrix_run + "USERTEST")
         script = script.replace("/usr/bin/timeout 300 /bin/bash /run/localzet-candidate-check/run-wine.sh",
-                                "/usr/bin/timeout 840 /bin/bash /run/localzet-candidate-check/run-wine.sh")
+                                "/usr/bin/timeout " + (1020 if windows_prefix_archive else 840) + " /bin/bash /run/localzet-candidate-check/run-wine.sh")
     if archive_profile:
         check = r"""
 PYTHONPATH=/opt/localzet-os/src python3 - <<'PY'
@@ -2056,6 +2131,8 @@ def main():
     parser.add_argument("--expect-executive-review", action="store_true")
     parser.add_argument("--expect-native-files", action="store_true")
     parser.add_argument("--expect-branded-control-center", action="store_true")
+    parser.add_argument("--expect-windows-prefix-archive", action="store_true",
+                        help="Back up and restore the installed Wine prefix with per-file checksums and no-overwrite checks")
     parser.add_argument("--expect-foreign-disk", action="store_true", help="Verify privileged refusal with a second GPT disk, then install with that disk disconnected")
     parser.add_argument("--office-render-mode", choices=("default", "software-disable-gpu", "fresh-profile", "isolated-x11"), default="default",
                         help="Non-default modes are explicit diagnostics, not release acceptance.")
@@ -2064,6 +2141,8 @@ def main():
         parser.error("Office candidate requires Standard or Complete archive profile")
     if args.expect_containers and args.expect_archive_profile != "complete":
         parser.error("Containers candidate requires complete archive profile")
+    if args.expect_windows_prefix_archive and (args.fixture32 is None or args.msi_fixture is None):
+        parser.error("Wine prefix archive acceptance requires both x86 EXE and MSI fixtures")
     for name in ("iso", "ovmf_code", "ovmf_vars"):
         path = getattr(args, name).resolve(strict=True)
         if not path.is_file():
@@ -2154,7 +2233,7 @@ def main():
             live.wait(INSTALL, 1200)
         finally:
             live.close()
-        script.write_text(installed_script(args.expect_archive_profile, args.expect_containers, args.expect_office, args.expect_executive_review, args.expect_native_files, args.office_render_mode, args.expect_branded_control_center, args.fixture32 is not None, args.expect_preloaded_telegram, args.expect_network_preload))
+        script.write_text(installed_script(args.expect_archive_profile, args.expect_containers, args.expect_office, args.expect_executive_review, args.expect_native_files, args.office_render_mode, args.expect_branded_control_center, args.fixture32 is not None, args.expect_preloaded_telegram, args.expect_network_preload, args.expect_windows_prefix_archive))
         installed = Guest(args, directory, disk, script, "candidate-installed", False)
         try:
             installed.connect()
@@ -2234,7 +2313,9 @@ def main():
                         raise RuntimeError("Containers screenshot is the ONLYOFFICE window; refusing mislabeled evidence")
                     if args.expect_native_files and containers_screen.read_bytes() == files_screen.read_bytes():
                         raise RuntimeError("Containers screenshot is the GNOME Files window; refusing mislabeled evidence")
-            installed.wait(WINE_READY, 900 if args.fixture32 is not None else 360)
+            installed.wait(WINE_READY, 1100 if args.expect_windows_prefix_archive else 900 if args.fixture32 is not None else 360)
+            if args.expect_windows_prefix_archive:
+                installed.wait(b"LOCALZET_CANDIDATE_WINDOWS_PREFIX_ARCHIVE_READY", 30)
             if args.expect_executive_review:
                 installed.wait(GLASS_READY, 60)
                 installed.wait(GLASS_HIGH_CONTRAST_READY, 45)
