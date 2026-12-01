@@ -98,19 +98,29 @@ class AssetsTests(unittest.TestCase):
                 'rgba(16, 35, 61, 0.88)',
                 'rgba(87, 153, 245, 0.20)',
                 'rgba(87, 153, 245, 0.34)',
+                'rgba(87, 153, 245, 0.82)',
+                '#5799f5',
+                'rgba(87, 153, 245, 0.72)',
             ),
             'purple': (
                 'rgba(47, 26, 62, 0.91)',
                 'rgba(187, 132, 232, 0.20)',
                 'rgba(187, 132, 232, 0.34)',
+                'rgba(187, 132, 232, 0.82)',
+                '#bb84e8',
+                'rgba(187, 132, 232, 0.72)',
             ),
             'black': (
                 'rgba(19, 19, 24, 0.94)',
                 'rgba(180, 118, 237, 0.17)',
                 'rgba(180, 118, 237, 0.30)',
+                'rgba(180, 118, 237, 0.82)',
+                '#b476ed',
+                'rgba(180, 118, 237, 0.72)',
             ),
         }
-        for theme, (surface, hover, checked) in palettes.items():
+        for theme, palette in palettes.items():
+            surface, hover, checked, focus_ring, accent, separator_color = palette
             root = f'.localzet-theme-{theme} .quick-settings'
             normal_toggle = f'{root} .quick-toggle'
             menu_toggle = f'{root} .quick-toggle-has-menu .quick-toggle-menu-button'
@@ -128,6 +138,14 @@ class AssetsTests(unittest.TestCase):
                     for selector in state_selectors:
                         self.assertIn(selector, rules)
                         self.assertIn(hover, rules[selector])
+                for selector in (
+                    f'{normal_toggle}:focus',
+                    f'{menu_toggle}:focus',
+                ):
+                    self.assertIn(
+                        f'box-shadow: inset 0 0 0 2px {focus_ring} !important',
+                        rules[selector],
+                    )
                 for selector in (checked_toggle, checked_menu_toggle):
                     self.assertIn(selector, rules)
                     self.assertIn(checked, rules[selector])
@@ -135,6 +153,21 @@ class AssetsTests(unittest.TestCase):
                     stylesheet.index(checked_toggle),
                     stylesheet.index(f'{normal_toggle}:focus'),
                 )
+                slider = f'{root} .quick-slider .slider'
+                slider_focus = f'{root} .quick-slider .slider-bin:focus'
+                self.assertIn(slider, rules)
+                self.assertIn(f'-barlevel-active-background-color: {accent}', rules[slider])
+                self.assertIn(slider_focus, rules)
+                self.assertIn(
+                    f'box-shadow: inset 0 0 0 2px {focus_ring} !important',
+                    rules[slider_focus],
+                )
+                separator = (
+                    f'{root} .quick-toggle-has-menu:checked '
+                    '.quick-toggle-separator'
+                )
+                self.assertIn(separator, rules)
+                self.assertIn(separator_color, rules[separator])
 
     def test_quick_settings_submenus_follow_aurora_palettes(self):
         stylesheet = (ROOT / 'extensions/localzet-shell@localzet.com/stylesheet.css').read_text()
@@ -145,21 +178,25 @@ class AssetsTests(unittest.TestCase):
                 'rgba(143, 176, 236, 0.43)',
                 'rgba(87, 153, 245, 0.20)',
                 'rgba(239, 246, 255, 0.55)',
+                'rgba(87, 153, 245, 0.82)',
             ),
             'purple': (
                 'rgba(47, 26, 62, 0.96)',
                 'rgba(195, 145, 223, 0.44)',
                 'rgba(187, 132, 232, 0.20)',
                 'rgba(248, 240, 255, 0.55)',
+                'rgba(187, 132, 232, 0.82)',
             ),
             'black': (
                 'rgba(19, 19, 24, 0.97)',
                 'rgba(139, 135, 151, 0.36)',
                 'rgba(180, 118, 237, 0.17)',
                 'rgba(244, 244, 246, 0.55)',
+                'rgba(180, 118, 237, 0.82)',
             ),
         }
-        for theme, (surface, border, hover, insensitive) in palettes.items():
+        for theme, palette in palettes.items():
+            surface, border, hover, insensitive, focus_ring = palette
             menu = f'.localzet-theme-{theme} .quick-toggle-menu'
             with self.subTest(quick_settings_menu_theme=theme):
                 self.assertIn(menu, rules)
@@ -172,6 +209,11 @@ class AssetsTests(unittest.TestCase):
                     item = f'{menu} .popup-menu-item:{state}'
                     self.assertIn(item, rules)
                     self.assertIn(hover, rules[item])
+                item_focus = f'{menu} .popup-menu-item:focus'
+                self.assertIn(
+                    f'box-shadow: inset 0 0 0 2px {focus_ring} !important',
+                    rules[item_focus],
+                )
 
     def test_gtk_glass_themes_are_packaged_for_all_aurora_palettes(self):
         builder = (ROOT / 'scripts/build-desktop-deb.sh').read_text()
