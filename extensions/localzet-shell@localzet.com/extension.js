@@ -124,8 +124,10 @@ export default class LocalzetShell extends Extension {
         Main.panel.add_style_class_name('localzet-panel');
         addGlassBlur(Main.panel, 'localzet-panel-blur');
         this._quickSettingsBox = Main.panel.statusArea.quickSettings?.menu?.box || null;
-        if (this._quickSettingsBox)
+        if (this._quickSettingsBox) {
+            this._quickSettingsBox.add_style_class_name('localzet-quick-settings');
             addGlassBlur(this._quickSettingsBox, 'localzet-quick-settings-blur', 20);
+        }
         this._syncWindowGlass();
 
         this._indicator = new PanelMenu.Button(0.0, 'Localzet OS', false);
@@ -351,6 +353,7 @@ export default class LocalzetShell extends Extension {
         Main.panel.remove_effect_by_name('localzet-panel-blur');
         Main.panel.remove_style_class_name('localzet-panel');
         this._quickSettingsBox?.remove_effect_by_name('localzet-quick-settings-blur');
+        this._quickSettingsBox?.remove_style_class_name('localzet-quick-settings');
         this._quickSettingsBox = null;
         if (this._windowCreated) {
             global.display.disconnect(this._windowCreated);

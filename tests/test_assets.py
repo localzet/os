@@ -59,6 +59,23 @@ class AssetsTests(unittest.TestCase):
             '.window-list-workspace-indicator .workspace.active', stylesheet,
         )
         self.assertIn('localzet-quick-settings-blur', extension)
+        self.assertIn(
+            "add_style_class_name('localzet-quick-settings')", extension,
+        )
+        self.assertIn(
+            "remove_style_class_name('localzet-quick-settings')", extension,
+        )
+        for theme, surface, edge in (
+            ('blue', 'rgba(9, 22, 42, 0.79)', 'rgba(143, 176, 236, 0.43)'),
+            ('purple', 'rgba(32, 17, 46, 0.80)', 'rgba(195, 145, 223, 0.44)'),
+            ('black', 'rgba(12, 12, 15, 0.87)', 'rgba(139, 135, 151, 0.36)'),
+        ):
+            selector = f'.localzet-theme-{theme} .localzet-quick-settings'
+            with self.subTest(quick_settings_theme=theme):
+                self.assertIn(selector, stylesheet)
+                style = stylesheet.split(selector, 1)[1].split('}', 1)[0]
+                self.assertIn(surface, style)
+                self.assertIn(edge, style)
         self.assertIn("'localzet-settings', 'com.localzet.settings'", extension)
 
     def test_gtk_glass_themes_are_packaged_for_all_aurora_palettes(self):
