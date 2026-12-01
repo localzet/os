@@ -24,9 +24,70 @@ RESTRICTIVE = re.compile(
     re.IGNORECASE,
 )
 
-# Common identifiers and Debian DEP-5 spellings. Recognition is deliberately
-# conservative: an unknown identifier is sent to human review, never guessed.
+# The complete SPDX summary catalog is pinned in-tree. It is metadata for
+# classification only; SPDX's FSF/OSI flags are not legal approval.
+SPDX_EXPECTED_SOURCE = {
+    "repository": "spdx/license-list-data",
+    "commit": "cc4fe1ac462bd3ad3c81a07234baf7d9541ee871",
+    "license_list_version": "4103e93",
+    "release_date": "2026-11-25T00:00:00Z",
+    "license_blob_sha": "3b3812e1bb7f9956a1574fb66daf00a9599b1478",
+    "exception_blob_sha": "89de3ca34e2241cf1f67cbb768fed8515fd3f6e7",
+}
+
+
+def _load_spdx_catalog() -> tuple[dict, dict, dict]:
+    path = Path(__file__).resolve().parents[1] / "data" / "spdx-license-list.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    source = payload.get("source")
+    if payload.get("schema") != 1 or not isinstance(source, dict):
+        raise ValueError("Unsupported pinned SPDX catalog schema")
+    for key, expected in SPDX_EXPECTED_SOURCE.items():
+        if source.get(key) != expected:
+            raise ValueError(f"Pinned SPDX catalog source mismatch: {key}")
+    license_rows = payload.get("licenses")
+    exception_rows = payload.get("exceptions")
+    if not isinstance(license_rows, list) or len(license_rows) != 745:
+        raise ValueError("Pinned SPDX license count mismatch")
+    if not isinstance(exception_rows, list) or len(exception_rows) != 86:
+        raise ValueError("Pinned SPDX exception count mismatch")
+
+    licenses: dict[str, dict] = {}
+    exceptions: dict[str, dict] = {}
+    for row in license_rows:
+        if not isinstance(row, dict):
+            raise ValueError("Malformed SPDX license row")
+        identifier = row.get("id")
+        if not isinstance(identifier, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+-]*", identifier):
+            raise ValueError("Malformed SPDX license identifier")
+        if identifier in licenses:
+            raise ValueError(f"Duplicate SPDX license identifier: {identifier}")
+        if any(type(row.get(key)) is not bool for key in ("fsf_libre", "osi_approved", "deprecated")):
+            raise ValueError(f"Malformed SPDX license metadata: {identifier}")
+        licenses[identifier] = row
+
+    for row in exception_rows:
+        if not isinstance(row, dict):
+            raise ValueError("Malformed SPDX exception row")
+        identifier = row.get("id")
+        if not isinstance(identifier, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+-]*", identifier):
+            raise ValueError("Malformed SPDX exception identifier")
+        if identifier in exceptions:
+            raise ValueError(f"Duplicate SPDX exception identifier: {identifier}")
+        if type(row.get("deprecated")) is not bool:
+            raise ValueError(f"Malformed SPDX exception metadata: {identifier}")
+        exceptions[identifier] = row
+    return licenses, exceptions, source
+
+
+SPDX_LICENSES, SPDX_EXCEPTIONS, SPDX_SOURCE = _load_spdx_catalog()
+SPDX_LICENSES_CASEFOLD = {key.casefold(): value for key, value in SPDX_LICENSES.items()}
+SPDX_EXCEPTIONS_CASEFOLD = {key.casefold(): value for key, value in SPDX_EXCEPTIONS.items()}
+
+# DEP-5 shorthand aliases are exact spellings, not fuzzy matches.
 ALIASES = {
+    "gpl-1+": "GPL-1.0-or-later",
+    "gpl-1": "GPL-1.0-only",
     "gpl-2+": "GPL-2.0-or-later",
     "gpl-2.0+": "GPL-2.0-or-later",
     "gpl-2": "GPL-2.0-only",
@@ -35,11 +96,16 @@ ALIASES = {
     "gpl-3.0+": "GPL-3.0-or-later",
     "gpl-3": "GPL-3.0-only",
     "gpl-3.0": "GPL-3.0-only",
+    "lgpl-2+": "LGPL-2.0-or-later",
+    "lgpl-2.0+": "LGPL-2.0-or-later",
+    "lgpl-2": "LGPL-2.0-only",
+    "lgpl-2.0": "LGPL-2.0-only",
     "lgpl-2.1+": "LGPL-2.1-or-later",
     "lgpl-2.1": "LGPL-2.1-only",
     "lgpl-3+": "LGPL-3.0-or-later",
     "lgpl-3.0+": "LGPL-3.0-or-later",
     "lgpl-3": "LGPL-3.0-only",
+    "lgpl-3.0": "LGPL-3.0-only",
     "agpl-3+": "AGPL-3.0-or-later",
     "agpl-3": "AGPL-3.0-only",
     "expat": "MIT",
@@ -58,34 +124,44 @@ ALIASES = {
     "cc0": "CC0-1.0",
     "ofl-1.1": "OFL-1.1",
     "sil-ofl-1.1": "OFL-1.1",
+    "sil-1.1": "OFL-1.1",
+    "0bsd": "0BSD",
+    "afl-2.0": "AFL-2.0",
+    "afl-2.1": "AFL-2.1",
+    "w3c": "W3C",
+    "zpl-2.1": "ZPL-2.1",
+    "bsd-2-clause-patent": "BSD-2-Clause-Patent",
+    "unicode-3.0": "Unicode-3.0",
+    "postgresql": "PostgreSQL",
+    "boost-1.0": "BSL-1.0",
+    "lppl-1.0": "LPPL-1.0",
+    "lppl-1.3c": "LPPL-1.3c",
+    "fsfap": "FSFAP",
+    "fsful": "FSFUL",
+    "fsfullr": "FSFULLR",
+    "gfdl-niv-1.1": "GFDL-1.1-no-invariants-only",
+    "gfdl-niv-1.1+": "GFDL-1.1-no-invariants-or-later",
+    "gfdl-niv-1.2": "GFDL-1.2-no-invariants-only",
+    "gfdl-niv-1.2+": "GFDL-1.2-no-invariants-or-later",
+    "gfdl-niv-1.3": "GFDL-1.3-no-invariants-only",
+    "gfdl-niv-1.3+": "GFDL-1.3-no-invariants-or-later",
 }
 
-KNOWN_LICENSES = {
-    "MIT", "BSD-2-Clause", "BSD-3-Clause", "BSD-4-Clause", "ISC", "Zlib",
-    "Apache-2.0", "GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-only",
-    "GPL-3.0-or-later", "LGPL-2.1-only", "LGPL-2.1-or-later",
-    "LGPL-3.0-only", "LGPL-3.0-or-later", "AGPL-3.0-only",
-    "AGPL-3.0-or-later", "MPL-1.1", "MPL-2.0", "EPL-1.0", "EPL-2.0",
-    "CDDL-1.0", "CDDL-1.1", "EUPL-1.1", "EUPL-1.2", "Artistic-1.0",
-    "Artistic-2.0", "Python-2.0", "PSF-2.0", "CC0-1.0", "CC-BY-3.0",
-    "CC-BY-4.0", "CC-BY-SA-2.5", "CC-BY-SA-3.0", "CC-BY-SA-4.0",
-    "OFL-1.1", "GFDL-1.2", "GFDL-1.3", "Unicode-DFS-2016", "OpenSSL",
-    "FTL", "ICU", "NCSA", "BSL-1.0", "Boost-1.0", "WTFPL",
-    "Public-Domain", "Unlicense",
+# These old Debian spellings are recognized as exception tags, but are not
+# SPDX exception identifiers. They remain visible in the report.
+LEGACY_EXCEPTION_TAGS = {
+    "classpath-exception-2.0", "gcc-exception-3.1", "gcc-exception",
+    "font-exception-2.0", "bison-exception-2.2", "autoconf-exception-3.0",
+    "autoconf-exception-2.0", "openssl-exception",
+    "linux-syscall-note", "universal-foss-exception-1.0",
 }
+LEGACY_LICENSE_TAGS = {"Public-Domain"}
 
 CONNECTORS = {
     "and", "or", "with", "plus", "later", "only", "version", "v",
     "license", "exception", "the", "a", "an", "of", "for", "as",
     "published", "by", "free", "software", "foundation", "fsf",
 }
-KNOWN_EXCEPTIONS = {
-    "classpath-exception-2.0", "gcc-exception-3.1", "gcc-exception",
-    "font-exception-2.0", "bison-exception-2.2", "autoconf-exception-3.0",
-    "autoconf-exception-2.0", "llvm-exception", "openssl-exception",
-    "linux-syscall-note", "universal-foss-exception-1.0",
-}
-
 
 def _paragraphs(text: str) -> list[dict[str, str]]:
     """Parse Debian copyright-format paragraphs and continuation fields."""
@@ -127,45 +203,120 @@ def license_expressions(text: str) -> list[str]:
 
 def classify_expression(expression: str) -> dict:
     if RESTRICTIVE.search(expression):
-        return {"status": "explicit-restriction", "recognized": [],
-                "unknown_tokens": [], "reason": "license field contains a restrictive term"}
+        return {
+            "status": "explicit-restriction",
+            "recognized": [],
+            "spdx_ids": [],
+            "spdx_exceptions": [],
+            "not_preapproved": [],
+            "legacy_tags": [],
+            "legacy_exceptions": [],
+            "unknown_tokens": [],
+            "reason": "license field contains a restrictive term",
+        }
 
     normalized_text = expression.strip()
-    normalized_text = re.sub(r"\bOpenSSL\s+exception\b", "openssl-exception", normalized_text, flags=re.IGNORECASE)
+    normalized_text = re.sub(
+        r"\bOpenSSL\s+exception\b", "openssl-exception", normalized_text,
+        flags=re.IGNORECASE,
+    )
+    normalized_text = re.sub(
+        r"\bQt-1\.0\s+exception\b", "Qt-GPL-exception-1.0", normalized_text,
+        flags=re.IGNORECASE,
+    )
+    normalized_text = re.sub(
+        r"\bLLVM\s+exception\b", "LLVM-exception", normalized_text,
+        flags=re.IGNORECASE,
+    )
+    normalized_text = re.sub(
+        r"\bLibtool\s+exception\b", "Libtool-exception", normalized_text,
+        flags=re.IGNORECASE,
+    )
     if re.fullmatch(r"public\s+domain", normalized_text, re.IGNORECASE):
         normalized_text = "Public-Domain"
 
     tokens = TOKEN.findall(normalized_text)
     if not tokens:
-        return {"status": "needs-human-review", "recognized": [],
-                "unknown_tokens": [], "reason": "license identifier is empty or unparseable"}
+        return {
+            "status": "needs-human-review",
+            "recognized": [],
+            "spdx_ids": [],
+            "spdx_exceptions": [],
+            "not_preapproved": [],
+            "legacy_tags": [],
+            "legacy_exceptions": [],
+            "unknown_tokens": [],
+            "reason": "license identifier is empty or unparseable",
+        }
 
     recognized: list[str] = []
+    spdx_ids: list[str] = []
+    spdx_exceptions: list[str] = []
+    not_preapproved: list[str] = []
+    legacy_tags: list[str] = []
+    legacy_exceptions: list[str] = []
     unknown: list[str] = []
+
     for token in tokens:
-        lower = token.lower()
+        lower = token.casefold()
         if lower in CONNECTORS:
             continue
-        if lower in KNOWN_EXCEPTIONS:
-            recognized.append("exception:" + lower)
+
+        exception = SPDX_EXCEPTIONS_CASEFOLD.get(lower)
+        if exception is not None:
+            identifier = exception["id"]
+            recognized.append("exception:" + identifier)
+            spdx_exceptions.append(identifier)
+            if exception["deprecated"]:
+                not_preapproved.append(identifier)
             continue
+
+        if lower in LEGACY_EXCEPTION_TAGS:
+            recognized.append("exception:" + lower)
+            legacy_exceptions.append(lower)
+            continue
+
         canonical = ALIASES.get(lower, token)
-        if canonical in KNOWN_LICENSES:
+        license_row = SPDX_LICENSES_CASEFOLD.get(canonical.casefold())
+        if license_row is not None:
+            identifier = license_row["id"]
+            recognized.append(identifier)
+            spdx_ids.append(identifier)
+            if not (license_row["fsf_libre"] or license_row["osi_approved"]) or license_row["deprecated"]:
+                not_preapproved.append(identifier)
+            continue
+
+        if canonical in LEGACY_LICENSE_TAGS:
             recognized.append(canonical)
-        else:
-            unknown.append(token)
+            legacy_tags.append(canonical)
+            continue
+
+        unknown.append(token)
 
     if unknown:
-        return {"status": "needs-human-review", "recognized": sorted(set(recognized)),
-                "unknown_tokens": sorted(set(unknown)),
-                "reason": "one or more license identifiers are outside the conservative recognition set"}
-    if not recognized:
-        return {"status": "needs-human-review", "recognized": [],
-                "unknown_tokens": [], "reason": "no recognized license identifier"}
-    return {"status": "recognized-open-license-candidate",
-            "recognized": sorted(set(recognized)), "unknown_tokens": [],
-            "reason": "known identifier only; this is not a legal review or redistribution approval"}
+        status = "needs-human-review"
+        reason = "one or more identifiers are not mapped by the pinned SPDX catalog or conservative DEP-5 aliases"
+    elif not_preapproved or legacy_tags:
+        status = "spdx-identified-needs-human-review"
+        reason = "identifiers are known, but one or more are not FSF Libre/OSI-approved in the pinned metadata or are non-SPDX Debian tags"
+    elif not recognized:
+        status = "needs-human-review"
+        reason = "no recognized license or exception identifier"
+    else:
+        status = "recognized-open-license-candidate"
+        reason = "all license identifiers are mapped to SPDX FSF Libre/OSI metadata or a known Debian exception; human review is still required"
 
+    return {
+        "status": status,
+        "recognized": sorted(set(recognized)),
+        "spdx_ids": sorted(set(spdx_ids)),
+        "spdx_exceptions": sorted(set(spdx_exceptions)),
+        "not_preapproved": sorted(set(not_preapproved)),
+        "legacy_tags": sorted(set(legacy_tags)),
+        "legacy_exceptions": sorted(set(legacy_exceptions)),
+        "unknown_tokens": sorted(set(unknown)),
+        "reason": reason,
+    }
 
 def _safe_notice(root: Path, row: dict) -> tuple[str | None, str | None]:
     copyright = row.get("copyright")
@@ -210,6 +361,7 @@ def review(root: Path, inventory: dict) -> dict:
     packages = []
     counts: Counter[str] = Counter()
     expression_counts: Counter[str] = Counter()
+    expression_assessments: dict[str, dict] = {}
     for row in inventory["packages"]:
         if not isinstance(row, dict) or not isinstance(row.get("binary"), str):
             raise ValueError("Malformed package inventory entry")
@@ -226,15 +378,19 @@ def review(root: Path, inventory: dict) -> dict:
         elif any(item["status"] == "explicit-restriction" for item in assessments):
             status = "explicit-restriction"
             reason = "at least one declared license contains an explicit restrictive term"
-        elif any(item["status"] != "recognized-open-license-candidate" for item in assessments):
+        elif any(item["status"] == "needs-human-review" for item in assessments):
             status = "needs-human-review"
-            reason = "one or more declared license expressions need manual interpretation"
+            reason = "one or more declared license expressions contain unmapped identifiers"
+        elif any(item["status"] == "spdx-identified-needs-human-review" for item in assessments):
+            status = "spdx-identified-needs-human-review"
+            reason = "all identifiers are mapped, but one or more require human license interpretation"
         else:
             status = "recognized-open-license-candidate"
-            reason = "all declared identifiers are recognized; human review is still required"
+            reason = "all identifiers are mapped; human review is still required"
         counts[status] += 1
-        for expression in expressions:
+        for expression, assessment in zip(expressions, assessments):
             expression_counts[expression] += 1
+            expression_assessments[expression] = assessment
         notice = row.get("copyright")
         packages.append({
             "binary": binary,
@@ -249,31 +405,61 @@ def review(root: Path, inventory: dict) -> dict:
             "reason": reason,
         })
 
+    unique_sources = {
+        (row.get("source_package"), row.get("source_version"))
+        for row in inventory["packages"]
+        if isinstance(row, dict) and isinstance(row.get("source_package"), str)
+        and isinstance(row.get("source_version"), str)
+    }
+    unique_notices = {
+        row.get("copyright", {}).get("sha256")
+        for row in inventory["packages"]
+        if isinstance(row, dict) and isinstance(row.get("copyright"), dict)
+        and isinstance(row.get("copyright", {}).get("sha256"), str)
+    }
+    needs_human_review = (
+        counts["needs-human-review"] +
+        counts["spdx-identified-needs-human-review"]
+    )
+
     return {
         "schema": 1,
         "status": "machine-assessment-only",
-        "policy": "conservative-dep5-identifiers-v1",
+        "policy": "dep5-spdx-pinned-list-v2",
+        "spdx_catalog": SPDX_SOURCE,
         "source_inventory_sha256": hashlib.sha256(
             json.dumps(inventory, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest(),
         "package_count": len(packages),
         "summary": {
             "recognized_open_license_candidates": counts["recognized-open-license-candidate"],
-            "needs_human_review": counts["needs-human-review"],
+            "spdx_identified_needs_human_review": counts["spdx-identified-needs-human-review"],
+            "needs_human_review": needs_human_review,
+            "unmapped_or_unparseable": counts["needs-human-review"],
             "explicit_restriction_indicators": counts["explicit-restriction"],
+            "unique_source_packages": len(unique_sources),
+            "unique_notice_hashes": len(unique_notices),
             "unique_license_expressions": len(expression_counts),
             "license_expression_occurrences": sum(expression_counts.values()),
         },
         "license_expressions": [
-            {"expression": expression, "package_count": count}
+            {
+                "expression": expression,
+                "package_count": count,
+                "assessment": expression_assessments[expression],
+            }
             for expression, count in sorted(expression_counts.items())
         ],
         "redistribution_approved": False,
         "legal_review_completed": False,
         "packages": sorted(packages, key=lambda item: item["binary"]),
-        "notice": "Machine recognition is not legal advice, SPDX validation, corresponding-source verification, or redistribution approval. Every package still requires human review.",
+        "notice": (
+            "Machine recognition is not legal advice, SPDX validation of the source text, "
+            "corresponding-source verification, or redistribution approval. FSF Libre and "
+            "OSI flags are metadata aids, not a legal decision. Every package still requires "
+            "human review; the script never approves redistribution."
+        ),
     }
-
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
