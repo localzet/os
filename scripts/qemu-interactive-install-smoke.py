@@ -1122,7 +1122,7 @@ PY
         assert script.count(run_marker) == 1
         script = script.replace(run_marker, 'test -s "$WINEPREFIX/system.reg"\n' + matrix_run + "USERTEST")
         script = script.replace("/usr/bin/timeout 300 /bin/bash /run/localzet-candidate-check/run-wine.sh",
-                                "/usr/bin/timeout " + (1020 if windows_prefix_archive else 840) + " /bin/bash /run/localzet-candidate-check/run-wine.sh")
+                                f"/usr/bin/timeout {1020 if windows_prefix_archive else 840} /bin/bash /run/localzet-candidate-check/run-wine.sh")
     if archive_profile:
         check = r"""
 PYTHONPATH=/opt/localzet-os/src python3 - <<'PY'
