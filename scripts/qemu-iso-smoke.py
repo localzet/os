@@ -58,7 +58,7 @@ def validate_grub_screenshot(path: Path) -> dict[str, float | int]:
     total = len(pixels)
     dark = sum(1 for r, g, b in pixels if r < 70 and g < 48 and b < 105)
     orange = sum(1 for r, g, b in pixels
-                 if r >= 125 and g >= 35 and g <= 185 and b <= 105 and r > g * 1.25)
+                 if r >= 125 and g >= 35 and g <= 150 and b <= 80 and r > g * 1.35)
     dark_ratio = dark / total
     metrics = {"width": width, "height": height,
                "dark_violet_ratio": round(dark_ratio, 4),
