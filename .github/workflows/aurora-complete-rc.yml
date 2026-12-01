@@ -151,7 +151,7 @@ jobs:
             --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.secboot.fd \
             --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd \
             --boot-media usb --fixture "$RUNNER_TEMP/smoke.exe" --fixture32 "$RUNNER_TEMP/smoke32.exe" --msi-fixture "$RUNNER_TEMP/msi-fixture/fixture.msi" --logs dist/candidate-logs \
-            --expect-archive-profile complete --expect-containers --expect-executive-review --expect-native-files --expect-branded-control-center --expect-foreign-disk
+            --expect-archive-profile complete --expect-containers --expect-executive-review --expect-native-files --expect-branded-control-center --expect-foreign-disk --expect-windows-prefix-archive
       - uses: actions/upload-artifact@v4
         if: always()
         with:

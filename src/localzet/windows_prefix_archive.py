@@ -122,12 +122,20 @@ def _inside(prefix: Path, path: Path) -> bool:
         return False
 
 
-def _is_wine_serial_mapping(relative: str, target: str) -> bool:
+def _is_wine_host_device_mapping(relative: str, target: str) -> bool:
+    """Recognize only Wine's canonical host-device mappings, which are omitted."""
     match = re.fullmatch(r"dosdevices/com([1-9][0-9]{0,2})", relative)
-    if not match:
+    if match:
+        port = int(match.group(1)) - 1
+        return port <= 255 and target == f"/dev/ttyS{port}"
+    if relative != "dosdevices/d::":
         return False
-    port = int(match.group(1)) - 1
-    return port <= 255 and target == f"/dev/ttyS{port}"
+    # Wine's D: optical-drive mapping is host-specific. Never copy it into a
+    # portable archive; accept only conventional optical device names.
+    return (
+        target in {"/dev/cdrom", "/dev/dvd", "/dev/cdrw", "/dev/dvdrw"}
+        or bool(re.fullmatch(r"/dev/sr[0-9]{1,3}", target))
+    )
 
 
 def _validate_link(prefix: Path, relative: str, target: str) -> None:
@@ -183,7 +191,7 @@ def _collect(prefix: Path) -> tuple[list[dict], int, list[dict]]:
             if stat.S_ISLNK(info.st_mode):
                 dirnames.remove(name)
                 target = os.readlink(path)
-                if _is_wine_serial_mapping(relative, target):
+                if _is_wine_host_device_mapping(relative, target):
                     omitted_device_links.append({"path": relative, "target": target})
                     continue
                 _validate_link(prefix, relative, target)
@@ -201,7 +209,7 @@ def _collect(prefix: Path) -> tuple[list[dict], int, list[dict]]:
             info = path.lstat()
             if stat.S_ISLNK(info.st_mode):
                 target = os.readlink(path)
-                if _is_wine_serial_mapping(relative, target):
+                if _is_wine_host_device_mapping(relative, target):
                     omitted_device_links.append({"path": relative, "target": target})
                     continue
                 _validate_link(prefix, relative, target)
@@ -403,7 +411,7 @@ def _validate_manifest(data: dict) -> tuple[dict[str, dict], int, list[dict]]:
         parent = str(PurePosixPath(path).parent)
         if (path in expected or path in seen_omitted
                 or expected.get(parent, {}).get("type") != "dir"
-                or not _is_wine_serial_mapping(path, omitted["target"])):
+                or not _is_wine_host_device_mapping(path, omitted["target"])):
             raise ValueError("Wine backup contains an invalid omitted host-device mapping")
         seen_omitted.add(path)
     if total > MAX_TOTAL_BYTES or data["total_bytes"] != total:
