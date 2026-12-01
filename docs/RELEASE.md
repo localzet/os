@@ -57,21 +57,34 @@ the workflow never signs or publishes a production release automatically.
 
 ## Machine-assisted DEP-5 license map
 
-The unified candidate also emits `license-analysis.json` from the exact
+The unified candidate emits `license-analysis.json` from the exact
 prepared rootfs and the SHA-256-pinned copyright notices in
-`package-inventory.json`. The report groups the first-line `License:`
-identifiers from Debian DEP-5 paragraphs, recognizes only a conservative
-set of common identifiers, flags unknown/restrictive expressions, and records
-the exact notice hash for each binary package.
+`package-inventory.json`. Its identifier catalog is a local,
+reproducible snapshot of the SPDX License List (license-list version
+`4103e93`, source commit
+`cc4fe1ac462bd3ad3c81a07234baf7d9541ee871`), including 745
+license identifiers and 86 exception identifiers. CI does not fetch or update
+this catalog at runtime.
 
-This is an evidence-organizing aid only. It is not SPDX validation, legal
-advice, corresponding-source verification, or a redistribution decision.
-A recognized identifier is labelled a candidate for review, not approved;
-every package still requires human review. The script never changes the
-inventory status and always emits `redistribution_approved: false` and
-`legal_review_completed: false`. Missing, escaping, changed, unreadable or
-unparseable notices remain in the manual-review bucket. The distribution
-gate is unchanged and remains fail-closed.
+The report recognizes exact SPDX identifiers and a conservative set of
+Debian DEP-5 aliases. It distinguishes identifiers that the pinned SPDX
+metadata marks FSF Libre or OSI-approved from identifiers that are known but
+not so marked, and from unknown Debian-specific tags. Unknown, deprecated,
+non-preapproved and ambiguous identifiers remain in the human-review queue.
+The report groups first-line `License:` expressions, source package
+versions, notice hashes and per-binary results so a reviewer can trace every
+classification back to the exact notice bytes.
+
+This is an evidence-organizing aid only. It is not SPDX validation of the
+actual license text, legal advice, corresponding-source verification, or a
+redistribution decision. FSF Libre and OSI flags are metadata aids, not a
+legal verdict. A recognized identifier is labelled a candidate for review,
+not approved; every package still requires human review. The script never
+changes the inventory status and always emits
+`redistribution_approved: false` and
+`legal_review_completed: false`. Missing, escaping, changed,
+unreadable or unparseable notices remain in the manual-review bucket. The
+distribution gate is unchanged and remains fail-closed.
 
 ## Signing after acceptance
 
