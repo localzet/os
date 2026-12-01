@@ -54,7 +54,7 @@ class TelegramManifestTests(unittest.TestCase):
                 item.type = tarfile.SYMTYPE
                 item.linkname = "../../outside"
                 archive.addfile(item)
-            with self.assertRaisesRegex(ValueError, "unsafe archive link|traversal"):
+            with self.assertRaisesRegex(ValueError, "unsafe archive link|traversal|archive link escapes root"):
                 MODULE.inspect_archive(archive_path, "linux-x64")
 
     def test_rejects_archive_without_executable(self):
