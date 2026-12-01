@@ -41,15 +41,28 @@ dbus-run-session -- bash -s > "$OUT/session.log" 2>&1 <<'GNOME_TEST'
   LOCALZET_EXPERIMENTAL_GLASS=1 gnome-shell --devkit --wayland > "$OUT/gnome-shell.log" 2>&1 &
   shell_pid=$!
   trap "kill $shell_pid $pipewire_pid $wireplumber_pid 2>/dev/null || true" EXIT
-  for i in $(seq 1 30); do
+  # Do not query the Extensions D-Bus service while Shell is still
+  # registering. An early ListExtensions call can race initialization and
+  # make GNOME's own serializer pack incomplete metadata.
+  for i in $(seq 1 60); do
     if ! kill -0 "$shell_pid" 2>/dev/null; then
       echo "GNOME Shell exited early" >&2
       exit 1
     fi
+    if grep -Fq "GNOME Shell started at" "$OUT/gnome-shell.log"; then
+      break
+    fi
+    sleep 1
+  done
+  grep -Fq "GNOME Shell started at" "$OUT/gnome-shell.log" || {
+    echo "GNOME Shell did not reach its startup marker" >&2
+    exit 1
+  }
+  for i in $(seq 1 30); do
     if gnome-extensions list > "$OUT/extensions.txt" 2>&1 && grep -Fxq localzet-shell@localzet.com "$OUT/extensions.txt"; then
       break
     fi
-    sleep 2
+    sleep 1
   done
   grep -Fxq localzet-shell@localzet.com "$OUT/extensions.txt" || { echo "Extension undiscoverable" >&2; exit 1; }
   gnome-extensions enable localzet-shell@localzet.com
