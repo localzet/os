@@ -42,7 +42,7 @@ export OUT
 # Record the software EGL implementation used by the nested compositor.
 eglinfo -p surfaceless -B > "$OUT/eglinfo-surfaceless.txt" 2>&1 || true
 set +e
-dbus-run-session -- bash -s <<'GNOME_TEST'
+dbus-run-session -- bash -s > "$OUT/session.log" 2>&1 <<'GNOME_TEST'
   set -u
   # Mutter devkit displays the nested desktop through PipeWire.
   pipewire > "$OUT/pipewire.log" 2>&1 &
@@ -104,15 +104,27 @@ PY
   LOCALZET_EXPERIMENTAL_GLASS=1 gnome-shell --devkit --wayland > "$OUT/gnome-shell.log" 2>&1 &
   shell_pid=$!
   trap "kill $shell_pid $pipewire_pid $wireplumber_pid 2>/dev/null || true" EXIT
-  for i in $(seq 1 30); do
+  # Wait for Mutter to finish registering its D-Bus services before querying
+  # the extension service; an early ListExtensions call can race metadata setup.
+  for i in $(seq 1 60); do
     if ! kill -0 "$shell_pid" 2>/dev/null; then
       echo "GNOME Shell exited early" >&2
       exit 1
     fi
+    if grep -Fq "GNOME Shell started at" "$OUT/gnome-shell.log"; then
+      break
+    fi
+    sleep 1
+  done
+  grep -Fq "GNOME Shell started at" "$OUT/gnome-shell.log" || {
+    echo "GNOME Shell did not reach its startup marker" >&2
+    exit 1
+  }
+  for i in $(seq 1 30); do
     if gnome-extensions list > "$OUT/extensions.txt" 2>&1 && grep -Fxq localzet-shell@localzet.com "$OUT/extensions.txt"; then
       break
     fi
-    sleep 2
+    sleep 1
   done
   grep -Fxq localzet-shell@localzet.com "$OUT/extensions.txt" || { echo "Extension undiscoverable" >&2; exit 1; }
   sleep 16
@@ -407,6 +419,14 @@ PY
 GNOME_TEST
 rc=$?
 set -e
+if grep -E 'Gjs-CRITICAL|JS ERROR' "$OUT/session.log" "$OUT/gnome-shell.log"; then
+  echo "GNOME emitted a GJS critical; refusing visual acceptance" >&2
+  exit 1
+fi
+grep -F "Localzet Glass: high-contrast opaque fallback active" "$OUT/gnome-shell.log" >/dev/null || {
+  echo "High-contrast opaque fallback was not observed" >&2
+  exit 1
+}
 DISPLAY=:99 import -window root "$OUT/after-exit.png" || true
 python3 - "$OUT/gnome-running.png" <<'PY'
 import sys
