@@ -67,7 +67,7 @@ def validate_grub_screenshot(path: Path) -> dict[str, float | int]:
     # The canonical theme has a deep-violet full-screen field and an orange
     # selected entry. A black firmware screen or GRUB text fallback is not a
     # graphical-theme pass, even if the machine subsequently boots.
-    if dark_ratio < 0.45 or orange < 24:
+    if dark_ratio < 0.72 or orange < 24:
         raise RuntimeError("Aurora graphical GRUB theme was not visibly rendered")
     return metrics
 
@@ -127,11 +127,21 @@ def main():
             try:
                 if args.grub_screenshot is not None:
                     time.sleep(args.grub_capture_delay)
-                    if proc.poll() is not None:
-                        raise RuntimeError("QEMU exited before the GRUB menu could be captured")
                     args.grub_screenshot.parent.mkdir(parents=True, exist_ok=True)
-                    capture_screen(monitor, args.grub_screenshot)
-                    validate_grub_screenshot(args.grub_screenshot)
+                    deadline = time.monotonic() + 8.0
+                    last_error = None
+                    while time.monotonic() < deadline:
+                        if proc.poll() is not None:
+                            raise RuntimeError("QEMU exited before the GRUB menu could be captured")
+                        try:
+                            capture_screen(monitor, args.grub_screenshot)
+                            validate_grub_screenshot(args.grub_screenshot)
+                            break
+                        except (OSError, RuntimeError) as exc:
+                            last_error = exc
+                            time.sleep(0.25)
+                    else:
+                        raise RuntimeError(f"Unable to capture the graphical GRUB menu: {last_error}")
                 deadline = time.monotonic() + args.timeout
                 while time.monotonic() < deadline:
                     if serial.exists() and marker in serial.read_bytes().splitlines():
