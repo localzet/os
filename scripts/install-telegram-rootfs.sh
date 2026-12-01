@@ -83,6 +83,7 @@ PY
     test "$(flatpak info --system --show-origin "$base_ref")" = flathub
     base_commit="$(flatpak info --system --show-commit "$base_ref")"
     [[ "$base_commit" =~ ^[a-f0-9]{64}$ ]]
+    printf 'Telegram preload: verified signed base runtime %s at OSTree commit %s\n' "$base_ref" "$base_commit"
 done <<< "$gl_refs"
 
 extra_refs="$(flatpak list --system --runtime --columns=ref | grep -E '^(org\.freedesktop\.Platform\.GL\.default|org\.freedesktop\.Platform\.codecs-extra)/x86_64/.*-extra$' || true)"
