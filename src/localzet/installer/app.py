@@ -92,6 +92,7 @@ def create_application():
                 label="Выберите целевой SSD вручную. По умолчанию накопитель не выбран.",
                 wrap=True, xalign=0)
             page.append(select_hint)
+            select_hint.set_visible(self.qemu_engineering)
             self.disk_select = Gtk.DropDown()
             self.disk_select.set_hexpand(True)
             self.disk_select.set_model(Gtk.StringList.new([]))
