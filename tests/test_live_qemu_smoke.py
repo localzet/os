@@ -18,7 +18,7 @@ class QemuVisibleDesktopTests(unittest.TestCase):
             for y in range(height):
                 for x in range(width):
                     payload.extend(pixel(x, y))
-            path.write_bytes(f"P6\\n{width} {height}\\n255\\n".encode("ascii") + payload)
+            path.write_bytes(f"P6\n{width} {height}\n255\n".encode("ascii") + payload)
 
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "plymouth.ppm"
