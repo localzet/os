@@ -110,6 +110,17 @@ changed runtime commit, symlink substitution or missing component license
 remains a hard failure. A runtime update therefore requires a fresh review;
 this exception does not omit or replace the actual Zstandard license.
 
+The Complete Telegram preload also resolves the signed Mesa GL extension's
+base runtime `runtime/org.freedesktop.Platform/x86_64/26.08`. Run
+`46553128549` recorded its exact Flathub OSTree commit
+`95c9b964fabab97a570f3f11660ff1590215c20a474b04bee37f15d7a394b631` and failed closed on the same zero-byte Zstandard BuildStream
+placeholder before the new allowlist entry existed. The follow-up allowlist
+is bound to that exact ref, commit and path. It still requires a non-empty
+Zstandard license beside the `build` directory; the empty file is never
+counted as license text. The installed-image gate repeats the same checks.
+Any runtime update, path change, symlink substitution or missing sibling
+license remains a hard failure. The failed run produced no ISO artifact.
+
 
 
 ## Distribution-gate correction — 2026-12-01

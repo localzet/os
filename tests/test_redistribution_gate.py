@@ -580,6 +580,37 @@ class RedistributionGateTests(unittest.TestCase):
         self.add_empty_build_license_placeholder(self.runtime_ref)
         self.assertTrue(self.evaluate()["allowed"])
 
+    def test_pinned_freedesktop_26_08_runtime_empty_build_placeholder_is_recorded_with_real_license(self):
+        ref = "runtime/org.freedesktop.Platform/x86_64/26.08"
+        commit = "95c9b964fabab97a570f3f11660ff1590215c20a474b04bee37f15d7a394b631"
+        payload = Path(self.temp.name) / "freedesktop-26.08"
+        component = payload / "share/licenses/freedesktop-sdk/zstd"
+        component.mkdir(parents=True)
+        (component / "LICENSE").write_bytes(b"Zstandard BSD license fixture\n")
+        placeholder = component / "build/LICENSE"
+        placeholder.parent.mkdir(parents=True)
+        placeholder.write_bytes(b"")
+        self.assertTrue(gate.empty_build_license_placeholder(
+            payload, placeholder, "runtime", ref, commit
+        ))
+        self.assertIsNotNone(gate.safe_license_target(
+            payload, placeholder, "empty-placeholder", "", "runtime", ref, commit
+        ))
+        self.assertFalse(gate.empty_build_license_placeholder(
+            payload, placeholder, "runtime", ref, "f" * 64
+        ))
+
+    def test_freedesktop_26_08_placeholder_without_component_license_blocks(self):
+        ref = "runtime/org.freedesktop.Platform/x86_64/26.08"
+        commit = "95c9b964fabab97a570f3f11660ff1590215c20a474b04bee37f15d7a394b631"
+        payload = Path(self.temp.name) / "freedesktop-26.08-empty"
+        placeholder = payload / "share/licenses/freedesktop-sdk/zstd/build/LICENSE"
+        placeholder.parent.mkdir(parents=True)
+        placeholder.write_bytes(b"")
+        self.assertFalse(gate.empty_build_license_placeholder(
+            payload, placeholder, "runtime", ref, commit
+        ))
+
     def test_empty_build_placeholder_without_component_license_blocks(self):
         self.add_empty_build_license_placeholder(self.runtime_ref, with_sibling_license=False)
         self.assertFalse(self.evaluate()["allowed"])

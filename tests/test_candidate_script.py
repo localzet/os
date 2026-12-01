@@ -278,6 +278,26 @@ class CandidateScriptTests(unittest.TestCase):
             module.installed_script(telegram=True)
         subprocess.run(["bash", "-n"], input=script, text=True, check=True)
 
+    def test_telegram_preload_installs_signed_gl_extension_base_runtime(self):
+        preload = (ROOT / "scripts/install-telegram-rootfs.sh").read_text(encoding="utf-8")
+        for marker in (
+            'gl_refs="$(flatpak list --system --runtime --columns=ref',
+            'flatpak info --system --show-location "$gl_ref"',
+            'config.get("ExtensionOf", "ref"',
+            'flatpak install --system --noninteractive --assumeyes --arch=x86_64 flathub "$base_ref"',
+            'flatpak info --system --show-origin "$base_ref"',
+            'EMPTY_BUILD_LICENSE_PLACEHOLDERS',
+            'runtime/org.freedesktop.Platform/x86_64/26.08',
+            '95c9b964fabab97a570f3f11660ff1590215c20a474b04bee37f15d7a394b631',
+        ):
+            self.assertIn(marker, preload)
+        install_base = preload.index(
+            'flatpak install --system --noninteractive --assumeyes --arch=x86_64 flathub "$base_ref"'
+        )
+        record_refs = preload.index("printf 'ref", install_base)
+        self.assertLess(install_base, record_refs)
+        subprocess.run(["bash", "-n"], input=preload, text=True, check=True)
+
     def test_network_preload_requires_offline_installer_and_route_checks(self):
         script = module.installed_script("complete", network_preload=True)
         for marker in ("PKEXEC_UID=", "cached NetBird installed offline", "preinstalled UserNet launched",
@@ -425,6 +445,7 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertGreaterEqual(workflow.count("github.head_ref == 'fix/aurora-complete-visual-evidence'"), 3)
         self.assertIn("github.base_ref == 'integration/aurora-professional-candidate'", workflow)
         self.assertIn("github.head_ref == 'design/aurora-glass-installed-acceptance'", workflow)
+        self.assertGreaterEqual(workflow.count("github.head_ref == 'fix/telegram-gl-extension-base-runtime'"), 3)
     def test_installed_glass_runs_before_app_windows_and_lock_remains_after_wine(self):
         script = module.installed_script("complete", True, True, True, True)
         glass = script.index("LOCALZET_GLASS_DIAG_STEP wallpaper-preflight")
