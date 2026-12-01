@@ -124,5 +124,22 @@ class MissingSettingsSchemaTests(unittest.TestCase):
         self.assertEqual(len(StyleContext.removed), 1)
 
 
+
+class SharedPaletteCompositionTests(unittest.TestCase):
+    def test_extra_rules_share_the_same_named_color_scope(self):
+        extra = b".localzet-midnight.test { background-color: @localzet_surface; }"
+        combined = appearance.compose_dark_css(extra)
+        self.assertEqual(combined, appearance.MIDNIGHT_CSS + b"\n" + extra)
+        self.assertLess(combined.index(b"@define-color localzet_surface"),
+                        combined.index(b"background-color: @localzet_surface"))
+
+    def test_empty_extra_css_preserves_original_provider(self):
+        self.assertEqual(appearance.compose_dark_css(), appearance.MIDNIGHT_CSS)
+
+    def test_extra_css_must_be_bytes(self):
+        with self.assertRaises(TypeError):
+            appearance.compose_dark_css("not bytes")
+
+
 if __name__ == "__main__":
     unittest.main()

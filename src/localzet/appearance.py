@@ -13,6 +13,13 @@ MIDNIGHT_CSS = b"""
 @define-color accent_bg_color #FF7E00;
 @define-color accent_fg_color #10091E;
 @define-color accent_color #9B72F2;
+@define-color localzet_surface #28183F;
+@define-color localzet_surface_elevated #34234F;
+@define-color localzet_selection #6436B5;
+@define-color localzet_violet #9B72F2;
+@define-color localzet_orange #FF7E00;
+@define-color localzet_secondary #B9A5D5;
+@define-color localzet_border rgba(155, 114, 242, 0.18);
 window.localzet-midnight {
     background-color: #10091E;
     color: #F4EEFF;
@@ -66,7 +73,14 @@ window.localzet-midnight {
 """
 
 
-def apply_midnight(window):
+def compose_dark_css(extra_css: bytes = b"") -> bytes:
+    """Append native-app rules to the shared palette provider."""
+    if not isinstance(extra_css, bytes):
+        raise TypeError("extra_css must be bytes")
+    return MIDNIGHT_CSS + (b"\n" + extra_css if extra_css else b"")
+
+
+def apply_midnight(window, *, extra_css: bytes = b""):
     """Follow GNOME's color preference, with a safe dark-first fallback."""
     from gi.repository import Adw, Gio, Gtk
 
@@ -96,7 +110,7 @@ def apply_midnight(window):
         style.set_color_scheme(Adw.ColorScheme.PREFER_DARK)
 
     provider = Gtk.CssProvider()
-    provider.load_from_data(MIDNIGHT_CSS)
+    provider.load_from_data(compose_dark_css(extra_css))
     display = window.get_display()
     active = False
 
