@@ -170,6 +170,15 @@ class RedistributionReviewPacketTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "escapes root"):
             self.build()
 
+    def test_output_symlink_is_rejected(self):
+        target = self.base / "target.zip"
+        target.write_bytes(b"keep")
+        link = self.base / "review-link.zip"
+        link.symlink_to(target)
+        with self.assertRaisesRegex(ValueError, "symlinked review packet output"):
+            self.build(link, self.summary)
+        self.assertEqual(target.read_bytes(), b"keep")
+
     def test_signed_inrelease_fingerprint_is_recorded(self):
         source = self.root / "etc/apt/sources.list.d/ubuntu.sources"
         source.parent.mkdir(parents=True)
