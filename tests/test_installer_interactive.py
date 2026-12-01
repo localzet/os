@@ -44,7 +44,7 @@ class InteractiveInstallerTests(unittest.TestCase):
     def test_only_disposable_qemu_nvme_serial_is_eligible(self):
         self.target["serial"] = "PHYSICAL-SSD-001"
         with self.assertRaisesRegex(ValueError, "LZ_TEST_NVME"):
-            self.plan()
+            eligible_plan(self.payload, "serial:PHYSICAL-SSD-001", "/dev/sdb")
 
     def test_second_internal_disk_blocks(self):
         self.payload["blockdevices"].append(disk("/dev/nvme1n1", "OTHER"))
