@@ -67,6 +67,33 @@ class TelegramManifestTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "executable"):
                 MODULE.inspect_archive(archive_path, "linux-x64")
 
+    def test_allows_duplicate_directory_headers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive_path = Path(directory) / "dirs.tar.xz"
+            with tarfile.open(archive_path, "w:xz") as archive:
+                for _ in range(2):
+                    item = tarfile.TarInfo("Telegram/")
+                    item.type = tarfile.DIRTYPE
+                    archive.addfile(item)
+                item = tarfile.TarInfo("Telegram/Telegram")
+                item.mode = 0o755
+                item.size = 1
+                archive.addfile(item, io.BytesIO(b"x"))
+            details = MODULE.inspect_archive(archive_path, "linux-x64")
+            self.assertEqual(details["executable"], "Telegram/Telegram")
+
+    def test_rejects_duplicate_file_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive_path = Path(directory) / "duplicate.tar.xz"
+            with tarfile.open(archive_path, "w:xz") as archive:
+                for payload in (b"a", b"b"):
+                    item = tarfile.TarInfo("Telegram/Telegram")
+                    item.mode = 0o755
+                    item.size = 1
+                    archive.addfile(item, io.BytesIO(payload))
+            with self.assertRaisesRegex(ValueError, "duplicate non-directory"):
+                MODULE.inspect_archive(archive_path, "linux-x64")
+
 
 if __name__ == "__main__":
     unittest.main()
