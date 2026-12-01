@@ -103,6 +103,26 @@ class AssetsTests(unittest.TestCase):
         self.assertIn("PASS: high-contrast appearance fallback", smoke)
         self.assertIn("window-high-contrast.png", smoke)
 
+    def test_gdm_greeter_wallpaper_uses_a_separate_update_safe_resource(self):
+        builder = (ROOT / "scripts/build-gdm-theme.py").read_text()
+        package = (ROOT / "scripts/build-desktop-deb.sh").read_text()
+        rootfs = (ROOT / "packaging/live/customize-rootfs.sh").read_text()
+        smoke = (ROOT / "scripts/qemu-interactive-install-smoke.py").read_text()
+        self.assertIn("gdm-theme.gresource", builder)
+        self.assertIn("/usr/share/localzet/gdm/gnome-shell-theme.gresource", builder)
+        self.assertIn("update-alternatives", builder)
+        self.assertIn("interest-noawait /usr/share/gnome-shell", package)
+        self.assertIn('    triggered)', package)
+        self.assertIn("libglib2.0-dev-bin", package)
+        self.assertIn("build-gdm-theme.py", package)
+        self.assertIn("libglib2.0-dev-bin", (ROOT / "scripts/build-live-rootfs.sh").read_text())
+        self.assertIn("build-gdm-theme.py", rootfs)
+        self.assertIn("background-size: cover", builder)
+        self.assertIn("dpkg-trigger --no-await /usr/share/gnome-shell", rootfs)
+        self.assertIn("dpkg --triggers-only --pending", rootfs)
+        self.assertIn("actual installed GDM greeter shows the Aurora wallpaper", smoke)
+        self.assertIn("flat fallback", smoke)
+
     def test_app_center_uses_professional_appearance(self):
         source = (ROOT / "src/localzet/app_center.py").read_text()
         self.assertIn("from localzet.appearance import apply_professional", source)
