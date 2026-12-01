@@ -205,7 +205,7 @@ class CandidateScriptTests(unittest.TestCase):
 
     def test_combined_branded_packages_are_required(self):
         script = module.installed_script("complete", True, True, True, True, branded_control_center=True)
-        for marker in ("installed branded Control Center package launched", "+localzet3",
+        for marker in ("installed branded Control Center About and Appearance pages launched", "+localzet3",
                        "localzet-about-dark.svg", "control-center.BUILD-COMMIT",
                        "nautilus.BUILD-COMMIT", "launch_app gnome-control-center"):
             self.assertIn(marker, script)
@@ -466,7 +466,7 @@ class CandidateScriptTests(unittest.TestCase):
 
     def test_visual_evidence_branch_runs_the_unified_complete_candidate(self):
         workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text()
-        self.assertGreaterEqual(workflow.count("github.head_ref == 'fix/aurora-complete-visual-evidence'"), 3)
+        self.assertEqual(workflow.count("github.head_ref == 'fix/aurora-complete-visual-evidence'"), 2)
         self.assertIn("github.base_ref == 'integration/aurora-professional-candidate'", workflow)
         self.assertIn("github.head_ref == 'design/aurora-glass-installed-acceptance'", workflow)
         self.assertGreaterEqual(workflow.count("github.head_ref == 'fix/telegram-gl-extension-base-runtime'"), 3)
