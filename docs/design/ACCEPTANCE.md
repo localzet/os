@@ -22,6 +22,17 @@ readiness. See [physical-test rework](../PHYSICAL-TEST-REWORK.md).
 | NectarLink | Actual upstream tray menu, Android pairing, revoke/reconnect, real status and permission-aware actions. |
 | Release | Signed update/build provenance, redistribution review, boot/recovery/physical QA, owner review of fresh installed screenshots and feature matrix. |
 
+## Candidate pipeline policy
+
+The unified `aurora-complete-rc.yml` workflow is the only automatic ISO
+builder. Its installed-image job runs on a push or explicit dispatch of
+`integration/aurora-professional-candidate`; pull requests run source, GTK and
+package checks without launching duplicate ISO/QEMU builds. Specialized Live,
+UEFI, Office, Telegram, Containers, profile and network image diagnostics are
+manual and restricted to that same candidate branch. The final candidate run
+therefore builds and boots one exact integrated SHA rather than a succession
+of partial PR images.
+
 ## ONLYOFFICE Flathub runtime verification — 2026-11-30
 
 The disposable Ubuntu 26.04 run [46334088871](https://github.com/localzet/os/actions/runs/46334088871)
