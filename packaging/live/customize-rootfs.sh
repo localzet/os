@@ -119,6 +119,12 @@ cat > "$root/etc/dconf/db/localzet-gdm.d/00-brand" <<'EOF'
 [org/gnome/login-screen]
 logo='/usr/share/localzet/brand/localzet-greeter.png'
 
+# The lock-screen BackgroundManager reads the screensaver URI from the
+# GDM profile. Keep it aligned with the authenticated desktop and greeter.
+[org/gnome/desktop/screensaver]
+picture-uri='file:///usr/share/backgrounds/localzet/executive-dusk.jpg'
+picture-options='zoom'
+
 # GDM uses its own dconf profile; do not inherit Ubuntu's gradient.
 [org/gnome/desktop/background]
 picture-uri='file:///usr/share/backgrounds/localzet/executive-dusk.jpg'
@@ -133,6 +139,7 @@ chroot "$root" dconf update
 test "$(chroot "$root" env DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get org.gnome.login-screen logo)" = "'/usr/share/localzet/brand/localzet-greeter.png'"
 test "$(chroot "$root" env DCONF_PROFILE=user GSETTINGS_BACKEND=dconf gsettings get org.gnome.desktop.screensaver picture-uri)" = "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
 test "$(chroot "$root" env DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get org.gnome.desktop.background picture-uri)" = "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
+test "$(chroot "$root" env DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get org.gnome.desktop.screensaver picture-uri)" = "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
 test -f "$root/usr/share/icons/hicolor/scalable/apps/localzet-logo.svg"
 install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-live-ready.py" "$root/usr/lib/localzet/localzet-live-ready.py"
 install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-live-ready.service" "$root/usr/lib/systemd/system/localzet-live-ready.service"
