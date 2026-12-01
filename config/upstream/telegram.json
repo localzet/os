@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "project": "telegramdesktop/tdesktop",
+  "version": "7.4.7",
+  "tag": "v7.4.7",
+  "release_date": "2026-11-26T21:51:27Z",
+  "release_author": "john-preston",
+  "source_commit": "85d55638476185e9af32aac888371ef9da06cfb9",
+  "source_commit_signature": "unsigned",
+  "assets": {
+    "linux-x64": {
+      "name": "td-setup-linux-x64-7.4.7.tar.xz",
+      "url": "https://github.com/telegramdesktop/tdesktop/releases/download/v7.4.7/td-setup-linux-x64-7.4.7.tar.xz",
+      "size": 93426244,
+      "sha256": "c05120bc445ae35c5f401c38f37462681f6985172a73067890048ccbdee551eb"
+    },
+    "source": {
+      "name": "tdesktop-7.4.7-full.tar.gz",
+      "url": "https://github.com/telegramdesktop/tdesktop/releases/download/v7.4.7/tdesktop-7.4.7-full.tar.gz",
+      "size": 145038548,
+      "sha256": "b4dd1550e6ee2be4c0e42fa31371752aae9683c3248749cd5006b22e256aa7ea"
+    }
+  },
+  "license": {
+    "spdx": "GPL-3.0-or-later",
+    "exception": "OpenSSL linking exception",
+    "legal_url": "https://github.com/telegramdesktop/tdesktop/blob/v7.4.7/LEGAL",
+    "license_url": "https://github.com/telegramdesktop/tdesktop/blob/v7.4.7/LICENSE"
+  },
+  "updater": {
+    "format": "Telegram Desktop signed update envelope v2",
+    "source_files": [
+      "Telegram/SourceFiles/core/update_verify.h",
+      "Telegram/SourceFiles/core/update_keys.h",
+      "Telegram/SourceFiles/_other/updater_linux.cpp"
+    ],
+    "verification": "Ed25519 root-signed manifest and channel authorization",
+    "runtime_tested": false
+  },
+  "integrity_note": "SHA-256 values are GitHub release API asset digests pinned in this repository; they are not publisher-signed checksums. The source commit and release tag are unsigned."
+}

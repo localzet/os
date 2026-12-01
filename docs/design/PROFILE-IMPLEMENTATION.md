@@ -38,3 +38,19 @@ The Standard archive image is **partial**: ONLYOFFICE, Telegram, NectarLink
 and browser choice remain pending, as do actual media/printing/scanning
 workflows and licensing review. Not a release or a completed profile.
 Existing default build and disk-write policies are unchanged.
+
+
+## Telegram upstream candidate (engineering review)
+
+The official upstream release is pinned as Telegram Desktop v7.4.7 in
+config/upstream/telegram.json. The binary and matching source archives have
+GitHub release API SHA-256 digests and exact byte sizes. The upstream release
+commit is unsigned, and the digest is not a publisher signature; this is
+explicitly disclosed in docs/design/TELEGRAM.md.
+
+A separate CI workflow validates both archives, inspects extraction paths,
+checks the GPL-3.0-or-later/OpenSSL exception notices and signed updater
+source, and launches the unprivileged first-run GUI. This is still an
+engineering review only. Telegram remains mandatory in the approved Standard
+and Complete matrix, but no Telegram binary is installed in the ISO until the
+per-user update/data path and redistribution review pass.
