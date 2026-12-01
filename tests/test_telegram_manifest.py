@@ -94,6 +94,28 @@ class TelegramManifestTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "duplicate non-directory"):
                 MODULE.inspect_archive(archive_path, "linux-x64")
 
+    def test_source_archive_extracts_only_reviewed_files(self):
+        required = [
+            "tdesktop-7.4.7-full/LEGAL",
+            "tdesktop-7.4.7-full/LICENSE",
+            "tdesktop-7.4.7-full/Telegram/SourceFiles/core/update_verify.h",
+            "tdesktop-7.4.7-full/Telegram/SourceFiles/core/update_keys.h",
+            "tdesktop-7.4.7-full/Telegram/SourceFiles/_other/updater_linux.cpp",
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            archive_path = Path(directory) / "source.tar.gz"
+            with tarfile.open(archive_path, "w:gz") as archive:
+                for name in required + ["tdesktop-7.4.7-full/unneeded.bin"]:
+                    item = tarfile.TarInfo(name)
+                    item.size = 4
+                    archive.addfile(item, io.BytesIO(b"data"))
+            destination = Path(directory) / "selected"
+            details = MODULE.safe_extract(archive_path, destination, "source")
+            self.assertEqual(len(details["required_source_files"]), 5)
+            self.assertTrue((destination / "LEGAL").is_file())
+            self.assertTrue((destination / "Telegram/SourceFiles/core/update_verify.h").is_file())
+            self.assertFalse((destination / "unneeded.bin").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
