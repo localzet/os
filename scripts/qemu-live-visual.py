@@ -319,6 +319,36 @@ def verify_terminal_palette(path: Path, theme: str) -> dict:
     return verify_terminal_palette_sample(theme, color, count, total, path)
 
 
+def verify_gtk_glass_sample(theme: str, channel_stddev: tuple[float, float, float]) -> dict:
+    if theme not in TERMINAL_PALETTE_BACKGROUNDS:
+        raise RuntimeError(f"Unknown Aurora theme for GTK glass check: {theme}")
+    spread = max(channel_stddev)
+    if spread < 2.5:
+        raise RuntimeError(
+            f"Nautilus surface is opaque in Aurora {theme.title()}: "
+            f"wallpaper detail spread is {spread:.2f}"
+        )
+    return {
+        "surface": "Nautilus",
+        "theme": theme,
+        "sample_region": [1120, 700, 1200, 780],
+        "wallpaper_detail_stddev": [round(value, 2) for value in channel_stddev],
+    }
+
+
+def verify_gtk_glass_surface(path: Path, theme: str) -> dict:
+    from PIL import Image, ImageStat
+
+    with Image.open(path) as image:
+        if image.size != (WIDTH, HEIGHT):
+            raise RuntimeError(f"Unexpected Nautilus framebuffer size: {image.size}")
+        region = image.convert("RGB").crop((1120, 700, 1200, 780))
+        channel_stddev = tuple(ImageStat.Stat(region).stddev)
+    result = verify_gtk_glass_sample(theme, channel_stddev)
+    result["frame"] = path.name
+    return result
+
+
 def capture_shell_scenes(
     qmp: QMP,
     agent: GuestControl,
@@ -340,7 +370,10 @@ def capture_shell_scenes(
     agent.call("desktop_ready")
 
     ready = agent.call("open_app", {"app": "files"})
-    capture(qmp, output, f"{theme}-nautilus", theme, records, ready)
+    record = capture(qmp, output, f"{theme}-nautilus", theme, records, ready)
+    record["gtk_glass_render"] = verify_gtk_glass_surface(
+        output / f"{theme}-nautilus.png", theme,
+    )
     agent.call("close_app", {"app": "files"})
     agent.call("desktop_ready")
 

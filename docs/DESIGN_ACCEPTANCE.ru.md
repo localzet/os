@@ -25,6 +25,10 @@
   исходный снимок; ошибки отката сохраняют данные восстановления.
   Apply/restore используют общий
   межпроцессный lock.
+- Appearance поддерживает GTK4 приложения пользовательским Aurora stylesheet:
+  блок темы записывается в `gtk-4.0/gtk.css`, исходный файл и его права входят
+  в тот же restore point. Пользовательские правила сохраняются, symlink
+  отклоняется. Рендер этого слоя ещё требует нового QEMU прогона.
 - Первые значения Live-сессии: горные Aurora Blue wallpaper, тема значков
   `Localzet`, dark scheme и Blue-акцент. Ручной вход в Appearance не требуется.
 - Dock обновляет pinned apps при изменении `changed::pinned-apps` и освобождает
@@ -46,11 +50,12 @@
 | DEB, icon cache и GSettings schema | PASS (previous run) | Ранее собранный DEB проверен во временном каталоге; повторить после итоговых правок |
 | Shell extension bundle | PASS (previous run) | Ранее проверен ZIP и schema; повторить после итоговых правок |
 | Metadata desktop entries | PASS (previous run) | `desktop-file-validate`, AppStream; повторить в итоговом цикле |
-| Apply/rollback/restore concurrency | PENDING | Регрессионные тесты добавлены; выполнить актуальный `make test` и UI-сценарий |
+| Apply/rollback/restore concurrency | PASS (166 local tests, QEMU run 46011509990) | Settings apply/restore подтверждены в UI сценарии; CSS snapshot, rollback, restore и сериализация покрыты локально |
 | Dock pinned-app signal lifecycle | PENDING | Обработчик и disconnect добавлены; выполнить проверки и осмотреть полный Dock |
-| First-login defaults | PENDING | Проверить кадр полной Live-сессии: Aurora Blue mountains и `Localzet` icon theme |
-| GTK icon lookup и Shell журнал | PENDING | QEMU-гость проверяет фактические 120 локальных SVG-имён, upstream Nautilus/Ptyxis и `JS ERROR` после полного сценария |
-| GNOME 50 Wayland captures | PENDING | QEMU framebuffer: desktop/Dock, Nautilus, Launcher, Quick Settings, Appearance, Settings, notifications для каждой темы и restore |
+| First-login defaults | PASS (run 46011509990) | `first-login-defaults.png` и manifest: Blue wallpaper, `Localzet` icon theme, dark scheme и Blue accent до открытия Appearance |
+| GTK icon lookup и Shell журнал | PASS (run 46011509990) | 122/122 Localzet SVG имён разрешены внутри `/usr/share/icons/Localzet`; Nautilus/Ptyxis берут upstream hicolor; Shell JS errors: 0 |
+| GNOME 50 Wayland captures | PASS (run 46011509990) | 31 кадр QMP/Wayland, 1536×1024; полный набор 9 сцен Blue/Purple/Black, первый вход и restore. Это подтверждает захват, не качество дизайна |
+| Nautilus GTK4 glass | PENDING | В run 46011509990 Nautilus был плоским непрозрачным окном. Новый user stylesheet ожидает повторного рендера; QEMU gate проверяет детализацию wallpaper в пустой области окна |
 | Comparison to approved PNG | NOT ACCEPTED | Вручную осмотреть все сцены, записать конкретные расхождения и исправить их до решения владельца |
 | Ранее снятые DevKit/Xvfb кадры | REJECTED | Blue/Purple/Black различались менее чем на 0,01% пикселей и не подтверждали качество всей сессии |
 | QEMU BIOS/UEFI boot-marker | PASS (previous run) | Проверка загрузки не является тестом установки или дизайн-приёмкой |

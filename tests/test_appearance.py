@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -13,6 +14,8 @@ from localzet.settings.appearance import (
     AppearanceError,
     BACKGROUND_SCHEMA,
     EXTENSION_SCHEMA,
+    GTK_CSS_END,
+    GTK_CSS_START,
     INTERFACE_SCHEMA,
     PTYXIS_PROFILE_SCHEMA,
     PTYXIS_SCHEMA,
@@ -55,7 +58,12 @@ class AppearanceTests(unittest.TestCase):
     def setUp(self):
         state_home = tempfile.TemporaryDirectory()
         self.addCleanup(state_home.cleanup)
-        environment = patch.dict("os.environ", {"XDG_STATE_HOME": state_home.name})
+        config_home = tempfile.TemporaryDirectory()
+        self.addCleanup(config_home.cleanup)
+        environment = patch.dict("os.environ", {
+            "XDG_STATE_HOME": state_home.name,
+            "XDG_CONFIG_HOME": config_home.name,
+        })
         environment.start()
         self.addCleanup(environment.stop)
 
@@ -102,6 +110,80 @@ class AppearanceTests(unittest.TestCase):
             restore_appearance(store=settings, snapshot=snapshot)
 
         self.assertEqual(settings.get(INTERFACE_SCHEMA, "gtk-theme"), "Yaru-dark")
+
+    def test_gtk_user_css_tracks_theme_and_restores_original_content(self):
+        settings = FakeSettings()
+        config_home = Path(os.environ["XDG_CONFIG_HOME"])
+        css_path = config_home / "gtk-4.0" / "gtk.css"
+        css_path.parent.mkdir()
+        original = b"/* Keep the user's GTK rules. */\nbutton { padding: 2px; }\n"
+        css_path.write_bytes(original)
+        with tempfile.TemporaryDirectory() as directory:
+            snapshot = Path(directory) / "appearance.json"
+            apply_appearance("purple", store=settings, snapshot=snapshot)
+            purple_css = css_path.read_text(encoding="utf-8")
+            self.assertIn(GTK_CSS_START, purple_css)
+            self.assertIn("@define-color accent_bg_color #bb84e8;", purple_css)
+            self.assertIn("background-color: rgba(32, 17, 46, 0.84);", purple_css)
+            self.assertNotIn("@import", purple_css)
+            self.assertIn("Keep the user's GTK rules", purple_css)
+
+            apply_appearance("black", store=settings, snapshot=snapshot)
+            black_css = css_path.read_text(encoding="utf-8")
+            self.assertIn("@define-color accent_bg_color #b476ed;", black_css)
+            self.assertNotIn("@define-color accent_bg_color #bb84e8;", black_css)
+            self.assertIn(GTK_CSS_END, black_css)
+
+            result = restore_appearance(store=settings, snapshot=snapshot)
+
+        self.assertEqual(result.pending, 0)
+        self.assertEqual(css_path.read_bytes(), original)
+
+    def test_gtk_user_css_created_for_aurora_is_removed_on_restore(self):
+        settings = FakeSettings()
+        config_home = Path(os.environ["XDG_CONFIG_HOME"])
+        css_path = config_home / "gtk-4.0" / "gtk.css"
+        with tempfile.TemporaryDirectory() as directory:
+            snapshot = Path(directory) / "appearance.json"
+            apply_appearance("blue", store=settings, snapshot=snapshot)
+            self.assertTrue(css_path.is_file())
+            restore_appearance(store=settings, snapshot=snapshot)
+        self.assertFalse(css_path.exists())
+
+    def test_gtk_user_css_symlink_blocks_apply_before_settings_change(self):
+        settings = FakeSettings()
+        before = settings.values.copy()
+        config_home = Path(os.environ["XDG_CONFIG_HOME"])
+        gtk_dir = config_home / "gtk-4.0"
+        gtk_dir.mkdir()
+        outside = config_home / "outside.css"
+        outside.write_text("button { color: red; }", encoding="utf-8")
+        (gtk_dir / "gtk.css").symlink_to(outside)
+        with tempfile.TemporaryDirectory() as directory:
+            snapshot = Path(directory) / "appearance.json"
+            with self.assertRaisesRegex(AppearanceError, "символической ссылкой"):
+                apply_appearance("purple", store=settings, snapshot=snapshot)
+            self.assertFalse(snapshot.exists())
+        self.assertEqual(settings.values, before)
+
+    def test_gtk_user_css_rolls_back_when_later_apply_step_fails(self):
+        settings = FakeSettings()
+        before = settings.values.copy()
+        config_home = Path(os.environ["XDG_CONFIG_HOME"])
+        css_path = config_home / "gtk-4.0" / "gtk.css"
+        css_path.parent.mkdir()
+        original = b"/* Existing user theme. */\n"
+        css_path.write_bytes(original)
+        with tempfile.TemporaryDirectory() as directory:
+            snapshot = Path(directory) / "appearance.json"
+            with patch(
+                "localzet.settings.appearance._write_local_appearance",
+                side_effect=OSError("simulated local fallback failure"),
+            ), self.assertRaisesRegex(AppearanceError, "Не удалось применить тему"):
+                apply_appearance("purple", store=settings, snapshot=snapshot)
+            self.assertTrue(snapshot.is_file())
+        self.assertEqual(settings.values, before)
+        self.assertEqual(css_path.read_bytes(), original)
 
     def test_snapshot_rejects_untrusted_ptyxis_profile_path(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import ast
+import base64
+import binascii
 from contextlib import contextmanager
 from dataclasses import dataclass
 import fcntl
@@ -24,6 +26,11 @@ INTERFACE_SCHEMA = "org.gnome.desktop.interface"
 BACKGROUND_SCHEMA = "org.gnome.desktop.background"
 LOCAL_SCHEMA = "com.localzet.settings"
 LOCAL_APPEARANCE_KEY = "appearance"
+GTK_CSS_KEY = "gtk-css"
+GTK_CSS_STATE_PREFIX = "localzet-gtk-css-v1:"
+GTK_CSS_MAX_BYTES = 256 * 1024
+GTK_CSS_START = "/* Localzet Aurora override start */"
+GTK_CSS_END = "/* Localzet Aurora override end */"
 PTYXIS_SCHEMA = "org.gnome.Ptyxis"
 PTYXIS_PROFILE_SCHEMA = "org.gnome.Ptyxis.Profile"
 P = ParamSpec("P")
@@ -37,6 +44,7 @@ SAFE_KEYS = {
     (BACKGROUND_SCHEMA, "picture-uri"),
     (BACKGROUND_SCHEMA, "picture-uri-dark"),
     (LOCAL_SCHEMA, LOCAL_APPEARANCE_KEY),
+    (LOCAL_SCHEMA, GTK_CSS_KEY),
 }
 
 
@@ -238,12 +246,142 @@ def _gtk_theme_name(theme: str) -> str:
 
 
 def _gtk_theme_available(theme: str) -> bool:
+    return _gtk_theme_css_path(theme) is not None
+
+
+def _gtk_theme_css_path(theme: str) -> Path | None:
     name = _gtk_theme_name(theme)
     candidates = (
         Path("/usr/share/themes") / name / "gtk-4.0/gtk.css",
         ROOT / "theme/gtk" / name / "gtk-4.0/gtk.css",
     )
-    return any(path.is_file() for path in candidates)
+    return next((path for path in candidates if path.is_file()), None)
+
+
+def _gtk_user_css_path() -> Path:
+    configured = os.environ.get("XDG_CONFIG_HOME")
+    root = Path(configured) if configured else Path.home() / ".config"
+    if not root.is_absolute():
+        raise AppearanceError("XDG_CONFIG_HOME должен быть абсолютным путём")
+    return root / "gtk-4.0" / "gtk.css"
+
+
+def _read_gtk_user_css() -> tuple[bytes | None, int]:
+    path = _gtk_user_css_path()
+    theme_dir = path.parent
+    if theme_dir.is_symlink() or path.is_symlink():
+        raise AppearanceError("Пользовательский GTK CSS не должен быть символической ссылкой")
+    if not path.exists():
+        return None, 0o600
+    try:
+        metadata = path.stat(follow_symlinks=False)
+        if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.getuid()
+                or metadata.st_nlink != 1 or metadata.st_size > GTK_CSS_MAX_BYTES):
+            raise AppearanceError("Пользовательский GTK CSS имеет неверный тип или владельца")
+        return path.read_bytes(), stat.S_IMODE(metadata.st_mode)
+    except OSError as error:
+        raise AppearanceError("Не удалось прочитать пользовательский GTK CSS") from error
+
+
+def _gtk_css_state() -> str:
+    content, mode = _read_gtk_user_css()
+    state = {"exists": content is not None}
+    if content is not None:
+        state.update({
+            "mode": mode,
+            "content": base64.b64encode(content).decode("ascii"),
+        })
+    return GTK_CSS_STATE_PREFIX + json.dumps(state, separators=(",", ":"))
+
+
+def _decode_gtk_css_state(value: str) -> tuple[bytes | None, int]:
+    if not value.startswith(GTK_CSS_STATE_PREFIX):
+        raise AppearanceError("Файл восстановления содержит неверное состояние GTK CSS")
+    try:
+        state = json.loads(value[len(GTK_CSS_STATE_PREFIX):])
+    except json.JSONDecodeError as error:
+        raise AppearanceError("Файл восстановления содержит неверное состояние GTK CSS") from error
+    if state == {"exists": False}:
+        return None, 0o600
+    if (not isinstance(state, dict) or set(state) != {"exists", "mode", "content"}
+            or state.get("exists") is not True or type(state.get("mode")) is not int
+            or not 0 <= state["mode"] <= 0o777 or not isinstance(state.get("content"), str)):
+        raise AppearanceError("Файл восстановления содержит неверное состояние GTK CSS")
+    try:
+        content = base64.b64decode(state["content"], validate=True)
+    except (ValueError, binascii.Error) as error:
+        raise AppearanceError("Файл восстановления содержит неверное состояние GTK CSS") from error
+    if len(content) > GTK_CSS_MAX_BYTES:
+        raise AppearanceError("Сохранённый GTK CSS превышает допустимый размер")
+    return content, state["mode"]
+
+
+def _write_gtk_css_state(value: str) -> None:
+    content, mode = _decode_gtk_css_state(value)
+    path = _gtk_user_css_path()
+    if path.parent.is_symlink() or path.is_symlink():
+        raise AppearanceError("Пользовательский GTK CSS не должен быть символической ссылкой")
+    if content is None:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            raise AppearanceError("Не удалось восстановить пользовательский GTK CSS") from error
+        return
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        descriptor, temporary = tempfile.mkstemp(prefix=".localzet-gtk-", dir=path.parent)
+        try:
+            os.fchmod(descriptor, mode)
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        except BaseException:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
+    except (OSError, AppearanceError) as error:
+        raise AppearanceError("Не удалось применить пользовательский GTK CSS") from error
+
+
+def _strip_gtk_theme_override(content: bytes) -> bytes:
+    text = content.decode("utf-8")
+    start = text.find(GTK_CSS_START)
+    end = text.find(GTK_CSS_END)
+    if start == -1 and end == -1:
+        return content
+    if start == -1 or end < start:
+        raise AppearanceError("Пользовательский GTK CSS содержит повреждённый блок Aurora")
+    end += len(GTK_CSS_END)
+    return (text[:start] + text[end:]).lstrip("\r\n").encode("utf-8")
+
+
+def _write_gtk_theme_override(theme: str) -> None:
+    source = _gtk_theme_css_path(theme)
+    if source is None:
+        return
+    current, mode = _read_gtk_user_css()
+    original = _strip_gtk_theme_override(current or b"")
+    try:
+        theme_css = source.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise AppearanceError("Не удалось прочитать тему GTK для Aurora") from error
+    theme_lines = [
+        line for line in theme_css.splitlines()
+        if not line.lstrip().startswith("@import ")
+    ]
+    theme_rules = "\n".join(theme_lines).strip()
+    block = f"{GTK_CSS_START}\n{theme_rules}\n{GTK_CSS_END}\n".encode("utf-8")
+    separator = b"\n" if original else b""
+    state = GTK_CSS_STATE_PREFIX + json.dumps({
+        "exists": True,
+        "mode": mode,
+        "content": base64.b64encode(block + separator + original).decode("ascii"),
+    }, separators=(",", ":"))
+    _write_gtk_css_state(state)
 
 
 def _changes(theme: str) -> list[SettingValue]:
@@ -394,6 +532,8 @@ def _read_snapshot(path: Path) -> list[SettingValue]:
         if ((schema, key) == (LOCAL_SCHEMA, LOCAL_APPEARANCE_KEY)
                 and value not in THEMES):
             raise AppearanceError("Файл восстановления содержит неизвестную тему")
+        if (schema, key) == (LOCAL_SCHEMA, GTK_CSS_KEY):
+            _decode_gtk_css_state(value)
         values.append(SettingValue(schema, key, value))
     return values
 
@@ -438,6 +578,8 @@ def apply_appearance(
         LOCAL_APPEARANCE_KEY,
         current_appearance(settings),
     ))
+    if any((item.schema, item.key) == (INTERFACE_SCHEMA, "gtk-theme") for item in changes):
+        original.append(SettingValue(LOCAL_SCHEMA, GTK_CSS_KEY, _gtk_css_state()))
     if not target.exists():
         _write_snapshot(target, original)
     else:
@@ -450,14 +592,23 @@ def apply_appearance(
             _write_snapshot(target, saved + newly_available)
 
     applied: list[SettingValue] = []
+    gtk_css_applied = False
     try:
         for item in changes:
             settings.set(item.schema, item.key, item.value)
             applied.append(item)
+        if any((item.schema, item.key) == (LOCAL_SCHEMA, GTK_CSS_KEY) for item in original):
+            _write_gtk_theme_override(theme)
+            gtk_css_applied = True
         _write_local_appearance(theme)
     except Exception as error:
         rollback_errors = []
         before = {(item.schema, item.key): item.value for item in original}
+        if gtk_css_applied:
+            try:
+                _write_gtk_css_state(before[(LOCAL_SCHEMA, GTK_CSS_KEY)])
+            except Exception as rollback_error:
+                rollback_errors.append(str(rollback_error))
         for item in reversed(applied):
             try:
                 settings.set(item.schema, item.key, before[(item.schema, item.key)])
@@ -498,7 +649,10 @@ def restore_appearance(
     settings = store or GSettingsStore()
     unavailable = [
         item for item in values
-        if (item.schema, item.key) != (LOCAL_SCHEMA, LOCAL_APPEARANCE_KEY)
+        if (item.schema, item.key) not in {
+            (LOCAL_SCHEMA, LOCAL_APPEARANCE_KEY),
+            (LOCAL_SCHEMA, GTK_CSS_KEY),
+        }
         and not settings.supports(item.schema, item.key)
     ]
     pending = [
@@ -516,6 +670,8 @@ def restore_appearance(
             item.key,
             (_read_local_appearance() or current_appearance(settings))
             if (item.schema, item.key) == (LOCAL_SCHEMA, LOCAL_APPEARANCE_KEY)
+            else _gtk_css_state()
+            if (item.schema, item.key) == (LOCAL_SCHEMA, GTK_CSS_KEY)
             else settings.get(item.schema, item.key),
         )
         for item in available
@@ -525,6 +681,8 @@ def restore_appearance(
         for item in available:
             if (item.schema, item.key) == (LOCAL_SCHEMA, LOCAL_APPEARANCE_KEY):
                 _write_local_appearance(item.value)
+            elif (item.schema, item.key) == (LOCAL_SCHEMA, GTK_CSS_KEY):
+                _write_gtk_css_state(item.value)
             else:
                 settings.set(item.schema, item.key, item.value)
             restored.append(item)
@@ -535,6 +693,8 @@ def restore_appearance(
             try:
                 if (item.schema, item.key) == (LOCAL_SCHEMA, LOCAL_APPEARANCE_KEY):
                     _write_local_appearance(before[(item.schema, item.key)])
+                elif (item.schema, item.key) == (LOCAL_SCHEMA, GTK_CSS_KEY):
+                    _write_gtk_css_state(before[(item.schema, item.key)])
                 else:
                     settings.set(item.schema, item.key, before[(item.schema, item.key)])
             except Exception as rollback_error:
@@ -555,7 +715,10 @@ def restore_appearance(
             "Настройки восстановлены, но не удалось обновить файл восстановления"
         ) from error
     restored_settings = sum(
-        (item.schema, item.key) != (LOCAL_SCHEMA, LOCAL_APPEARANCE_KEY)
+        (item.schema, item.key) not in {
+            (LOCAL_SCHEMA, LOCAL_APPEARANCE_KEY),
+            (LOCAL_SCHEMA, GTK_CSS_KEY),
+        }
         for item in restored
     )
     return RestoreResult(restored=restored_settings, pending=len(pending))

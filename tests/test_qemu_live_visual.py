@@ -259,6 +259,16 @@ class QemuLiveVisualTests(unittest.TestCase):
                 "purple", (10, 17, 32), 4096, 4096,
             )
 
+    def test_nautilus_framebuffer_must_show_backdrop_through_glass(self):
+        result = visual_script.verify_gtk_glass_sample(
+            "purple", (4.1, 3.2, 4.8),
+        )
+        self.assertEqual(result["surface"], "Nautilus")
+        self.assertGreater(max(result["wallpaper_detail_stddev"]), 2.5)
+
+        with self.assertRaisesRegex(RuntimeError, "Nautilus surface is opaque"):
+            visual_script.verify_gtk_glass_sample("black", (0.0, 0.0, 0.0))
+
     @patch("qemu_live_visual.os.access", return_value=True)
     def test_auto_uses_kvm_when_device_is_accessible(self, access):
         self.assertEqual(choose_acceleration("auto"), "kvm")
