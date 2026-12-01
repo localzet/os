@@ -47,6 +47,12 @@ same_disk() {
        "$(lsblk -dn -o TYPE "$byid")" == disk &&
        "$(lsblk -dn -o RO "$byid")" == 0 ]]
 }
+qemu_guest() {
+    local virtualization
+    virtualization="$(systemd-detect-virt --vm 2>/dev/null || true)"
+    [[ "$virtualization" == qemu || "$virtualization" == kvm ]] &&
+        grep -qiE 'qemu|kvm' /sys/class/dmi/id/product_name /sys/class/dmi/id/sys_vendor
+}
 same_disk
 [[ "$disk" == "$expected_disk" ]]
 [[ "$(lsblk -dn -o SIZE -b "$byid")" -ge 34359738368 ]]
