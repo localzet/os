@@ -8,6 +8,7 @@ import os
 from pathlib import Path, PurePosixPath
 import posixpath
 import re
+import shutil
 import tarfile
 import tempfile
 import urllib.request
@@ -17,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "config/upstream/telegram.json"
 BASE = "https://github.com/telegramdesktop/tdesktop/releases/download"
 MAX_ASSET_BYTES = 512 * 1024 * 1024
-MAX_ARCHIVE_FILES = 30000
-MAX_UNPACKED_BYTES = 1024 * 1024 * 1024
+MAX_ARCHIVE_FILES = 250000
+MAX_UNPACKED_BYTES = 4 * 1024 * 1024 * 1024
 ALLOWED_REDIRECT_HOSTS = {"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 
 
@@ -75,8 +76,12 @@ def _safe_member_path(name: str) -> str:
 def inspect_archive(path: Path, kind: str) -> dict:
     if kind not in ("linux-x64", "source"):
         raise ValueError("unknown Telegram archive kind")
+    required = ("LEGAL", "LICENSE", "Telegram/SourceFiles/core/update_verify.h",
+                "Telegram/SourceFiles/core/update_keys.h", "Telegram/SourceFiles/_other/updater_linux.cpp")
     names = {}
     members = []
+    required_paths = {}
+    icons = []
     unpacked = 0
     with tarfile.open(path, mode="r:*") as archive:
         for index, member in enumerate(archive):
@@ -106,8 +111,19 @@ def inspect_archive(path: Path, kind: str) -> dict:
                     raise ValueError(f"archive link escapes root: {normalized}")
             else:
                 raise ValueError(f"unsupported archive entry type: {normalized}")
-            members.append((normalized, member))
-    if not members:
+            if kind == "linux-x64":
+                members.append((normalized, member))
+            elif member.isfile():
+                for suffix in required:
+                    if normalized == suffix or normalized.endswith("/" + suffix):
+                        if suffix in required_paths:
+                            raise ValueError(f"duplicate required source file: {suffix}")
+                        required_paths[suffix] = normalized
+                if len(icons) < 40 and PurePosixPath(normalized).suffix.lower() in (".png", ".svg", ".xpm"):
+                    if "Telegram/Resources/" in normalized:
+                        icons.append(normalized)
+
+    if not names:
         raise ValueError("empty Telegram archive")
     if kind == "linux-x64":
         executables = [name for name, member in members
@@ -115,24 +131,37 @@ def inspect_archive(path: Path, kind: str) -> dict:
         if len(executables) != 1:
             raise ValueError("expected exactly one executable Telegram binary")
         root = PurePosixPath(executables[0]).parts[0]
-        icons = sorted(name for name, member in members
-                       if member.isfile() and PurePosixPath(name).suffix.lower() in (".png", ".svg", ".xpm"))
-        return {"kind": kind, "entries": len(members), "unpacked_bytes": unpacked,
-                "root": root, "executable": executables[0], "icon_candidates": icons[:40]}
-    required = ("LEGAL", "LICENSE", "Telegram/SourceFiles/core/update_verify.h",
-                "Telegram/SourceFiles/core/update_keys.h", "Telegram/SourceFiles/_other/updater_linux.cpp")
+        return {"kind": kind, "entries": len(names), "unpacked_bytes": unpacked,
+                "root": root, "executable": executables[0], "icon_candidates": icons}
     for suffix in required:
-        if not any(name == suffix or name.endswith("/" + suffix) for name, _ in members):
+        if suffix not in required_paths:
             raise ValueError(f"source archive is missing {suffix}")
-    return {"kind": kind, "entries": len(members), "unpacked_bytes": unpacked,
-            "required_source_files": list(required)}
+    return {"kind": kind, "entries": len(names), "unpacked_bytes": unpacked,
+            "required_source_files": required_paths, "icon_candidates": icons}
 
 
 def safe_extract(path: Path, destination: Path, kind: str) -> dict:
     details = inspect_archive(path, kind)
     destination.mkdir(parents=True, exist_ok=False)
+    if kind == "linux-x64":
+        with tarfile.open(path, mode="r:*") as archive:
+            archive.extractall(destination, filter="data")
+        return details
+    required = set(details["required_source_files"].values())
     with tarfile.open(path, mode="r:*") as archive:
-        archive.extractall(destination, filter="data")
+        for member in archive:
+            if not member.isfile() or member.name not in required:
+                continue
+            normalized = _safe_member_path(member.name)
+            parts = PurePosixPath(normalized).parts
+            relative = PurePosixPath(*parts[1:]) if len(parts) > 1 else PurePosixPath(parts[0])
+            target = destination.joinpath(*relative.parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            source = archive.extractfile(member)
+            if source is None:
+                raise ValueError(f"cannot read selected source file: {normalized}")
+            with source, target.open("xb") as output:
+                shutil.copyfileobj(source, output)
     return details
 
 
