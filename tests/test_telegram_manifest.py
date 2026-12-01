@@ -101,6 +101,8 @@ class TelegramManifestTests(unittest.TestCase):
             "tdesktop-7.4.7-full/Telegram/SourceFiles/core/update_verify.h",
             "tdesktop-7.4.7-full/Telegram/SourceFiles/core/update_keys.h",
             "tdesktop-7.4.7-full/Telegram/SourceFiles/_other/updater_linux.cpp",
+            "tdesktop-7.4.7-full/Telegram/Resources/art/icon512.png",
+            "tdesktop-7.4.7-full/Telegram/Resources/art/icon256.png",
         ]
         with tempfile.TemporaryDirectory() as directory:
             archive_path = Path(directory) / "source.tar.gz"
@@ -111,7 +113,7 @@ class TelegramManifestTests(unittest.TestCase):
                     archive.addfile(item, io.BytesIO(b"data"))
             destination = Path(directory) / "selected"
             details = MODULE.safe_extract(archive_path, destination, "source")
-            self.assertEqual(len(details["required_source_files"]), 5)
+            self.assertEqual(len(details["required_source_files"]), 7)
             self.assertTrue((destination / "LEGAL").is_file())
             self.assertTrue((destination / "Telegram/SourceFiles/core/update_verify.h").is_file())
             self.assertFalse((destination / "unneeded.bin").exists())
