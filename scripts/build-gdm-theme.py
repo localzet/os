@@ -191,12 +191,35 @@ def main() -> int:
         original_file = custom_dir / "original-resource.path"
         if not original_file.exists():
             original_file.write_text(source_rel + "\n", encoding="utf-8")
-        (custom_dir / "source-resource.sha256").write_text(
-            hashlib.sha256(source.read_bytes()).hexdigest() + "\n", encoding="ascii"
+        source_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+        custom_sha = hashlib.sha256(custom_path.read_bytes()).hexdigest()
+        (custom_dir / "source-resource.sha256").write_text(source_sha + "\n", encoding="ascii")
+        (custom_dir / "custom-resource.sha256").write_text(custom_sha + "\n", encoding="ascii")
+
+        owner_lines = run(root, "/usr/bin/dpkg-query", "-S", "--", source_rel).stdout.splitlines()
+        owner_line = next((line for line in owner_lines if ": " in line), "")
+        if not owner_line:
+            raise RuntimeError(f"No dpkg owner found for upstream GDM resource: {source_rel}")
+        owner_field = owner_line.split(": ", 1)[0]
+        owner = owner_field.split(", ", 1)[0]
+        package_name = owner.split(":", 1)[0]
+        version = run(root, "/usr/bin/dpkg-query", "-W", f"-f=\u0024{{Version}}", owner).stdout.strip()
+        copyright_path = f"/usr/share/doc/{package_name}/copyright"
+        if not (root / copyright_path.lstrip("/")).is_file():
+            raise RuntimeError(f"Upstream GDM theme copyright file is missing: {copyright_path}")
+        notice = (
+            "Localzet Aurora GDM theme derivative\\n"
+            f"Upstream package: {owner}\\n"
+            f"Upstream version: {version}\\n"
+            f"Source resource: {source_rel}\\n"
+            f"Upstream copyright: {copyright_path}\\n"
+            f"Source SHA-256: {source_sha}\\n"
+            f"Generated resource SHA-256: {custom_sha}\\n"
+            "Localzet modifies only the #lockDialogGroup background to use the\\n"
+            "bundled Aurora wallpaper. All other upstream resource entries are\\n"
+            "preserved. The package-owned source resource is not overwritten.\\n"
         )
-        (custom_dir / "custom-resource.sha256").write_text(
-            hashlib.sha256(custom_path.read_bytes()).hexdigest() + "\n", encoding="ascii"
-        )
+        (custom_dir / "NOTICE").write_text(notice, encoding="utf-8")
         run(
             root,
             "/usr/bin/update-alternatives",
