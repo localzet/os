@@ -23,6 +23,9 @@ class InstalledWinePrefixArchiveSmokeTests(unittest.TestCase):
             "Wine prefix backup overwrote an existing archive",
             "Wine prefix restore overwrote an existing profile",
             "LOCALZET_CANDIDATE_WINDOWS_PREFIX_ARCHIVE_READY",
+            'optical_mapping = source / "dosdevices/d::"',
+            'manifest["omitted_device_links"]',
+            're.fullmatch(r"/dev/(?:sr[0-9]{1,3}|cdrom|dvd|cdrw|dvdrw)", optical_target)',
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, script)
