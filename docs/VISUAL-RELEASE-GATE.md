@@ -42,7 +42,7 @@ larger Dock glyphs are included.
 
 This code does not establish full GNOME acceptance. The real-session matrix,
 approved-reference comparison, scale/accessibility review and UEFI gate remain
-open; see [`DESIGN_ACCEPTANCE.ru.md`](DESIGN_ACCEPTANCE.ru.md). The Dock and
+open; see [`DESIGN-ACCEPTANCE.ru.md`](DESIGN-ACCEPTANCE.ru.md). The Dock and
 launcher use GNOME Shell's background blur effect with restrained opacity,
 borders and shadows from the approved glass tokens. If the effect is
 unavailable, they fall back to translucent surfaces without blur. The QEMU
