@@ -8,10 +8,11 @@ probe_dir=/sys/firmware/qemu_fw_cfg/by_name/opt/localzet/plymouth-probe
 if [[ -r "$probe_dir/raw" && -r "$probe_dir/size" ]]; then
     size="$(tr -d '[:space:]' < "$probe_dir/size")"
     if [[ "$size" =~ ^[1-9][0-9]{0,2}$ ]] && (( size <= 64 )); then
-        marker="$(timeout 2s head -c "$size" "$probe_dir/raw")"
-        if [[ "$marker" == "localzet-plymouth-probe" ]]; then
-            printf 'LOCALZET_PLYMOUTH_READY\n' > /dev/ttyS0
-            sleep 5
+        if marker="$(timeout 2s head -c "$size" "$probe_dir/raw" 2>/dev/null)"; then
+            if [[ "$marker" == "localzet-plymouth-probe" ]]; then
+                printf 'LOCALZET_PLYMOUTH_READY\n' > /dev/ttyS0
+                sleep 5
+            fi
         fi
     fi
 fi
