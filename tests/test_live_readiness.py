@@ -64,7 +64,7 @@ class LiveReadinessTests(unittest.TestCase):
         first = run.call_args_list[0].args
         second = run.call_args_list[1].args
         self.assertIn("org.gnome.SessionManager", first)
-        self.assertIn("IsSessionRunning", first)
+        self.assertTrue(any(argument.endswith("IsSessionRunning") for argument in first))
         self.assertIn("gnome-extensions", second)
         self.assertIn("--active", second)
 
