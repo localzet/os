@@ -119,10 +119,10 @@ jobs:
           python3 scripts/review-deb-copyrights.py "$RUNNER_TEMP/candidate-root" \
             --inventory dist/package-inventory.json --output dist/license-analysis.json
       - name: Boot the exact candidate in BIOS
-        run: python3 scripts/qemu-iso-smoke.py dist/localzet-aurora-complete-rc.iso --firmware bios --timeout 480 --marker LOCALZET_LIVE_READY --log dist/bios.log
+        run: python3 scripts/qemu-iso-smoke.py dist/localzet-aurora-complete-rc.iso --firmware bios --timeout 480 --marker LOCALZET_LIVE_READY --log dist/bios.log --grub-screenshot dist/grub-bios.ppm --grub-capture-delay 2.5
       - name: Boot the exact candidate in UEFI (TCG)
         if: ${{ !cancelled() && steps.assemble.outcome == 'success' && steps.inventory.outcome == 'success' }}
-        run: python3 scripts/qemu-iso-smoke.py dist/localzet-aurora-complete-rc.iso --firmware uefi --accel tcg --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd --timeout 600 --marker LOCALZET_LIVE_READY --log dist/uefi.log
+        run: python3 scripts/qemu-iso-smoke.py dist/localzet-aurora-complete-rc.iso --firmware uefi --accel tcg --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd --timeout 600 --marker LOCALZET_LIVE_READY --log dist/uefi.log --grub-screenshot dist/grub-uefi.ppm --grub-capture-delay 3.5
       - name: Verify foreign-disk refusal, then install from USB and validate desktop
         if: ${{ !cancelled() && steps.assemble.outcome == 'success' && steps.inventory.outcome == 'success' }}
         run: |
@@ -152,6 +152,8 @@ jobs:
             dist/bios.ppm
             dist/uefi.log
             dist/uefi.ppm
+            dist/grub-bios.ppm
+            dist/grub-uefi.ppm
             dist/filesystem.manifest
             dist/package-inventory.json
             dist/license-analysis.json
