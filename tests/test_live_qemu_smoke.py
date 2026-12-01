@@ -50,6 +50,16 @@ class QemuVisibleDesktopTests(unittest.TestCase):
         )[0]
         self.assertIn("--firmware uefi --accel tcg", uefi)
 
+    def test_candidate_pr_avoids_duplicate_full_iso_builds(self):
+        condition = ("github.head_ref == 'fix/aurora-candidate-visual-acceptance' "
+                     "&& github.base_ref == 'integration/aurora-professional-candidate'")
+        for path in (
+            ".github/workflows/interactive-install-candidate.yml",
+            ".github/workflows/live-iso.yml",
+            ".github/workflows/uefi-install-smoke.yml",
+        ):
+            self.assertIn(condition, (ROOT / path).read_text())
+
 
 if __name__ == "__main__":
     unittest.main()
