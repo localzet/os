@@ -1432,7 +1432,13 @@ def create_application():
 
         def clear_detail(self):
             self.detail_id = None
-            self.detail_text.get_buffer().set_text("")
+            item = self.selected()
+            message = (
+                "Снимок не запрошен.\\nВыберите «Метрики» или «Логи», чтобы получить данные по запросу."
+                if item else
+                "Выберите контейнер, чтобы просмотреть метрики и журналы."
+            )
+            self.detail_text.get_buffer().set_text(message)
 
         def render(self):
             old = self.selected()
@@ -1748,6 +1754,12 @@ def create_application():
             self.search.set_sensitive(not self.busy)
             if self.detail_id and (not item or item.id != self.detail_id):
                 self.clear_detail()
+            if self.detail_id is None:
+                self.detail_text.get_buffer().set_text(
+                    "Снимок не запрошен.\\nВыберите «Метрики» или «Логи», чтобы получить данные по запросу."
+                    if item else
+                    "Выберите контейнер, чтобы просмотреть метрики и журналы."
+                )
             running = bool(item and item.state == "running")
             startable = bool(item and item.state in ("created", "exited"))
             self.start_button.set_sensitive(not self.busy and startable)
