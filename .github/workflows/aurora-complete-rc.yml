@@ -112,6 +112,12 @@ jobs:
         run: |
           xorriso -osirrox on -indev dist/localzet-aurora-complete-rc.iso -extract /casper/filesystem.manifest dist/filesystem.manifest
           sudo python3 scripts/collect-release-inventory.py "$RUNNER_TEMP/candidate-root" --iso-manifest dist/filesystem.manifest > dist/package-inventory.json
+      - name: Build machine-assisted DEP-5 license map (never an approval)
+        id: license-analysis
+        if: ${{ success() && steps.inventory.outcome == 'success' }}
+        run: |
+          python3 scripts/review-deb-copyrights.py "$RUNNER_TEMP/candidate-root" \
+            --inventory dist/package-inventory.json --output dist/license-analysis.json
       - name: Boot the exact candidate in BIOS
         run: python3 scripts/qemu-iso-smoke.py dist/localzet-aurora-complete-rc.iso --firmware bios --timeout 480 --marker LOCALZET_LIVE_READY --log dist/bios.log
       - name: Boot the exact candidate in UEFI (TCG)
@@ -148,6 +154,7 @@ jobs:
             dist/uefi.ppm
             dist/filesystem.manifest
             dist/package-inventory.json
+            dist/license-analysis.json
           if-no-files-found: warn
           retention-days: 7
       - name: Record provenance
@@ -189,6 +196,7 @@ jobs:
             dist/usernet.json
             dist/filesystem.manifest
             dist/package-inventory.json
+            dist/license-analysis.json
           compression-level: 0
           retention-days: 7
           if-no-files-found: error
@@ -207,6 +215,7 @@ jobs:
             dist/usernet.json
             dist/filesystem.manifest
             dist/package-inventory.json
+            dist/license-analysis.json
           compression-level: 0
           retention-days: 7
           if-no-files-found: warn

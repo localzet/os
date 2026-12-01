@@ -55,6 +55,24 @@ missing or unsafe notice paths and records redistribution approval as false.
 A matching package inventory or present notice does not establish compliance;
 the workflow never signs or publishes a production release automatically.
 
+## Machine-assisted DEP-5 license map
+
+The unified candidate also emits `license-analysis.json` from the exact
+prepared rootfs and the SHA-256-pinned copyright notices in
+`package-inventory.json`. The report groups the first-line `License:`
+identifiers from Debian DEP-5 paragraphs, recognizes only a conservative
+set of common identifiers, flags unknown/restrictive expressions, and records
+the exact notice hash for each binary package.
+
+This is an evidence-organizing aid only. It is not SPDX validation, legal
+advice, corresponding-source verification, or a redistribution decision.
+A recognized identifier is labelled a candidate for review, not approved;
+every package still requires human review. The script never changes the
+inventory status and always emits `redistribution_approved: false` and
+`legal_review_completed: false`. Missing, escaping, changed, unreadable or
+unparseable notices remain in the manual-review bucket. The distribution
+gate is unchanged and remains fail-closed.
+
 ## Signing after acceptance
 
 The release maintainer controls the production OpenPGP signing key offline.
