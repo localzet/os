@@ -180,12 +180,14 @@ def build_packet(rootfs: Path, inventory_path: Path, analysis_path: Path,
     root = rootfs.resolve(strict=True)
     if root == Path("/") or not root.is_dir():
         raise ValueError("Use a prepared disposable rootfs, not the host")
-    output = output_path.resolve(strict=False)
-    summary_file = summary_path.resolve(strict=False)
+    raw_output = output_path.absolute()
+    raw_summary = summary_path.absolute()
+    if raw_output.is_symlink() or raw_summary.is_symlink():
+        raise ValueError("Refusing symlinked review packet output")
+    output = raw_output.resolve(strict=False)
+    summary_file = raw_summary.resolve(strict=False)
     if output.is_relative_to(root) or summary_file.is_relative_to(root):
         raise ValueError("Review packet output must be outside the target rootfs")
-    if output.is_symlink() or summary_file.is_symlink():
-        raise ValueError("Refusing symlinked review packet output")
     inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
     analysis = json.loads(analysis_path.read_text(encoding="utf-8"))
     if not isinstance(inventory, dict) or not isinstance(analysis, dict):
