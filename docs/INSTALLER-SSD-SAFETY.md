@@ -6,6 +6,8 @@ not available for physical hardware and is not a supported installation path.
 It accepts only the disposable QEMU NVMe device whose serial is LZ_TEST_NVME;
 attaching a physical disk to QEMU does not make it an approved target.**
 
+Both destructive test entry points independently require `systemd-detect-virt --vm` to report QEMU/KVM and matching QEMU/KVM DMI identity. The privileged VM writer also rechecks the exact `LZ_INSTALL_TARGET` serial; the interactive writer requires the disposable `LZ_TEST_NVME` serial. These checks do not authorize physical-disk passthrough to a VM.
+
 The final Localzet OS must install to an explicitly chosen **separate physical SSD** from a signed, verified USB installation medium. The current candidate is intentionally read-only on physical hardware. Its engineering installer is available only in QEMU/KVM and can modify only a disposable virtual disk. Do not expose a physical-install action in the Live ISO until this contract has been tested with multiple virtual disks, UEFI and BIOS modes, reboot, updates and failure recovery.
 
 ## Intended installer

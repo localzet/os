@@ -159,6 +159,17 @@ class QemuOnlyInstallerTests(unittest.TestCase):
         self.assertIn("LZ_TEST_NVME", interactive)
         self.assertIn("systemd-detect-virt --vm", engine)
 
+    def test_vm_writer_rechecks_qemu_and_target_identity(self):
+        root = Path(__file__).resolve().parents[1]
+        engine = (root / "packaging/installer/install-engine.sh").read_text()
+        vm = engine.split("    vm)", 1)[1].split(";;", 1)[0]
+        self.assertIn("qemu_guest", vm)
+        self.assertIn('lsblk -dn -o SERIAL "$byid"', vm)
+        self.assertIn("LZ_INSTALL_TARGET", vm)
+        launcher = (root / "packaging/installer/vm-install-test.sh").read_text()
+        self.assertIn("systemd-detect-virt --vm", launcher)
+        self.assertIn('[[ "$virtualization" == qemu || "$virtualization" == kvm ]]', launcher)
+
     def test_physical_ui_hides_destructive_controls(self):
         app = (Path(__file__).resolve().parents[1] /
                "src/localzet/installer/app.py").read_text()

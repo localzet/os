@@ -29,8 +29,9 @@ qemu_guest() {
 case "$mode" in
     vm)
         grep -qw 'localzet.install-test=1' /proc/cmdline
-        grep -qiE 'qemu|kvm' /sys/class/dmi/id/product_name /sys/class/dmi/id/sys_vendor
+        qemu_guest || { echo "VM installation is restricted to a confirmed QEMU/KVM guest" >&2; exit 2; }
         [[ "$byid" == /dev/disk/by-id/virtio-LZ_INSTALL_TARGET ]]
+        [[ "$(lsblk -dn -o SERIAL "$byid")" == LZ_INSTALL_TARGET ]]
         ;;
     interactive)
         [[ -f /usr/lib/localzet/installer-enabled ]]
