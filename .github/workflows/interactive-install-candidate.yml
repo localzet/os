@@ -8,6 +8,10 @@ on:
         default: false
   pull_request:
     paths:
+      - 'extensions/**'
+      - 'assets/brand/**'
+      - 'assets/wallpapers/**'
+      - 'scripts/build-desktop-deb.sh'
       - 'packaging/installer/**'
       - 'src/localzet/installer/**'
       - 'scripts/qemu-interactive-install-smoke.py'
@@ -75,7 +79,7 @@ jobs:
           name: localzet-interactive-test-logs
           path: dist/candidate-logs/
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 30
       - name: Upload explicitly requested engineering candidate (not a release)
         if: success() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (github.head_ref == 'feat/aurora-icon-theme' || github.head_ref == 'feat/aurora-launcher' || github.head_ref == 'feat/aurora-dock' || github.head_ref == 'feat/aurora-system-surfaces' || github.head_ref == 'integration/aurora-complete-candidate') && github.event.pull_request.head.repo.full_name == github.repository))
         uses: actions/upload-artifact@v4
@@ -84,4 +88,4 @@ jobs:
           path: |
             dist/localzet-uefi-candidate.iso
             dist/localzet-uefi-candidate.iso.sha256
-          retention-days: 7
+          retention-days: 30
