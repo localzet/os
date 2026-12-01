@@ -63,7 +63,9 @@ def create_application():
             page.set_margin_end(32)
             scroll.set_child(page)
 
-            title = Gtk.Label(label="Установите Localzet OS")
+            title = Gtk.Label(label=("Установка Localzet OS — тест только для QEMU"
+                                     if self.qemu_engineering
+                                     else "Диагностика накопителей"))
             title.add_css_class("title-1")
             title.set_xalign(0)
             page.append(title)
