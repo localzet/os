@@ -48,4 +48,4 @@ jobs:
           name: gnome50-devkit-screenshot-and-logs
           path: out/gnome-smoke/
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 30

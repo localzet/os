@@ -29,7 +29,7 @@ trap 'kill "$xvfb_pid" 2>/dev/null || true' EXIT
 sleep 3
 export OUT
 set +e
-dbus-run-session -- bash -s <<'GNOME_TEST'
+dbus-run-session -- bash -s > "$OUT/session.log" 2>&1 <<'GNOME_TEST'
   set -u
   # Mutter devkit displays the nested desktop through PipeWire.
   pipewire > "$OUT/pipewire.log" 2>&1 &
@@ -111,6 +111,14 @@ dbus-run-session -- bash -s <<'GNOME_TEST'
 GNOME_TEST
 rc=$?
 set -e
+if grep -E 'Gjs-CRITICAL|JS ERROR' "$OUT/session.log" "$OUT/gnome-shell.log"; then
+  echo "GNOME emitted a GJS critical; refusing visual acceptance" >&2
+  exit 1
+fi
+grep -F "Localzet Glass: high-contrast opaque fallback active" "$OUT/gnome-shell.log" >/dev/null || {
+  echo "High-contrast opaque fallback was not observed" >&2
+  exit 1
+}
 DISPLAY=:99 import -window root "$OUT/after-exit.png" || true
 python3 - "$OUT/gnome-running.png" <<'PY'
 import sys

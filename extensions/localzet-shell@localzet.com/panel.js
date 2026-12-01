@@ -32,8 +32,10 @@ export class AuroraPanel {
 
     _refresh() {
         this._clear();
-        if (this._settings.get_boolean('high-contrast'))
+        if (this._settings.get_boolean('high-contrast')) {
+            console.log('Localzet Glass: high-contrast opaque fallback active');
             return; // Respect native GNOME high-contrast styling.
+        }
         this._panel.add_style_class_name(BASE);
         if (!this._experimental)
             return;
