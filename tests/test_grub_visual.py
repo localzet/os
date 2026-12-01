@@ -61,6 +61,18 @@ class GrubVisualAcceptanceTests(unittest.TestCase):
                 QEMU_ISO.validate_grub_screenshot(path)
 
     @unittest.skipIf(Image is None, "Pillow unavailable on source-only runner")
+    def test_rejects_black_text_fallback_even_with_orange_selection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "black-with-orange-selection.png"
+            image = Image.new("RGB", (1024, 768), "#000000")
+            # Text-mode GRUB may still highlight the selected row in orange.
+            # That is not evidence that the Aurora graphical theme loaded.
+            ImageDraw.Draw(image).rectangle((300, 360, 720, 392), fill="#ff7e00")
+            image.save(path)
+            with self.assertRaisesRegex(RuntimeError, "graphical GRUB theme"):
+                QEMU_ISO.validate_grub_screenshot(path)
+
+    @unittest.skipIf(Image is None, "Pillow unavailable on source-only runner")
     def test_orange_logo_outside_menu_does_not_fake_a_selection(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "logo-only.png"
