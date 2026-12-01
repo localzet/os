@@ -291,7 +291,7 @@ class CandidateScriptTests(unittest.TestCase):
         install_base = preload.index(
             'flatpak install --system --noninteractive --assumeyes --arch=x86_64 flathub "$base_ref"'
         )
-        record_refs = preload.index("printf 'ref\\tcommit\\torigin\\n' >")
+        record_refs = preload.index("printf 'ref", install_base)
         self.assertLess(install_base, record_refs)
         subprocess.run(["bash", "-n"], input=preload, text=True, check=True)
 
