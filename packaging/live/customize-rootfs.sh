@@ -125,7 +125,8 @@ logo='/usr/share/localzet/brand/localzet-greeter.png'
 picture-uri='file:///usr/share/backgrounds/localzet/executive-dusk.jpg'
 picture-options='zoom'
 
-# GDM uses its own dconf profile; do not inherit Ubuntu's gradient.
+# Keep the GDM profile aligned; the pre-authentication wallpaper itself
+# is supplied by the separate Localzet-owned gdm-theme.gresource alternative.
 [org/gnome/desktop/background]
 picture-uri='file:///usr/share/backgrounds/localzet/executive-dusk.jpg'
 picture-uri-dark='file:///usr/share/backgrounds/localzet/executive-dusk.jpg'
