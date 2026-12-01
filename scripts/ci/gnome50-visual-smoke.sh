@@ -42,14 +42,48 @@ export OUT
 # Record the software EGL implementation used by the nested compositor.
 eglinfo -p surfaceless -B > "$OUT/eglinfo-surfaceless.txt" 2>&1 || true
 set +e
-dbus-run-session -- bash -s <<'GNOME_TEST'
+dbus-run-session -- bash -s > "$OUT/session.log" 2>&1 <<'GNOME_TEST'
   set -u
   # Mutter devkit displays the nested desktop through PipeWire.
   pipewire > "$OUT/pipewire.log" 2>&1 &
   pipewire_pid=$!
   wireplumber > "$OUT/wireplumber.log" 2>&1 &
   wireplumber_pid=$!
-  trap "kill $pipewire_pid $wireplumber_pid 2>/dev/null || true" EXIT
+  shell_pid=
+  nectar_pid=
+  nectar_data=
+  cleanup() {
+    set +e
+    # Stop the nested GNOME Shell while its PipeWire remote is still alive.
+    # Killing all four processes together causes an upstream remoteAccess.js
+    # GJS critical during Mutter's screen-sharing indicator teardown.
+    if [[ -n "$nectar_pid" ]]; then
+      kill "$nectar_pid" 2>/dev/null || true
+      wait "$nectar_pid" 2>/dev/null || true
+    fi
+    if [[ -n "$shell_pid" ]]; then
+      kill -TERM "$shell_pid" 2>/dev/null || true
+      # Keep PipeWire alive while Mutter tears down its remote-access indicator.
+      # Bound cleanup to the disposable devkit process so a wedged shell cannot
+      # hang the entire visual job or force simultaneous audio-service teardown.
+      for attempt in $(seq 1 10); do
+        shell_state="$(ps -o stat= -p "$shell_pid" 2>/dev/null || true)"
+        [[ -z "$shell_state" || "$shell_state" == Z* ]] && break
+        sleep 0.5
+      done
+      shell_state="$(ps -o stat= -p "$shell_pid" 2>/dev/null || true)"
+      if [[ -n "$shell_state" && "$shell_state" != Z* ]]; then
+        echo "GNOME Shell did not stop after SIGTERM; forcing the disposable devkit process" >&2
+        kill -KILL "$shell_pid" 2>/dev/null || true
+      fi
+      wait "$shell_pid" 2>/dev/null || true
+      sleep 2
+    fi
+    kill "$wireplumber_pid" "$pipewire_pid" 2>/dev/null || true
+    wait "$wireplumber_pid" "$pipewire_pid" 2>/dev/null || true
+    if [[ -n "$nectar_data" ]]; then rm -rf -- "$nectar_data"; fi
+  }
+  trap cleanup EXIT
   sleep 3
   # Configure the session before GNOME creates the overview dash. Changing
   # favorites or icon theme after startup can schedule Dash._adjustIconSize
@@ -103,16 +137,28 @@ PY
   # libadwaita preference is test-only and never enters the ISO.
   LOCALZET_EXPERIMENTAL_GLASS=1 gnome-shell --devkit --wayland > "$OUT/gnome-shell.log" 2>&1 &
   shell_pid=$!
-  trap "kill $shell_pid $pipewire_pid $wireplumber_pid 2>/dev/null || true" EXIT
-  for i in $(seq 1 30); do
+
+  # Wait for Mutter to finish registering its D-Bus services before querying
+  # the extension service; an early ListExtensions call can race metadata setup.
+  for i in $(seq 1 60); do
     if ! kill -0 "$shell_pid" 2>/dev/null; then
       echo "GNOME Shell exited early" >&2
       exit 1
     fi
+    if grep -Fq "GNOME Shell started at" "$OUT/gnome-shell.log"; then
+      break
+    fi
+    sleep 1
+  done
+  grep -Fq "GNOME Shell started at" "$OUT/gnome-shell.log" || {
+    echo "GNOME Shell did not reach its startup marker" >&2
+    exit 1
+  }
+  for i in $(seq 1 30); do
     if gnome-extensions list > "$OUT/extensions.txt" 2>&1 && grep -Fxq localzet-shell@localzet.com "$OUT/extensions.txt"; then
       break
     fi
-    sleep 2
+    sleep 1
   done
   grep -Fxq localzet-shell@localzet.com "$OUT/extensions.txt" || { echo "Extension undiscoverable" >&2; exit 1; }
   sleep 16
@@ -372,7 +418,7 @@ PY
   QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software LC_ALL=C.UTF-8 \
     /usr/bin/nectarlink-desktop --data-dir "$nectar_data" > "$OUT/nectarlink.log" 2>&1 &
   nectar_pid=$!
-  trap "kill $nectar_pid $shell_pid $pipewire_pid $wireplumber_pid 2>/dev/null || true; wait $nectar_pid 2>/dev/null || true; rm -rf -- \"$nectar_data\"" EXIT
+
   if ! python3 "$PWD/scripts/ci/check-nectarlink-tray.py" > "$OUT/nectarlink-tray.txt" 2>&1; then
     cat "$OUT/nectarlink-tray.txt"
     exit 1
@@ -382,7 +428,9 @@ PY
   # Do not upload private node identity even from an ephemeral test.
   kill "$nectar_pid" 2>/dev/null || true
   wait "$nectar_pid" 2>/dev/null || true
+  nectar_pid=
   rm -rf -- "$nectar_data"
+  nectar_data=
   # Exercise teardown/re-enable, including the accessibility fallback.
   gsettings set org.gnome.desktop.a11y.interface high-contrast true || exit 1
   sleep 2
@@ -407,6 +455,14 @@ PY
 GNOME_TEST
 rc=$?
 set -e
+if grep -E 'Gjs-CRITICAL|JS ERROR' "$OUT/session.log" "$OUT/gnome-shell.log"; then
+  echo "GNOME emitted a GJS critical; refusing visual acceptance" >&2
+  exit 1
+fi
+grep -F "Localzet Glass: high-contrast opaque fallback active" "$OUT/gnome-shell.log" >/dev/null || {
+  echo "High-contrast opaque fallback was not observed" >&2
+  exit 1
+}
 DISPLAY=:99 import -window root "$OUT/after-exit.png" || true
 python3 - "$OUT/gnome-running.png" <<'PY'
 import sys

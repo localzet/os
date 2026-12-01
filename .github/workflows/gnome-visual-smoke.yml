@@ -6,6 +6,8 @@ on:
       - design/aurora-glass-installed-acceptance
       - integration/aurora-professional-candidate
     paths:
+      - 'extensions/**'
+      - 'assets/brand/**'
       - '.github/workflows/gnome-visual-smoke.yml'
       - 'scripts/ci/gnome50-visual-smoke.sh'
       - 'scripts/qemu-interactive-install-smoke.py'
@@ -20,6 +22,8 @@ on:
       - 'scripts/ci/check-nectarlink-tray.py'
   pull_request:
     paths:
+      - 'extensions/**'
+      - 'assets/brand/**'
       - '.github/workflows/gnome-visual-smoke.yml'
       - 'scripts/ci/gnome50-visual-smoke.sh'
       - 'scripts/qemu-interactive-install-smoke.py'
@@ -97,4 +101,4 @@ jobs:
           path: |
             out/gnome-smoke/
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 30

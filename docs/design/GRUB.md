@@ -11,7 +11,11 @@ The five-second timeout, default normal entry and diagnostic kernel args
 are unchanged. Both Live and installed GRUB configs are syntax checked.
 
 The installed theme lives on the newly created target's own /boot; only the
-existing blank-SSD install path is supported. No modification of another
+existing blank-SSD install path is supported. The exact candidate ISO's BIOS
+and UEFI QEMU jobs also capture the actual GRUB menu before boot and require
+the deep-violet background plus orange selected-entry pixels; a successful
+kernel boot or text fallback alone is not a graphical-theme pass. Screenshots
+are retained with the installed-image evidence. No modification of another
 disk, its EFI loader or firmware boot entries. No additional authorization
 to partition a disk. Verify graphical rendering, keyboard selection and
 text fallback on real firmware as well as actual QEMU boot; syntax and

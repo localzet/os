@@ -3,6 +3,10 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'extensions/**'
+      - 'assets/brand/**'
+      - 'assets/wallpapers/**'
+      - 'scripts/build-desktop-deb.sh'
       - 'packaging/installer/**'
       - 'scripts/qemu-install-smoke.py'
       - '.github/workflows/uefi-install-smoke.yml'
@@ -16,6 +20,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   install:
+    # The unified candidate pipeline owns the single exact ISO run for this PR.
+    if: ${{ !(github.event_name == 'pull_request' && github.head_ref == 'fix/aurora-candidate-visual-acceptance' && github.base_ref == 'integration/aurora-professional-candidate') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
@@ -50,4 +56,4 @@ jobs:
           name: localzet-install-test-logs
           path: dist/install-logs/
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 30
