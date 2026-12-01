@@ -23,7 +23,7 @@ class AuroraCompleteRcTriggerTests(unittest.TestCase):
         self.assertNotIn("LOCALZET_EXPERIMENTAL_NETWORK=1", WORKFLOW)
         self.assertNotIn("LOCALZET_EXPERIMENTAL_ONLYOFFICE=1", WORKFLOW)
         self.assertEqual(
-            WORKFLOW.count('"$GITHUB_REF_NAME" == test/containers-compose-studio-installed'),
+            WORKFLOW.count('if [[ "$GITHUB_REF_NAME" == integration/aurora-professional-candidate ]]'),
             3,
         )
         self.assertIn("preload=(--expect-preloaded-telegram)", WORKFLOW)
@@ -47,7 +47,8 @@ class AuroraCompleteRcTriggerTests(unittest.TestCase):
 
     def test_candidate_pull_request_uses_same_complete_preloads(self):
         self.assertIn("github.base_ref == 'integration/aurora-professional-candidate'", WORKFLOW)
-        self.assertEqual(WORKFLOW.count("GITHUB_BASE_REF"), 3)
+        self.assertEqual(WORKFLOW.count("GITHUB_BASE_REF"), 0)
+        self.assertIn('if [[ "$GITHUB_REF_NAME" == integration/aurora-professional-candidate ]]', WORKFLOW)
         self.assertIn("integration/aurora-professional-candidate]", WORKFLOW)
 
     def test_workflow_yaml_parses(self):
