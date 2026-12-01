@@ -157,6 +157,8 @@ def secure_boot_disabled(directory: Path) -> bool:
 
 
 def check_environment() -> None:
+    if not qemu_installer_enabled():
+        raise ValueError("В этом инженерном образе запись разрешена только на виртуальный диск QEMU/KVM; установка на физические накопители отключена.")
     if not ENABLED.is_file() or not ENGINE.is_file():
         raise ValueError("Установщик не включён в этот образ.")
     cmdline = Path("/proc/cmdline").read_text().split()
