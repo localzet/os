@@ -71,9 +71,8 @@ def apply_midnight(window):
     from gi.repository import Adw, Gtk
 
     style = Adw.StyleManager.get_default()
-    # Dark-first when the system has no preference, never force against
-    # explicit light preference. Preserve native high-contrast styling.
-    style.set_color_scheme(Adw.ColorScheme.PREFER_DARK)
+    # The OS dconf default is prefer-dark. Keep GNOME authoritative so an
+    # explicit light/dark change remains effective in every Localzet app.
     provider = Gtk.CssProvider()
     provider.load_from_data(MIDNIGHT_CSS)
     display = window.get_display()
