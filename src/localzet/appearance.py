@@ -67,12 +67,25 @@ window.localzet-midnight {
 
 
 def apply_midnight(window):
-    """Keep the provider alive and react to system appearance changes."""
-    from gi.repository import Adw, Gtk
+    """Use the OS default, while tracking explicit GNOME light/dark changes."""
+    from gi.repository import Adw, Gio, Gtk
 
     style = Adw.StyleManager.get_default()
-    # The OS dconf default is prefer-dark. Keep GNOME authoritative so an
-    # explicit light/dark change remains effective in every Localzet app.
+    settings = Gio.Settings.new("org.gnome.desktop.interface")
+
+    def sync_scheme(*_):
+        preference = settings.get_string("color-scheme")
+        if preference == "prefer-light":
+            scheme = Adw.ColorScheme.PREFER_LIGHT
+        else:
+            # Localzet's OS dconf default is prefer-dark. The GNOME "default"
+            # choice therefore remains dark-first without overriding a user's
+            # explicit light preference.
+            scheme = Adw.ColorScheme.PREFER_DARK
+        if style.get_color_scheme() != scheme:
+            style.set_color_scheme(scheme)
+
+    settings_handler = settings.connect("changed::color-scheme", sync_scheme)
     provider = Gtk.CssProvider()
     provider.load_from_data(MIDNIGHT_CSS)
     display = window.get_display()
@@ -94,11 +107,13 @@ def apply_midnight(window):
 
     handlers = [style.connect("notify::dark", refresh),
                 style.connect("notify::high-contrast", refresh)]
+    sync_scheme()
 
     def cleanup(*_):
         nonlocal active
         for handler in handlers:
             style.disconnect(handler)
+        settings.disconnect(settings_handler)
         if active:
             Gtk.StyleContext.remove_provider_for_display(display, provider)
             active = False
