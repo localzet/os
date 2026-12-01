@@ -446,6 +446,7 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertIn("github.base_ref == 'integration/aurora-professional-candidate'", workflow)
         self.assertIn("github.head_ref == 'design/aurora-glass-installed-acceptance'", workflow)
         self.assertGreaterEqual(workflow.count("github.head_ref == 'fix/telegram-gl-extension-base-runtime'"), 3)
+        self.assertGreaterEqual(workflow.count("github.head_ref == 'fix/lock-screen-gdm-profile-wallpaper'"), 3)
     def test_installed_glass_runs_before_app_windows_and_lock_remains_after_wine(self):
         script = module.installed_script("complete", True, True, True, True)
         glass = script.index("LOCALZET_GLASS_DIAG_STEP wallpaper-preflight")
