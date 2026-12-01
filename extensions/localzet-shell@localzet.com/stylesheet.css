@@ -299,18 +299,63 @@
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.54);
 }
 
+.localzet-theme-blue .quick-settings .quick-toggle,
+.localzet-theme-blue .quick-settings .quick-toggle-has-menu .quick-toggle-menu-button {
+    color: #eff6ff;
+    background-color: rgba(16, 35, 61, 0.88);
+}
+
+.localzet-theme-blue .quick-settings .quick-toggle:hover,
+.localzet-theme-blue .quick-settings .quick-toggle:focus,
+.localzet-theme-blue .quick-settings .quick-toggle-has-menu .quick-toggle-menu-button:hover,
+.localzet-theme-blue .quick-settings .quick-toggle-has-menu .quick-toggle-menu-button:focus {
+    background-color: rgba(87, 153, 245, 0.20);
+}
+
+.localzet-theme-purple .quick-settings .quick-toggle,
+.localzet-theme-purple .quick-settings .quick-toggle-has-menu .quick-toggle-menu-button {
+    color: #f8f0ff;
+    background-color: rgba(47, 26, 62, 0.91);
+}
+
+.localzet-theme-purple .quick-settings .quick-toggle:hover,
+.localzet-theme-purple .quick-settings .quick-toggle:focus,
+.localzet-theme-purple .quick-settings .quick-toggle-has-menu .quick-toggle-menu-button:hover,
+.localzet-theme-purple .quick-settings .quick-toggle-has-menu .quick-toggle-menu-button:focus {
+    background-color: rgba(187, 132, 232, 0.20);
+}
+
+.localzet-theme-black .quick-settings .quick-toggle,
+.localzet-theme-black .quick-settings .quick-toggle-has-menu .quick-toggle-menu-button {
+    color: #f4f4f6;
+    background-color: rgba(19, 19, 24, 0.94);
+}
+
+.localzet-theme-black .quick-settings .quick-toggle:hover,
+.localzet-theme-black .quick-settings .quick-toggle:focus,
+.localzet-theme-black .quick-settings .quick-toggle-has-menu .quick-toggle-menu-button:hover,
+.localzet-theme-black .quick-settings .quick-toggle-has-menu .quick-toggle-menu-button:focus {
+    background-color: rgba(180, 118, 237, 0.17);
+}
+
 .localzet-theme-blue .quick-settings .quick-toggle:checked,
-.localzet-theme-blue .quick-settings .quick-toggle-has-menu:checked {
+.localzet-theme-blue .quick-settings .quick-toggle-has-menu:checked,
+.localzet-theme-blue .quick-settings .quick-toggle-has-menu .quick-toggle-menu-button:checked {
+    color: #ffffff;
     background-color: rgba(87, 153, 245, 0.34);
 }
 
 .localzet-theme-purple .quick-settings .quick-toggle:checked,
-.localzet-theme-purple .quick-settings .quick-toggle-has-menu:checked {
+.localzet-theme-purple .quick-settings .quick-toggle-has-menu:checked,
+.localzet-theme-purple .quick-settings .quick-toggle-has-menu .quick-toggle-menu-button:checked {
+    color: #ffffff;
     background-color: rgba(187, 132, 232, 0.34);
 }
 
 .localzet-theme-black .quick-settings .quick-toggle:checked,
-.localzet-theme-black .quick-settings .quick-toggle-has-menu:checked {
+.localzet-theme-black .quick-settings .quick-toggle-has-menu:checked,
+.localzet-theme-black .quick-settings .quick-toggle-has-menu .quick-toggle-menu-button:checked {
+    color: #ffffff;
     background-color: rgba(180, 118, 237, 0.30);
 }
 

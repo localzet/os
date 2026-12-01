@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import re
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -77,6 +78,58 @@ class AssetsTests(unittest.TestCase):
                 self.assertIn(surface, style)
                 self.assertIn(edge, style)
         self.assertIn("'localzet-settings', 'com.localzet.settings'", extension)
+
+    def test_quick_settings_toggles_follow_aurora_palettes(self):
+        stylesheet = (ROOT / 'extensions/localzet-shell@localzet.com/stylesheet.css').read_text()
+        rules = {}
+        for selector_group, declarations in re.findall(
+            r'([^{}]+)\{([^{}]*)\}', stylesheet
+        ):
+            for selector in selector_group.split(','):
+                rules[selector.strip()] = declarations
+
+        palettes = {
+            'blue': (
+                'rgba(16, 35, 61, 0.88)',
+                'rgba(87, 153, 245, 0.20)',
+                'rgba(87, 153, 245, 0.34)',
+            ),
+            'purple': (
+                'rgba(47, 26, 62, 0.91)',
+                'rgba(187, 132, 232, 0.20)',
+                'rgba(187, 132, 232, 0.34)',
+            ),
+            'black': (
+                'rgba(19, 19, 24, 0.94)',
+                'rgba(180, 118, 237, 0.17)',
+                'rgba(180, 118, 237, 0.30)',
+            ),
+        }
+        for theme, (surface, hover, checked) in palettes.items():
+            root = f'.localzet-theme-{theme} .quick-settings'
+            normal_toggle = f'{root} .quick-toggle'
+            menu_toggle = f'{root} .quick-toggle-has-menu .quick-toggle-menu-button'
+            checked_toggle = f'{normal_toggle}:checked'
+            checked_menu_toggle = f'{menu_toggle}:checked'
+            with self.subTest(quick_settings_theme=theme):
+                for selector in (normal_toggle, menu_toggle):
+                    self.assertIn(selector, rules)
+                    self.assertIn(surface, rules[selector])
+                for state in ('hover', 'focus'):
+                    state_selectors = (
+                        f'{normal_toggle}:{state}',
+                        f'{menu_toggle}:{state}',
+                    )
+                    for selector in state_selectors:
+                        self.assertIn(selector, rules)
+                        self.assertIn(hover, rules[selector])
+                for selector in (checked_toggle, checked_menu_toggle):
+                    self.assertIn(selector, rules)
+                    self.assertIn(checked, rules[selector])
+                self.assertGreater(
+                    stylesheet.index(checked_toggle),
+                    stylesheet.index(f'{normal_toggle}:focus'),
+                )
 
     def test_gtk_glass_themes_are_packaged_for_all_aurora_palettes(self):
         builder = (ROOT / 'scripts/build-desktop-deb.sh').read_text()
