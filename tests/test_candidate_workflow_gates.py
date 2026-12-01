@@ -4,7 +4,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 CANDIDATE = "refs/heads/integration/aurora-professional-candidate"
-MANUAL_ONLY = f"github.ref == '{CANDIDATE}' && github.event_name == 'workflow_dispatch'"
+MANUAL_ONLY = f"if: ${{{{ github.ref == '{CANDIDATE}' && github.event_name == 'workflow_dispatch' }}}}"
 
 
 def job_condition(path: str, job: str) -> str:
