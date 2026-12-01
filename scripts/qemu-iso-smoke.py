@@ -72,9 +72,9 @@ def read_ppm(path: Path) -> tuple[int, int, bytes]:
                 if not char:
                     raise ValueError("truncated PPM header token")
                 if char.isspace():
-                    if char == b"\\r":
+                    if char == b"\r":
                         position = stream.tell()
-                        if stream.read(1) != b"\\n":
+                        if stream.read(1) != b"\n":
                             stream.seek(position)
                     break
                 value.extend(char)
