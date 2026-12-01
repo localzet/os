@@ -126,10 +126,26 @@ class AssetsTests(unittest.TestCase):
             menu_toggle = f'{root} .quick-toggle-has-menu .quick-toggle-menu-button'
             checked_toggle = f'{normal_toggle}:checked'
             checked_menu_toggle = f'{menu_toggle}:checked'
+            composite_toggle = f'{root} .quick-toggle-has-menu'
             with self.subTest(quick_settings_theme=theme):
                 for selector in (normal_toggle, menu_toggle):
                     self.assertIn(selector, rules)
                     self.assertIn(surface, rules[selector])
+                    self.assertIn('border-radius: 12px', rules[selector])
+                self.assertIn(composite_toggle, rules)
+                self.assertIn('border-radius: 12px', rules[composite_toggle])
+                for direction, primary, menu_button in (
+                    ('ltr', '12px 0 0 12px', '0 12px 12px 0'),
+                    ('rtl', '0 12px 12px 0', '12px 0 0 12px'),
+                ):
+                    primary_selector = (
+                        f'{composite_toggle} .quick-toggle:{direction}'
+                    )
+                    menu_selector = (
+                        f'{composite_toggle} .quick-toggle-menu-button:{direction}'
+                    )
+                    self.assertIn(f'border-radius: {primary}', rules[primary_selector])
+                    self.assertIn(f'border-radius: {menu_button}', rules[menu_selector])
                 for state in ('hover', 'focus'):
                     state_selectors = (
                         f'{normal_toggle}:{state}',
@@ -202,6 +218,7 @@ class AssetsTests(unittest.TestCase):
                 self.assertIn(menu, rules)
                 self.assertIn(surface, rules[menu])
                 self.assertIn(border, rules[menu])
+                self.assertIn('border-radius: 14px', rules[menu])
                 disabled_menu = f'{menu}:insensitive'
                 self.assertIn(disabled_menu, rules)
                 self.assertIn(insensitive, rules[disabled_menu])
