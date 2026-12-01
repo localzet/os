@@ -132,10 +132,6 @@ def main() -> int:
             relative = f"data/{index:04d}"
             target = work / relative
             target.parent.mkdir(parents=True, exist_ok=True)
-            with target.open("wb") as stream:
-                run(root, "/usr/bin/gresource", "extract", source_rel, resource, capture=False)
-                # The previous call writes to the process stdout, so extract
-                # again through a pipe for a deterministic file payload.
             extracted = subprocess.run(
                 ["chroot", str(root), "/usr/bin/gresource", "extract", source_rel, resource]
                 if root != Path("/")
