@@ -8,6 +8,9 @@ on:
         default: false
   pull_request:
     paths:
+      - 'extensions/**'
+      - 'assets/brand/**'
+      - 'assets/wallpapers/**'
       - '.github/workflows/live-iso.yml'
       - 'scripts/build-live-rootfs.sh'
       - 'scripts/assemble-live-iso.sh'
@@ -81,7 +84,7 @@ jobs:
             dist/*.ppm
             dist/*candidate-packages.tsv
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 30
       - name: Upload development ISO only on manual request
         if: success() && github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
@@ -91,4 +94,4 @@ jobs:
             dist/localzet-dev.iso
             dist/localzet-dev.iso.sha256
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 30
