@@ -117,7 +117,9 @@ def validate_request(request: dict) -> None:
 def stable_device(path: str) -> Path:
     target = Path(path).resolve(strict=True)
     candidates = []
-    for candidate in Path("/dev/disk/by-id").glob("nvme-*LZ_TEST_NVME"):
+    for candidate in Path("/dev/disk/by-id").glob("nvme-*LZ_TEST_NVME*"):
+        if re.search(r"-part[0-9]+$", candidate.name):
+            continue
         try:
             if candidate.is_symlink() and candidate.resolve(strict=True) == target:
                 candidates.append(candidate)

@@ -155,7 +155,7 @@ class QemuOnlyInstallerTests(unittest.TestCase):
         interactive = engine.split("    interactive)", 1)[1].split(";;", 1)[0]
         self.assertIn("qemu_guest", interactive)
         self.assertIn("installer-enabled", interactive)
-        self.assertIn("/dev/disk/by-id/nvme-*LZ_TEST_NVME", interactive)
+        self.assertIn("/dev/disk/by-id/nvme-*LZ_TEST_NVME*", interactive)
         self.assertIn("LZ_TEST_NVME", interactive)
         self.assertIn("systemd-detect-virt --vm", engine)
 

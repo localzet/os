@@ -35,7 +35,7 @@ case "$mode" in
     interactive)
         [[ -f /usr/lib/localzet/installer-enabled ]]
         qemu_guest || { echo "Physical installation is disabled in this engineering image" >&2; exit 2; }
-        [[ "$byid" == /dev/disk/by-id/nvme-*LZ_TEST_NVME ]]
+        [[ "$byid" == /dev/disk/by-id/nvme-*LZ_TEST_NVME* ]]
         [[ "$(lsblk -dn -o TRAN "$byid")" == nvme ]]
         [[ "$(lsblk -dn -o SERIAL "$byid")" == LZ_TEST_NVME ]]
         if grep -qw 'localzet.install-test=1' /proc/cmdline; then exit 2; fi
