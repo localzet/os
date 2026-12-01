@@ -129,6 +129,7 @@ def create_application():
             self.engine_label.add_css_class("dim-label")
             sidebar.append(self.engine_label)
             self.engine_button = Gtk.Button(label="Выбрать движок")
+            self.engine_button.add_css_class("suggested-action")
             self.engine_button.connect("clicked", self.choose_engine)
             sidebar.append(self.engine_button)
             self.rootless_button = Gtk.Button(label="Настроить rootless")
