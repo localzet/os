@@ -9,7 +9,7 @@ from localzet.installer.interactive import (
 )
 
 
-def disk(path="/dev/nvme0n1", serial="TARGET", **kwargs):
+def disk(path="/dev/nvme0n1", serial="LZ_TEST_NVME", **kwargs):
     result = {
         "name": path.rsplit("/", 1)[-1], "path": path,
         "type": "disk", "size": 64 * 1024**3,
@@ -28,7 +28,7 @@ class InteractiveInstallerTests(unittest.TestCase):
         self.payload = {"blockdevices": [self.target, self.usb]}
 
     def plan(self):
-        return eligible_plan(self.payload, "serial:TARGET", "/dev/sdb")
+        return eligible_plan(self.payload, "serial:LZ_TEST_NVME", "/dev/sdb")
 
     def request(self):
         plan = self.plan()
@@ -40,6 +40,11 @@ class InteractiveInstallerTests(unittest.TestCase):
         plan = self.plan()
         self.assertFalse(plan["write_operations_available"])
         validate_request(self.request())
+
+    def test_only_disposable_qemu_nvme_serial_is_eligible(self):
+        self.target["serial"] = "PHYSICAL-SSD-001"
+        with self.assertRaisesRegex(ValueError, "LZ_TEST_NVME"):
+            self.plan()
 
     def test_second_internal_disk_blocks(self):
         self.payload["blockdevices"].append(disk("/dev/nvme1n1", "OTHER"))
@@ -57,7 +62,7 @@ class InteractiveInstallerTests(unittest.TestCase):
 
     def test_boot_disk_cannot_be_target(self):
         with self.assertRaises(ValueError):
-            eligible_plan({"blockdevices": [self.target]}, "serial:TARGET", "/dev/nvme0n1")
+            eligible_plan({"blockdevices": [self.target]}, "serial:LZ_TEST_NVME", "/dev/nvme0n1")
 
     def test_confirmation_and_backup_are_required(self):
         request = self.request()
@@ -102,7 +107,7 @@ class QemuOnlyInstallerTests(unittest.TestCase):
             (dmi / "sys_vendor").write_text("QEMU")
             (dmi / "product_name").write_text("Standard PC (Q35)")
             with patch("localzet.installer.interactive.subprocess.check_output",
-                       return_value="kvm\\n") as detect:
+                       return_value="kvm\n") as detect:
                 self.assertTrue(qemu_installer_enabled(enabled_marker=marker, dmi_root=dmi))
                 detect.assert_called_once()
 
@@ -116,7 +121,7 @@ class QemuOnlyInstallerTests(unittest.TestCase):
             (dmi / "sys_vendor").write_text("Dell Inc.")
             (dmi / "product_name").write_text("Precision Workstation")
             with patch("localzet.installer.interactive.subprocess.check_output",
-                       return_value="none\\n"):
+                       return_value="none\n"):
                 self.assertFalse(qemu_installer_enabled(enabled_marker=marker, dmi_root=dmi))
 
     def test_qemu_dmi_without_virtualization_confirmation_fails_closed(self):
@@ -129,7 +134,7 @@ class QemuOnlyInstallerTests(unittest.TestCase):
             (dmi / "sys_vendor").write_text("QEMU")
             (dmi / "product_name").write_text("Standard PC")
             with patch("localzet.installer.interactive.subprocess.check_output",
-                       return_value="none\\n"):
+                       return_value="none\n"):
                 self.assertFalse(qemu_installer_enabled(enabled_marker=marker, dmi_root=dmi))
 
     def test_missing_installer_marker_fails_closed(self):
@@ -140,7 +145,7 @@ class QemuOnlyInstallerTests(unittest.TestCase):
             (dmi / "sys_vendor").write_text("QEMU")
             (dmi / "product_name").write_text("Standard PC")
             with patch("localzet.installer.interactive.subprocess.check_output",
-                       return_value="kvm\\n"):
+                       return_value="kvm\n"):
                 self.assertFalse(qemu_installer_enabled(
                     enabled_marker=root / "missing", dmi_root=dmi))
 
@@ -150,6 +155,8 @@ class QemuOnlyInstallerTests(unittest.TestCase):
         interactive = engine.split("    interactive)", 1)[1].split(";;", 1)[0]
         self.assertIn("qemu_guest", interactive)
         self.assertIn("installer-enabled", interactive)
+        self.assertIn("/dev/disk/by-id/nvme-LZ_TEST_NVME", interactive)
+        self.assertIn("LZ_TEST_NVME", interactive)
         self.assertIn("systemd-detect-virt --vm", engine)
 
     def test_physical_ui_hides_destructive_controls(self):

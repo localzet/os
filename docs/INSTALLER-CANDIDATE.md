@@ -2,9 +2,12 @@
 
 This is a QEMU-only engineering installation harness, not a production or
 physical-hardware installer. The disposable candidate ISO includes it solely
-for installed-image CI. The same launcher opens read-only storage diagnostics
+for installed-image CI. The only accepted target is the QEMU NVMe device with
+serial LZ_TEST_NVME; arbitrary QEMU-attached disks and physical passthrough
+targets are rejected. The same launcher opens read-only storage diagnostics
 on physical hardware: the destructive wizard is hidden, the privileged backend
-rejects the request, and the final shell writer independently requires QEMU/KVM.
+rejects the request, and the final shell writer independently rechecks QEMU/KVM
+and the exact virtual-disk identity.
 
 The native Russian GTK/libadwaita wizard shows the target model, capacity,
 device and stable identity. The target dropdown starts with **no selection**;
@@ -36,8 +39,8 @@ NVMe SSD, opens the actual QEMU-only installer UI and exercises the real
 privileged backend using a host-supplied request (the wizard's
 button-to-backend interaction is not yet automated). On a physical host,
 the launcher exposes only read-only storage/controller diagnostics; it never
-offers a disk target or install action.
-boots the installed SSD without ISO or other drives, authenticates the test user
+offers a disk target or install action. After the QEMU test install, CI boots
+the installed virtual SSD without the ISO or other drives, authenticates the test user
 in GDM and requires an active Wayland session, Aurora extension, Settings, Windows Runtime and Localzet Connect.
 Test input is provided by the QEMU host, not baked into the ISO.
 The ISO is uploaded only if the candidate test succeeds. The independent

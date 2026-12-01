@@ -1,8 +1,7 @@
-"""Localzet installer front-end policy, shared by GUI and root entrypoint.
+"""QEMU-only engineering installer policy, shared by GUI and root entrypoint.
 
-The first physical-device candidate supports only a blank internal SSD and
-UEFI without Secure Boot. Other internal disks must be disconnected. No
-automatic selection, repartitioning, dual boot, or firmware NVRAM writes.
+Physical installation is intentionally disabled. The only writable target
+is the disposable QEMU NVMe test device with serial LZ_TEST_NVME.
 """
 from __future__ import annotations
 
@@ -75,6 +74,9 @@ def eligible_plan(payload: dict, selected: str, live_disk: str | None) -> dict:
     target = matches[0]
     if target.get("path") == live_disk:
         raise ValueError("Нельзя установить систему на загрузочный носитель.")
+    if (str(target.get("serial") or "").strip() != "LZ_TEST_NVME"
+            or target.get("tran") != "nvme"):
+        raise ValueError("Инженерный установщик принимает только виртуальный QEMU NVMe LZ_TEST_NVME.")
     if target.get("children") or target.get("pttype") or target.get("fstype"):
         raise ValueError("Первый выпуск поддерживает только пустой SSD без разделов и сигнатур.")
     if target.get("tran") not in ("nvme", "sata", "ata"):
@@ -114,18 +116,13 @@ def validate_request(request: dict) -> None:
 
 def stable_device(path: str) -> Path:
     target = Path(path).resolve(strict=True)
-    candidates = []
-    for candidate in Path("/dev/disk/by-id").iterdir():
-        if (candidate.is_symlink() and not re.search(r"-part[0-9]+$", candidate.name)
-                and candidate.name.startswith(("wwn-", "nvme-eui.", "nvme-", "ata-", "scsi-"))):
-            try:
-                if candidate.resolve(strict=True) == target:
-                    candidates.append(candidate)
-            except OSError:
-                continue
-    if not candidates:
-        raise ValueError("У накопителя нет стабильного идентификатора /dev/disk/by-id.")
-    return sorted(candidates, key=lambda p: (not p.name.startswith(("wwn-", "nvme-eui.")), p.name))[0]
+    candidate = Path("/dev/disk/by-id/nvme-LZ_TEST_NVME")
+    try:
+        if not candidate.is_symlink() or candidate.resolve(strict=True) != target:
+            raise ValueError("Цель не является выделенным виртуальным диском LZ_TEST_NVME.")
+    except OSError:
+        raise ValueError("Не найден выделенный виртуальный диск LZ_TEST_NVME.") from None
+    return candidate
 
 
 EFI_GUID = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
