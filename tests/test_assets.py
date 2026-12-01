@@ -118,6 +118,8 @@ class AssetsTests(unittest.TestCase):
         self.assertIn("libglib2.0-dev-bin", (ROOT / "scripts/build-live-rootfs.sh").read_text())
         self.assertIn("build-gdm-theme.py", rootfs)
         self.assertIn("background-size: cover", builder)
+        self.assertIn("dpkg-trigger --no-await /usr/share/gnome-shell", rootfs)
+        self.assertIn("dpkg --triggers-only --pending", rootfs)
         self.assertIn("actual installed GDM greeter shows the Aurora wallpaper", smoke)
         self.assertIn("flat fallback", smoke)
 
