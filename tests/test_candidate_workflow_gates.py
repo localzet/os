@@ -14,6 +14,10 @@ def job_condition(path: str, job: str) -> str:
         if line.startswith("  ") and not line.startswith("    "):
             break
         if line.strip().startswith("if:"):
+            if not line.startswith("    if:"):
+                raise AssertionError(
+                    f"{path}:{job} condition is not indented inside the job"
+                )
             return line.strip()
     raise AssertionError(f"{path}:{job} has no job-level condition")
 
