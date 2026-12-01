@@ -278,6 +278,23 @@ class CandidateScriptTests(unittest.TestCase):
             module.installed_script(telegram=True)
         subprocess.run(["bash", "-n"], input=script, text=True, check=True)
 
+    def test_telegram_preload_installs_signed_gl_extension_base_runtime(self):
+        preload = (ROOT / "scripts/install-telegram-rootfs.sh").read_text(encoding="utf-8")
+        for marker in (
+            'gl_refs="$(flatpak list --system --runtime --columns=ref',
+            'flatpak info --system --show-location "$gl_ref"',
+            'config.get("ExtensionOf", "ref"',
+            'flatpak install --system --noninteractive --assumeyes --arch=x86_64 flathub "$base_ref"',
+            'flatpak info --system --show-origin "$base_ref"',
+        ):
+            self.assertIn(marker, preload)
+        install_base = preload.index(
+            'flatpak install --system --noninteractive --assumeyes --arch=x86_64 flathub "$base_ref"'
+        )
+        record_refs = preload.index("printf 'ref\\tcommit\\torigin\\n' >")
+        self.assertLess(install_base, record_refs)
+        subprocess.run(["bash", "-n"], input=preload, text=True, check=True)
+
     def test_network_preload_requires_offline_installer_and_route_checks(self):
         script = module.installed_script("complete", network_preload=True)
         for marker in ("PKEXEC_UID=", "cached NetBird installed offline", "preinstalled UserNet launched",
