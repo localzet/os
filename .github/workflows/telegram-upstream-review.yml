@@ -1,0 +1,78 @@
+name: Telegram upstream artifact review
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/telegram-upstream-review.yml'
+      - 'config/upstream/telegram.json'
+      - 'scripts/fetch-telegram.py'
+      - 'scripts/ci/telegram-window-smoke.sh'
+      - 'tests/test_telegram_manifest.py'
+      - 'docs/design/TELEGRAM.md'
+      - 'docs/design/PROFILE-IMPLEMENTATION.md'
+permissions:
+  contents: read
+concurrency:
+  group: telegram-upstream-review-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  review:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install isolated GUI smoke dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb xdotool imagemagick dbus-x11 xz-utils \
+            libxcb1 libxcb-cursor0 libxcb-xkb1 libxkbcommon0 libxkbcommon-x11-0 \
+            libpulse0 libasound2t64 libx11-xcb1 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 \
+            libxcb-randr0 libxcb-render0 libxcb-shm0 libxcb-sync1 libxcb-xinerama0
+      - name: Run pinned manifest and archive safety tests
+        run: |
+          python3 -m unittest tests.test_telegram_manifest
+          python3 -m py_compile scripts/fetch-telegram.py
+          bash -n scripts/ci/telegram-window-smoke.sh
+      - name: Download and verify official Linux binary archive
+        run: |
+          mkdir -p out/telegram
+          python3 scripts/fetch-telegram.py --asset linux-x64 \
+            --output-dir "$RUNNER_TEMP/telegram" \
+            --extract-to "$RUNNER_TEMP/telegram-binary" | tee out/telegram/binary-review.json
+      - name: Download and verify corresponding upstream source archive
+        run: |
+          python3 scripts/fetch-telegram.py --asset source \
+            --output-dir "$RUNNER_TEMP/telegram" \
+            --extract-to "$RUNNER_TEMP/telegram-source" | tee out/telegram/source-review.json
+          find "$RUNNER_TEMP/telegram-source" -type f -name LEGAL -print -quit | grep .
+          find "$RUNNER_TEMP/telegram-source" -type f -name LICENSE -print -quit | grep .
+          verifier="$(find "$RUNNER_TEMP/telegram-source" -type f -path '*/Telegram/SourceFiles/core/update_verify.h' -print -quit)"
+          keys="$(find "$RUNNER_TEMP/telegram-source" -type f -path '*/Telegram/SourceFiles/core/update_keys.h' -print -quit)"
+          updater="$(find "$RUNNER_TEMP/telegram-source" -type f -path '*/Telegram/SourceFiles/_other/updater_linux.cpp' -print -quit)"
+          test -n "$verifier" && test -n "$keys" && test -n "$updater"
+          grep -q 'ParseVerifiedManifest' "$verifier"
+          grep -q 'VerifyChannelAuthorization' "$verifier"
+          grep -q 'RootPublicKeyPem' "$keys"
+          grep -q '"-noupdate"' "$updater"
+      - name: Verify binary architecture and shared libraries
+        run: |
+          binary="$(find "$RUNNER_TEMP/telegram-binary" -type f -name Telegram -perm /111 -print -quit)"
+          test -n "$binary"
+          file "$binary" | tee out/telegram/binary-file.txt
+          readelf -h "$binary" | grep -E 'Class:.*ELF64|Machine:.*X86-64'
+          ldd "$binary" | tee out/telegram/ldd.txt
+          ! grep -q 'not found' out/telegram/ldd.txt
+          printf '%s\n' "$binary" > "$RUNNER_TEMP/telegram-binary-path"
+      - name: Launch unprivileged first-run window in Xvfb
+        run: |
+          binary="$(cat "$RUNNER_TEMP/telegram-binary-path")"
+          xvfb-run -a dbus-run-session -- bash scripts/ci/telegram-window-smoke.sh "$binary" "$PWD/out/telegram"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: telegram-upstream-review-evidence
+          path: out/telegram/
+          if-no-files-found: warn
+          retention-days: 30

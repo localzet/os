@@ -1,0 +1,72 @@
+import importlib.util
+import io
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts/fetch-telegram.py"
+SPEC = importlib.util.spec_from_file_location("fetch_telegram", SCRIPT)
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+
+
+class TelegramManifestTests(unittest.TestCase):
+    def test_pinned_release_identity(self):
+        manifest = MODULE.load_manifest()
+        self.assertEqual(manifest["version"], "7.4.7")
+        self.assertEqual(manifest["source_commit"], "85d55638476185e9af32aac888371ef9da06cfb9")
+        self.assertEqual(manifest["assets"]["linux-x64"]["size"], 93426244)
+        self.assertEqual(manifest["assets"]["linux-x64"]["sha256"],
+                         "c05120bc445ae35c5f401c38f37462681f6985172a73067890048ccbdee551eb")
+
+    def test_rejects_mutated_release_url(self):
+        manifest = MODULE.load_manifest()
+        manifest["assets"]["linux-x64"]["url"] = "https://example.invalid/telegram.tar.xz"
+        with self.assertRaisesRegex(ValueError, "URL"):
+            MODULE.validate_manifest(manifest)
+
+    def test_rejects_traversal_member(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive_path = Path(directory) / "bad.tar.xz"
+            with tarfile.open(archive_path, "w:xz") as archive:
+                item = tarfile.TarInfo("../outside")
+                item.size = 1
+                archive.addfile(item, io.BytesIO(b"x"))
+            with self.assertRaisesRegex(ValueError, "traversal"):
+                MODULE.inspect_archive(archive_path, "linux-x64")
+
+    def test_rejects_absolute_member(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive_path = Path(directory) / "bad.tar.xz"
+            with tarfile.open(archive_path, "w:xz") as archive:
+                item = tarfile.TarInfo("/tmp/outside")
+                item.size = 1
+                archive.addfile(item, io.BytesIO(b"x"))
+            with self.assertRaisesRegex(ValueError, "unsafe"):
+                MODULE.inspect_archive(archive_path, "linux-x64")
+
+    def test_rejects_symlink_escape(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive_path = Path(directory) / "bad.tar.xz"
+            with tarfile.open(archive_path, "w:xz") as archive:
+                item = tarfile.TarInfo("Telegram/escape")
+                item.type = tarfile.SYMTYPE
+                item.linkname = "../../outside"
+                archive.addfile(item)
+            with self.assertRaisesRegex(ValueError, "traversal"):
+                MODULE.inspect_archive(archive_path, "linux-x64")
+
+    def test_rejects_archive_without_executable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive_path = Path(directory) / "bad.tar.xz"
+            with tarfile.open(archive_path, "w:xz") as archive:
+                item = tarfile.TarInfo("Telegram/readme.txt")
+                item.size = 4
+                archive.addfile(item, io.BytesIO(b"test"))
+            with self.assertRaisesRegex(ValueError, "executable"):
+                MODULE.inspect_archive(archive_path, "linux-x64")
+
+
+if __name__ == "__main__":
+    unittest.main()
