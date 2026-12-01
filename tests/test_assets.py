@@ -91,6 +91,8 @@ class AssetsTests(unittest.TestCase):
         self.assertIn('style.connect("notify::dark", refresh)', appearance)
         self.assertIn('style.connect("notify::high-contrast", refresh)', appearance)
         self.assertIn("style.get_dark() and not style.get_high_contrast()", appearance)
+        containers = (ROOT / "src/localzet/containers_app.py").read_text()
+        self.assertIn('self.engine_button.add_css_class("suggested-action")', containers)
         smoke = (ROOT / "scripts/ci/containers-gtk-smoke.sh").read_text()
         self.assertIn("ADW_DEBUG_COLOR_SCHEME=prefer-dark", smoke)
         self.assertIn("ADW_DEBUG_COLOR_SCHEME=prefer-light", smoke)
