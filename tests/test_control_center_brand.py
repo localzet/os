@@ -47,7 +47,10 @@ class ControlCenterWorkflowTests(unittest.TestCase):
         root = PATH.parents[1]
         workflow = (root / ".github/workflows/control-center-package.yml").read_text()
         installed_image = workflow.split("  installed-image:", 1)[1]
-        self.assertRegex(installed_image, r"apt-get install -y[^\\n]*tesseract-ocr")
+        self.assertTrue(any(
+            "apt-get install -y" in line and "tesseract-ocr" in line
+            for line in installed_image.splitlines()
+        ))
 
 
 class AboutLogoTests(unittest.TestCase):
