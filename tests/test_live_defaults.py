@@ -61,6 +61,7 @@ class LiveDefaultsTests(unittest.TestCase):
         self.assertIn("'changed::pinned-apps'", dock)
         self.assertIn("this._settings.disconnect(this._pinnedAppsChanged)", dock)
         self.assertIn("this._pinnedAppsChanged = 0", dock)
+        self.assertIn("trackFullscreen: true", dock)
 
     def test_dock_centers_using_its_rendered_preferred_width(self):
         dock = (

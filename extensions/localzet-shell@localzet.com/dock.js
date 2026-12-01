@@ -41,7 +41,7 @@ export class LocalzetDock {
 
         Main.layoutManager.addChrome(this._actor, {
             affectsStruts: false,
-            trackFullscreen: false,
+            trackFullscreen: true,
         });
         this._rebuild();
         if (Main.overview.visible)
