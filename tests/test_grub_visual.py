@@ -1,0 +1,63 @@
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("qemu_iso_smoke", ROOT / "scripts/qemu-iso-smoke.py")
+QEMU_ISO = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(QEMU_ISO)
+
+try:
+    from PIL import Image, ImageDraw
+except ImportError:
+    Image = None
+    ImageDraw = None
+
+
+class GrubVisualAcceptanceTests(unittest.TestCase):
+    def test_exact_iso_bios_and_uefi_jobs_capture_grub(self):
+        workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text()
+        self.assertIn("--grub-screenshot dist/grub-bios.ppm", workflow)
+        self.assertIn("--grub-screenshot dist/grub-uefi.ppm", workflow)
+        self.assertIn("dist/grub-bios.ppm", workflow)
+        self.assertIn("dist/grub-uefi.ppm", workflow)
+
+    def test_visual_gate_is_part_of_qemu_iso_smoke(self):
+        source = (ROOT / "scripts/qemu-iso-smoke.py").read_text()
+        self.assertIn("def validate_grub_screenshot", source)
+        self.assertIn("validate_grub_screenshot(args.grub_screenshot)", source)
+        self.assertIn("args.grub_capture_delay", source)
+        self.assertIn("orange_accent_pixels", source)
+
+    def test_grub_documentation_requires_real_firmware_screenshots(self):
+        docs = (ROOT / "docs/design/GRUB.md").read_text()
+        self.assertIn("actual GRUB menu before boot", docs)
+        self.assertIn("orange selected-entry pixels", docs)
+        self.assertIn("text fallback alone is not a graphical-theme pass", docs)
+
+    @unittest.skipIf(Image is None, "Pillow unavailable on source-only runner")
+    def test_accepts_dark_violet_theme_with_orange_selection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "grub.png"
+            image = Image.new("RGB", (1024, 768), "#10091e")
+            draw = ImageDraw.Draw(image)
+            draw.rectangle((300, 360, 720, 392), fill="#ff7e00")
+            image.save(path)
+            metrics = QEMU_ISO.validate_grub_screenshot(path)
+            self.assertGreater(metrics["dark_violet_ratio"], 0.45)
+            self.assertGreaterEqual(metrics["orange_accent_pixels"], 24)
+
+    @unittest.skipIf(Image is None, "Pillow unavailable on source-only runner")
+    def test_rejects_text_fallback_without_orange_theme_selection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "fallback.png"
+            image = Image.new("RGB", (1024, 768), "#000000")
+            ImageDraw.Draw(image).text((300, 360), "Localzet OS", fill="#ffffff")
+            image.save(path)
+            with self.assertRaisesRegex(RuntimeError, "graphical GRUB theme"):
+                QEMU_ISO.validate_grub_screenshot(path)
+
+
+if __name__ == "__main__":
+    unittest.main()
