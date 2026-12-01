@@ -52,6 +52,17 @@ class ControlCenterWorkflowTests(unittest.TestCase):
             for line in installed_image.splitlines()
         ))
 
+    def test_installed_image_exercises_registered_gdm_path_trigger(self):
+        root = PATH.parents[1]
+        customize = (root / "packaging/live/customize-rootfs.sh").read_text()
+        self.assertIn(
+            "dpkg-trigger --by-package=localzet-desktop --no-await /usr/share/gnome-shell",
+            customize,
+        )
+        self.assertIn("custom-resource.sha256", customize)
+        self.assertIn("GDM path trigger did not rebuild the resource", customize)
+        self.assertIn("GDM resource digest mismatch", customize)
+
 
 class AboutLogoTests(unittest.TestCase):
     def test_only_background_removed(self):
