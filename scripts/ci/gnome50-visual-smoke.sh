@@ -49,7 +49,28 @@ dbus-run-session -- bash -s > "$OUT/session.log" 2>&1 <<'GNOME_TEST'
   pipewire_pid=$!
   wireplumber > "$OUT/wireplumber.log" 2>&1 &
   wireplumber_pid=$!
-  trap "kill $pipewire_pid $wireplumber_pid 2>/dev/null || true" EXIT
+  shell_pid=
+  nectar_pid=
+  nectar_data=
+  cleanup() {
+    set +e
+    # Stop the nested GNOME Shell while its PipeWire remote is still alive.
+    # Killing all four processes together causes an upstream remoteAccess.js
+    # GJS critical during Mutter's screen-sharing indicator teardown.
+    if [[ -n "$nectar_pid" ]]; then
+      kill "$nectar_pid" 2>/dev/null || true
+      wait "$nectar_pid" 2>/dev/null || true
+    fi
+    if [[ -n "$shell_pid" ]]; then
+      kill "$shell_pid" 2>/dev/null || true
+      wait "$shell_pid" 2>/dev/null || true
+      sleep 2
+    fi
+    kill "$wireplumber_pid" "$pipewire_pid" 2>/dev/null || true
+    wait "$wireplumber_pid" "$pipewire_pid" 2>/dev/null || true
+    if [[ -n "$nectar_data" ]]; then rm -rf -- "$nectar_data"; fi
+  }
+  trap cleanup EXIT
   sleep 3
   # Configure the session before GNOME creates the overview dash. Changing
   # favorites or icon theme after startup can schedule Dash._adjustIconSize
@@ -103,7 +124,7 @@ PY
   # libadwaita preference is test-only and never enters the ISO.
   LOCALZET_EXPERIMENTAL_GLASS=1 gnome-shell --devkit --wayland > "$OUT/gnome-shell.log" 2>&1 &
   shell_pid=$!
-  trap "kill $shell_pid $pipewire_pid $wireplumber_pid 2>/dev/null || true" EXIT
+
   # Wait for Mutter to finish registering its D-Bus services before querying
   # the extension service; an early ListExtensions call can race metadata setup.
   for i in $(seq 1 60); do
@@ -384,7 +405,7 @@ PY
   QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software LC_ALL=C.UTF-8 \
     /usr/bin/nectarlink-desktop --data-dir "$nectar_data" > "$OUT/nectarlink.log" 2>&1 &
   nectar_pid=$!
-  trap "kill $nectar_pid $shell_pid $pipewire_pid $wireplumber_pid 2>/dev/null || true; wait $nectar_pid 2>/dev/null || true; rm -rf -- \"$nectar_data\"" EXIT
+
   if ! python3 "$PWD/scripts/ci/check-nectarlink-tray.py" > "$OUT/nectarlink-tray.txt" 2>&1; then
     cat "$OUT/nectarlink-tray.txt"
     exit 1
@@ -394,7 +415,9 @@ PY
   # Do not upload private node identity even from an ephemeral test.
   kill "$nectar_pid" 2>/dev/null || true
   wait "$nectar_pid" 2>/dev/null || true
+  nectar_pid=
   rm -rf -- "$nectar_data"
+  nectar_data=
   # Exercise teardown/re-enable, including the accessibility fallback.
   gsettings set org.gnome.desktop.a11y.interface high-contrast true || exit 1
   sleep 2
