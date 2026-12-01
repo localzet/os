@@ -19,7 +19,11 @@ log="$out/telegram.log"
 "$binary" -noupdate >"$log" 2>&1 &
 pid=$!
 cleanup() {
-  if [[ -n "$window_pid" ]]; then kill "$window_pid" 2>/dev/null || true; fi
+  # Only terminate the window owner while it still executes this exact binary.
+  if [[ -n "${window_pid:-}" && "$window_pid" =~ ^[1-9][0-9]*$ ]]; then
+    owner_exe="$(readlink -f "/proc/$window_pid/exe" 2>/dev/null || true)"
+    if [[ "$owner_exe" == "$binary" ]]; then kill "$window_pid" 2>/dev/null || true; fi
+  fi
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   rm -rf -- "$home"
@@ -36,7 +40,7 @@ for _ in $(seq 1 60); do
   window="$(xdotool search --onlyvisible --name 'Telegram' 2>/dev/null | head -n1 || true)"
   if [[ -n "$window" ]]; then
     window_pid="$(xdotool getwindowpid "$window" 2>/dev/null || true)"
-    if [[ -n "$window_pid" ]] && kill -0 "$window_pid" 2>/dev/null; then break; fi
+    if [[ "$window_pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$window_pid" 2>/dev/null; then break; fi
     window=""
   fi
   sleep 1
@@ -54,5 +58,17 @@ read -r width height colors < <(identify -format '%w %h %k' "$out/telegram-first
   echo "Telegram first-run screenshot is blank or unexpectedly small" >&2
   exit 1
 }
-kill -0 "$window_pid"
-printf 'PASS: Telegram Desktop first-run window %sx%s (%s colors)\n' "$width" "$height" "$colors" | tee "$out/result.txt"
+# The X window is the durable evidence: Qt may replace or re-parent its
+# process after mapping it, so a stale _NET_WM_PID is not a valid liveness test.
+visible_windows="$(xdotool search --onlyvisible --name 'Telegram' 2>/dev/null || true)"
+grep -Fxq -- "$window" <<< "$visible_windows" || {
+  echo "Telegram first-run window disappeared after capture" >&2
+  exit 1
+}
+title="$(xdotool getwindowname "$window" 2>/dev/null || true)"
+[[ "$title" == *Telegram* ]] || {
+  echo "Telegram first-run window title changed unexpectedly: $title" >&2
+  exit 1
+}
+printf 'PASS: Telegram Desktop first-run window %sx%s (%s colors, window %s, owner PID %s)\n' \
+  "$width" "$height" "$colors" "$window" "$window_pid" | tee "$out/result.txt"
