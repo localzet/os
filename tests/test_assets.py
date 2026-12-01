@@ -115,7 +115,7 @@ class AssetsTests(unittest.TestCase):
         self.assertIn('    triggered)', package)
         self.assertIn("build-gdm-theme.py", rootfs)
         self.assertIn("actual installed GDM greeter shows the Aurora wallpaper", smoke)
-        self.assertIn("flat-color fallback", smoke)
+        self.assertIn("flat fallback", smoke)
 
     def test_app_center_uses_professional_appearance(self):
         source = (ROOT / "src/localzet/app_center.py").read_text()
