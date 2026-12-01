@@ -359,6 +359,57 @@
     background-color: rgba(180, 118, 237, 0.30);
 }
 
+.localzet-theme-blue .quick-toggle-menu {
+    color: #eff6ff;
+    background-color: rgba(16, 35, 61, 0.96);
+    border: 1px solid rgba(143, 176, 236, 0.43);
+    box-shadow: 0 10px 26px rgba(2, 8, 22, 0.42);
+}
+
+.localzet-theme-blue .quick-toggle-menu:insensitive {
+    color: rgba(239, 246, 255, 0.55);
+}
+
+.localzet-theme-blue .quick-toggle-menu .popup-menu-item:hover,
+.localzet-theme-blue .quick-toggle-menu .popup-menu-item:focus {
+    color: #ffffff;
+    background-color: rgba(87, 153, 245, 0.20);
+}
+
+.localzet-theme-purple .quick-toggle-menu {
+    color: #f8f0ff;
+    background-color: rgba(47, 26, 62, 0.96);
+    border: 1px solid rgba(195, 145, 223, 0.44);
+    box-shadow: 0 10px 26px rgba(9, 4, 17, 0.46);
+}
+
+.localzet-theme-purple .quick-toggle-menu:insensitive {
+    color: rgba(248, 240, 255, 0.55);
+}
+
+.localzet-theme-purple .quick-toggle-menu .popup-menu-item:hover,
+.localzet-theme-purple .quick-toggle-menu .popup-menu-item:focus {
+    color: #ffffff;
+    background-color: rgba(187, 132, 232, 0.20);
+}
+
+.localzet-theme-black .quick-toggle-menu {
+    color: #f4f4f6;
+    background-color: rgba(19, 19, 24, 0.97);
+    border: 1px solid rgba(139, 135, 151, 0.36);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.54);
+}
+
+.localzet-theme-black .quick-toggle-menu:insensitive {
+    color: rgba(244, 244, 246, 0.55);
+}
+
+.localzet-theme-black .quick-toggle-menu .popup-menu-item:hover,
+.localzet-theme-black .quick-toggle-menu .popup-menu-item:focus {
+    color: #ffffff;
+    background-color: rgba(180, 118, 237, 0.17);
+}
+
 .localzet-theme-blue .notification-banner,
 .localzet-theme-blue .notification-banner .notification-row {
     background-color: rgba(16, 35, 61, 0.93);

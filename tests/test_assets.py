@@ -7,6 +7,16 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _stylesheet_rules(stylesheet):
+    rules = {}
+    for selector_group, declarations in re.findall(
+        r'([^{}]+)\{([^{}]*)\}', stylesheet
+    ):
+        for selector in selector_group.split(','):
+            rules[selector.strip()] = declarations
+    return rules
+
+
 class AssetsTests(unittest.TestCase):
     def test_gnome_metadata(self):
         folder = ROOT / 'extensions' / 'localzet-shell@localzet.com'
@@ -81,12 +91,7 @@ class AssetsTests(unittest.TestCase):
 
     def test_quick_settings_toggles_follow_aurora_palettes(self):
         stylesheet = (ROOT / 'extensions/localzet-shell@localzet.com/stylesheet.css').read_text()
-        rules = {}
-        for selector_group, declarations in re.findall(
-            r'([^{}]+)\{([^{}]*)\}', stylesheet
-        ):
-            for selector in selector_group.split(','):
-                rules[selector.strip()] = declarations
+        rules = _stylesheet_rules(stylesheet)
 
         palettes = {
             'blue': (
@@ -130,6 +135,43 @@ class AssetsTests(unittest.TestCase):
                     stylesheet.index(checked_toggle),
                     stylesheet.index(f'{normal_toggle}:focus'),
                 )
+
+    def test_quick_settings_submenus_follow_aurora_palettes(self):
+        stylesheet = (ROOT / 'extensions/localzet-shell@localzet.com/stylesheet.css').read_text()
+        rules = _stylesheet_rules(stylesheet)
+        palettes = {
+            'blue': (
+                'rgba(16, 35, 61, 0.96)',
+                'rgba(143, 176, 236, 0.43)',
+                'rgba(87, 153, 245, 0.20)',
+                'rgba(239, 246, 255, 0.55)',
+            ),
+            'purple': (
+                'rgba(47, 26, 62, 0.96)',
+                'rgba(195, 145, 223, 0.44)',
+                'rgba(187, 132, 232, 0.20)',
+                'rgba(248, 240, 255, 0.55)',
+            ),
+            'black': (
+                'rgba(19, 19, 24, 0.97)',
+                'rgba(139, 135, 151, 0.36)',
+                'rgba(180, 118, 237, 0.17)',
+                'rgba(244, 244, 246, 0.55)',
+            ),
+        }
+        for theme, (surface, border, hover, insensitive) in palettes.items():
+            menu = f'.localzet-theme-{theme} .quick-toggle-menu'
+            with self.subTest(quick_settings_menu_theme=theme):
+                self.assertIn(menu, rules)
+                self.assertIn(surface, rules[menu])
+                self.assertIn(border, rules[menu])
+                disabled_menu = f'{menu}:insensitive'
+                self.assertIn(disabled_menu, rules)
+                self.assertIn(insensitive, rules[disabled_menu])
+                for state in ('hover', 'focus'):
+                    item = f'{menu} .popup-menu-item:{state}'
+                    self.assertIn(item, rules)
+                    self.assertIn(hover, rules[item])
 
     def test_gtk_glass_themes_are_packaged_for_all_aurora_palettes(self):
         builder = (ROOT / 'scripts/build-desktop-deb.sh').read_text()
