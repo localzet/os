@@ -131,7 +131,7 @@ class WallpaperGlassTests(unittest.TestCase):
         files_capture = qemu.split("if b\"LOCALZET_CANDIDATE_FILES_CAPTURE_READY\"", 1)[1].split(
             "if b\"LOCALZET_CANDIDATE_CONTAINERS_CAPTURE_READY\"", 1
         )[0]
-        self.assertEqual(files_capture.count('["tesseract", str(path), "stdout", "-l", "eng"]'), 1)
+        self.assertEqual(files_capture.count('["tesseract", str(path), "stdout", "-l", "eng"]'), 3)
         self.assertIn('"localzet visual fixture"', files_capture)
         self.assertIn('"metrics.csv"', files_capture)
         self.assertIn('"readme.md"', files_capture)
@@ -331,7 +331,7 @@ class WallpaperGlassTests(unittest.TestCase):
 
     def test_compositor_branch_runs_the_unified_installed_candidate(self):
         workflow = (ROOT / ".github/workflows/aurora-complete-rc.yml").read_text()
-        self.assertEqual(workflow.count("github.head_ref == 'design/aurora-glass-installed-acceptance'"), 3)
+        self.assertEqual(workflow.count("github.head_ref == 'design/aurora-glass-installed-acceptance'"), 2)
         self.assertIn("github.base_ref == 'integration/aurora-professional-candidate'", workflow)
 
 
