@@ -67,13 +67,34 @@ window.localzet-midnight {
 
 
 def apply_midnight(window):
-    """Keep the provider alive and react to system appearance changes."""
-    from gi.repository import Adw, Gtk
+    """Follow GNOME's color preference, with a safe dark-first fallback."""
+    from gi.repository import Adw, Gio, Gtk
 
     style = Adw.StyleManager.get_default()
-    # Dark-first when the system has no preference, never force against
-    # explicit light preference. Preserve native high-contrast styling.
-    style.set_color_scheme(Adw.ColorScheme.PREFER_DARK)
+    schema_source = Gio.SettingsSchemaSource.get_default()
+    schema = schema_source.lookup("org.gnome.desktop.interface", True) if schema_source else None
+    settings = Gio.Settings.new("org.gnome.desktop.interface") if schema is not None else None
+
+    def sync_scheme(*_):
+        preference = settings.get_string("color-scheme")
+        if preference == "prefer-light":
+            scheme = Adw.ColorScheme.PREFER_LIGHT
+        else:
+            # Localzet's OS dconf default is prefer-dark. GNOME's default
+            # therefore remains dark-first without ignoring explicit light mode.
+            scheme = Adw.ColorScheme.PREFER_DARK
+        if style.get_color_scheme() != scheme:
+            style.set_color_scheme(scheme)
+
+    settings_handler = None
+    if settings is not None:
+        settings_handler = settings.connect("changed::color-scheme", sync_scheme)
+        sync_scheme()
+    else:
+        # Minimal test sessions and non-GNOME GTK hosts may not ship this
+        # optional schema. Do not let Gio abort the process on a missing schema.
+        style.set_color_scheme(Adw.ColorScheme.PREFER_DARK)
+
     provider = Gtk.CssProvider()
     provider.load_from_data(MIDNIGHT_CSS)
     display = window.get_display()
@@ -100,6 +121,8 @@ def apply_midnight(window):
         nonlocal active
         for handler in handlers:
             style.disconnect(handler)
+        if settings is not None and settings_handler is not None:
+            settings.disconnect(settings_handler)
         if active:
             Gtk.StyleContext.remove_provider_for_display(display, provider)
             active = False

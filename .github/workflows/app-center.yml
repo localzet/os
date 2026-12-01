@@ -41,11 +41,12 @@ jobs:
           from pathlib import Path
           from localzet.app_catalog import APPS
           root = Path.home() / ".local/share/icons/Aurora/scalable/apps"
-          assert all((root / (app.icon + ".svg")).is_file() for app in APPS.values())
+          assert all((root / (app.fallback_icon + ".svg")).is_file() for app in APPS.values() if app.fallback_icon)
           PY
           export GDK_BACKEND=x11 GSK_RENDERER=cairo
           export GTK_A11Y=none
           xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash -euo pipefail -c '
+            gsettings set org.gnome.desktop.interface color-scheme prefer-dark
             python3 -c "from localzet.app_center import main; raise SystemExit(main())" > out/app-center/gui.log 2>&1 &
             pid=$!
             trap "kill $pid 2>/dev/null || true" EXIT
@@ -73,6 +74,9 @@ jobs:
             gsettings set org.gnome.desktop.interface color-scheme prefer-light
             sleep 2
             import -window "$window" out/app-center/light.png
+            gsettings set org.gnome.desktop.interface color-scheme prefer-dark
+            sleep 2
+            import -window "$window" out/app-center/dark-restored.png
             kill -0 "$pid"
           '
           python3 - <<'PY'
@@ -93,6 +97,15 @@ jobs:
                   assert image.width >= 500 and image.height >= 400, image.size
                   colors = image.convert('RGB').getcolors(maxcolors=10000000)
                   assert colors is None or len(colors) >= 64, f'Blank screenshot: {path}'
+          with Image.open('out/app-center/apps.png') as image:
+              dark = image.convert('RGB').getpixel((900, 100))
+          with Image.open('out/app-center/light.png') as image:
+              light = image.convert('RGB').getpixel((900, 100))
+          with Image.open('out/app-center/dark-restored.png') as image:
+              restored = image.convert('RGB').getpixel((900, 100))
+          assert max(dark) < 80, f'Expected Aurora dark surface, got {dark}'
+          assert min(light) > 150, f'Explicit light preference was not applied: {light}'
+          assert max(restored) < 80, f'Dark preference did not restore: {restored}'
           PY
           if grep -E 'Traceback|CRITICAL' out/app-center/gui.log; then
             cat out/app-center/gui.log
