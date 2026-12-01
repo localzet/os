@@ -84,6 +84,13 @@ python3 "$repo/scripts/derive-about-logo.py" --dark "$repo/assets/brand/localzet
 chmod 0644 "$pkg/usr/share/localzet/brand/localzet-about.svg" "$pkg/usr/share/localzet/brand/localzet-about-dark.svg"
 install -D -m 0644 "$repo/assets/brand/localzet.svg" "$pkg/usr/share/icons/hicolor/scalable/apps/localzet-logo.svg"
 install -m 0644 "$repo/LICENSE" "$pkg/usr/share/doc/localzet-desktop/copyright"
+cat >> "$pkg/usr/share/doc/localzet-desktop/copyright" <<'NOTICE'
+
+The GDM theme resource is generated at install time from the active signed
+Ubuntu GNOME Shell theme resource. Its exact source package, version, SHA-256
+and upstream copyright path are recorded in /usr/share/localzet/gdm/NOTICE.
+The original package-owned resource remains installed and unchanged.
+NOTICE
 install -m 0755 "$repo/apps/localzet-connect/localzet-connect" "$pkg/usr/bin/localzet-connect"
 install -m 0644 "$repo/packaging/com.localzet.Connect.desktop" "$pkg/usr/share/applications/"
 install -m 0755 "$repo/packaging/nectarlink/install-nectarlink" "$pkg/usr/lib/localzet/"
