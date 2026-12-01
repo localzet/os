@@ -131,6 +131,7 @@ def classify_expression(expression: str) -> dict:
                 "unknown_tokens": [], "reason": "license field contains a restrictive term"}
 
     normalized_text = expression.strip()
+    normalized_text = re.sub(r"\bOpenSSL\s+exception\b", "openssl-exception", normalized_text, flags=re.IGNORECASE)
     if re.fullmatch(r"public\s+domain", normalized_text, re.IGNORECASE):
         normalized_text = "Public-Domain"
 
