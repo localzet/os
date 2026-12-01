@@ -29,11 +29,21 @@ class LiveDefaultsTests(unittest.TestCase):
         self.assertIn("icon-theme='Localzet'", defaults)
         self.assertIn("gtk-theme='Localzet-Aurora-Blue'", defaults)
         self.assertIn("accent-color='blue'", defaults)
+        self.assertIn(
+            'gtk_skel_css="$root/etc/skel/.config/gtk-4.0/gtk.css"', customizer,
+        )
+        self.assertIn("Localzet Aurora override start", customizer)
+        self.assertIn("Localzet Aurora override end", customizer)
+        self.assertIn("sed '/^[[:space:]]*@import[[:space:]]/d'", customizer)
         self.assertTrue((ROOT / "assets/wallpapers/aurora-blue.webp").is_file())
         self.assertNotIn("aurora.svg", defaults)
         for theme in ("Blue", "Purple", "Black"):
             path = ROOT / "theme/gtk" / f"Localzet-Aurora-{theme}" / "gtk-4.0/gtk.css"
             self.assertTrue(path.is_file(), path)
+        blue_css = (
+            ROOT / "theme/gtk/Localzet-Aurora-Blue/gtk-4.0/gtk.css"
+        ).read_text(encoding="utf-8")
+        self.assertIn("@define-color accent_bg_color #5799f5;", blue_css)
         self.assertIn(
             'gnome-icon-resolution-smoke.py" "$root/usr/lib/localzet/gnome-icon-resolution-smoke.py"',
             customizer,

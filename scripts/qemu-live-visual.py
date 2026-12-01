@@ -512,6 +512,15 @@ def main() -> int:
                 raise RuntimeError(f"first-login Blue defaults are wrong: {first_login}")
             ready = agent.call("desktop_ready")
             capture(qmp, args.out, "first-login-defaults", "blue", records, ready)
+            ready = agent.call("open_app", {"app": "files"})
+            record = capture(
+                qmp, args.out, "first-login-nautilus", "blue", records, ready,
+            )
+            record["gtk_glass_render"] = verify_gtk_glass_surface(
+                args.out / "first-login-nautilus.png", "blue",
+            )
+            agent.call("close_app", {"app": "files"})
+            agent.call("desktop_ready")
             check_installed_icons(agent, args.out)
 
             source = agent.call("prime_restore_source")["state"]

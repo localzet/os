@@ -41,6 +41,18 @@ gtk-theme='Localzet-Aurora-Blue'
 sources=[('xkb', 'us'), ('xkb', 'ru')]
 EOF
 chroot "$root" dconf update
+blue_theme_css="$root/usr/share/themes/Localzet-Aurora-Blue/gtk-4.0/gtk.css"
+gtk_skel_css="$root/etc/skel/.config/gtk-4.0/gtk.css"
+[[ -f "$blue_theme_css" ]] || {
+    echo "Aurora Blue GTK4 stylesheet missing from the desktop package" >&2; exit 2;
+}
+mkdir -p "$(dirname "$gtk_skel_css")"
+{
+    printf '%s\n' '/* Localzet Aurora override start */'
+    sed '/^[[:space:]]*@import[[:space:]]/d' "$blue_theme_css"
+    printf '%s\n' '/* Localzet Aurora override end */'
+} > "$gtk_skel_css"
+chmod 0644 "$gtk_skel_css"
 install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-live-ready.py" "$root/usr/lib/localzet/localzet-live-ready.py"
 install -D -m 0644 "$LOCALZET_REPO/scripts/gnome-icon-resolution-smoke.py" "$root/usr/lib/localzet/gnome-icon-resolution-smoke.py"
 install -D -m 0644 "$LOCALZET_REPO/scripts/gnome-shell-log-smoke.py" "$root/usr/lib/localzet/gnome-shell-log-smoke.py"
