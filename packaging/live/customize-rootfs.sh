@@ -134,6 +134,8 @@ EOF
 test -s "$root/usr/share/backgrounds/budgie/mt_shuksan_by_ezspain.jpg"
 test -s "$root/usr/share/backgrounds/budgie/mont_blanc_from_arpy_lake_by_puffettacicciottella.jpg"
 test -s "$root/usr/share/backgrounds/localzet/executive-dusk.jpg"
+chmod 0644 "$root/usr/share/backgrounds/localzet/executive-dusk.jpg"
+python3 "$LOCALZET_REPO/scripts/build-gdm-theme.py" "$root"
 test -f "$root/usr/share/doc/budgie-wallpapers-resolute/copyright"
 chroot "$root" dconf update
 test "$(chroot "$root" env DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get org.gnome.login-screen logo)" = "'/usr/share/localzet/brand/localzet-greeter.png'"
