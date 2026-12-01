@@ -16,6 +16,7 @@ class App:
     flatpak_id: str | None = None
     native: str | None = None
     website: str | None = None
+    fallback_icon: str | None = None
 
 
 APPS = {
@@ -25,10 +26,10 @@ APPS = {
     "hardware": App("Оборудование", "Система", "Драйверы, CUDA и диагностика", "com.localzet.Hardware", native="/usr/bin/localzet-hardware-manager"),
     "network": App("Сеть Localzet", "Система", "Управление VPN и прокси", "com.localzet.Network", native="/usr/bin/localzet-network"),
     "connect": App("Подключение телефона", "Связь и медиа", "Интеграция мобильных устройств", "com.localzet.Connect", native="/usr/bin/localzet-connect"),
-    "vlc": App("VLC", "Связь и медиа", "Локальное воспроизведение аудио и видео", "vlc", native="/usr/bin/vlc"),
-    "qbittorrent": App("qBittorrent", "Связь и медиа", "BitTorrent-клиент", "qbittorrent", native="/usr/bin/qbittorrent"),
+    "vlc": App("VLC", "Связь и медиа", "Локальное воспроизведение аудио и видео", "vlc", native="/usr/bin/vlc", fallback_icon="localzet-catalog-vlc"),
+    "qbittorrent": App("qBittorrent", "Связь и медиа", "BitTorrent-клиент", "qbittorrent", native="/usr/bin/qbittorrent", fallback_icon="localzet-catalog-qbittorrent"),
     "loupe": App("Изображения", "Связь и медиа", "Просмотр фотографий", "org.gnome.Loupe", native="/usr/bin/loupe"),
-    "gimp": App("GIMP", "Связь и медиа", "Редактирование изображений", "gimp", native="/usr/bin/gimp"),
+    "gimp": App("GIMP", "Связь и медиа", "Редактирование изображений", "gimp", native="/usr/bin/gimp", fallback_icon="localzet-catalog-gimp"),
     "terminal": App("Терминал", "Разработка и браузеры", "Ptyxis — терминал GNOME", "org.gnome.Ptyxis", native="/usr/bin/ptyxis"),
     "containers": App("Localzet Containers", "Разработка и браузеры", "Управление контейнерами, образами и Compose", "com.localzet.Containers", native="/usr/bin/localzet-containers"),
     "virtual-machines": App("Виртуальные машины", "Разработка и браузеры", "QEMU / libvirt", "virt-manager", native="/usr/bin/virt-manager"),
@@ -50,6 +51,18 @@ APPS = {
 }
 FLATPAK = "/usr/bin/flatpak"
 PTYXIS = "/usr/bin/ptyxis"
+
+
+def resolve_icon(key: str, has_icon) -> str:
+    """Prefer the installed vendor icon; use an original Aurora alias when absent."""
+    app = APPS[key]
+    if has_icon(app.icon):
+        return app.icon
+    if app.fallback_icon and has_icon(app.fallback_icon):
+        return app.fallback_icon
+    if has_icon("application-x-executable"):
+        return "application-x-executable"
+    return app.icon
 
 
 def executable(path: str) -> bool:
