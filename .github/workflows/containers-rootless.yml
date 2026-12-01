@@ -1,5 +1,7 @@
 name: Localzet managed rootless Docker
 on:
+  push:
+    branches: [integration/aurora-professional-candidate]
   pull_request:
     paths:
       - 'src/localzet/rootless_docker.py'
