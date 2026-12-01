@@ -62,7 +62,20 @@ dbus-run-session -- bash -s > "$OUT/session.log" 2>&1 <<'GNOME_TEST'
       wait "$nectar_pid" 2>/dev/null || true
     fi
     if [[ -n "$shell_pid" ]]; then
-      kill "$shell_pid" 2>/dev/null || true
+      kill -TERM "$shell_pid" 2>/dev/null || true
+      # Keep PipeWire alive while Mutter tears down its remote-access indicator.
+      # Bound cleanup to the disposable devkit process so a wedged shell cannot
+      # hang the entire visual job or force simultaneous audio-service teardown.
+      for attempt in $(seq 1 10); do
+        shell_state="$(ps -o stat= -p "$shell_pid" 2>/dev/null || true)"
+        [[ -z "$shell_state" || "$shell_state" == Z* ]] && break
+        sleep 0.5
+      done
+      shell_state="$(ps -o stat= -p "$shell_pid" 2>/dev/null || true)"
+      if [[ -n "$shell_state" && "$shell_state" != Z* ]]; then
+        echo "GNOME Shell did not stop after SIGTERM; forcing the disposable devkit process" >&2
+        kill -KILL "$shell_pid" 2>/dev/null || true
+      fi
       wait "$shell_pid" 2>/dev/null || true
       sleep 2
     fi
