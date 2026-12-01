@@ -28,7 +28,9 @@ class GrubVisualAcceptanceTests(unittest.TestCase):
         self.assertIn("def validate_grub_screenshot", source)
         self.assertIn("validate_grub_screenshot(args.grub_screenshot)", source)
         self.assertIn("args.grub_capture_delay", source)
-        self.assertIn("orange_accent_pixels", source)
+        self.assertIn("orange_menu_pixels", source)
+        self.assertIn("ppm_info", source)
+        self.assertIn("--screen-min-colors", source)
 
     def test_grub_documentation_requires_real_firmware_screenshots(self):
         docs = (ROOT / "docs/design/GRUB.md").read_text()
@@ -46,7 +48,7 @@ class GrubVisualAcceptanceTests(unittest.TestCase):
             image.save(path)
             metrics = QEMU_ISO.validate_grub_screenshot(path)
             self.assertGreater(metrics["dark_violet_ratio"], 0.45)
-            self.assertGreaterEqual(metrics["orange_accent_pixels"], 24)
+            self.assertGreaterEqual(metrics["orange_menu_pixels"], 24)
 
     @unittest.skipIf(Image is None, "Pillow unavailable on source-only runner")
     def test_rejects_text_fallback_without_orange_theme_selection(self):
@@ -57,6 +59,25 @@ class GrubVisualAcceptanceTests(unittest.TestCase):
             image.save(path)
             with self.assertRaisesRegex(RuntimeError, "graphical GRUB theme"):
                 QEMU_ISO.validate_grub_screenshot(path)
+
+    @unittest.skipIf(Image is None, "Pillow unavailable on source-only runner")
+    def test_orange_logo_outside_menu_does_not_fake_a_selection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "logo-only.png"
+            image = Image.new("RGB", (1024, 768), "#10091e")
+            ImageDraw.Draw(image).rectangle((420, 50, 600, 90), fill="#ff7e00")
+            image.save(path)
+            with self.assertRaisesRegex(RuntimeError, "graphical GRUB theme"):
+                QEMU_ISO.validate_grub_screenshot(path)
+
+    def test_gnome_visual_smoke_rejects_runtime_criticals_and_requires_accessible_fallback(self):
+        smoke = (ROOT / "scripts/ci/gnome50-visual-smoke.sh").read_text()
+        panel = (ROOT / "extensions/localzet-shell@localzet.com/panel.js").read_text()
+        self.assertIn('session.log', smoke)
+        self.assertIn('GNOME Shell started at', smoke)
+        self.assertIn('Gjs-CRITICAL|JS ERROR', smoke)
+        self.assertIn('Localzet Glass: high-contrast opaque fallback active', smoke)
+        self.assertIn('Localzet Glass: high-contrast opaque fallback active', panel)
 
 
 if __name__ == "__main__":
