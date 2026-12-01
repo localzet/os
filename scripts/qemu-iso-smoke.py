@@ -52,8 +52,8 @@ def capture_screen(monitor: Path, output: Path) -> None:
 
 
 
-def ppm_info(path: Path) -> dict[str, int]:
-    """Parse a bounded binary P6 PPM and count sampled distinct RGB colors."""
+def read_ppm(path: Path) -> tuple[int, int, bytes]:
+    """Parse a bounded binary P6 PPM and return its exact RGB payload."""
     with path.open("rb") as stream:
         def token() -> bytes:
             while True:
@@ -72,9 +72,9 @@ def ppm_info(path: Path) -> dict[str, int]:
                 if not char:
                     raise ValueError("truncated PPM header token")
                 if char.isspace():
-                    if char == b"\r":
+                    if char == b"\\r":
                         position = stream.tell()
-                        if stream.read(1) != b"\n":
+                        if stream.read(1) != b"\\n":
                             stream.seek(position)
                     break
                 value.extend(char)
@@ -92,7 +92,13 @@ def ppm_info(path: Path) -> dict[str, int]:
     expected = width * height * 3
     if len(pixels) != expected:
         raise ValueError("PPM pixel payload length mismatch")
-    colors = len({pixels[offset:offset + 3] for offset in range(0, expected, 12)})
+    return width, height, pixels
+
+
+def ppm_info(path: Path) -> dict[str, int]:
+    """Count sampled distinct RGB colors in a bounded binary P6 PPM."""
+    width, height, pixels = read_ppm(path)
+    colors = len({pixels[offset:offset + 3] for offset in range(0, len(pixels), 12)})
     return {"width": width, "height": height, "sampled_unique_colors": colors}
 
 
@@ -145,20 +151,19 @@ def validate_plymouth_screenshot(path: Path) -> dict[str, float | int]:
     if not path.is_file() or path.is_symlink() or path.stat().st_size < 4096:
         raise RuntimeError("Plymouth screenshot is missing or unexpectedly small")
     try:
-        from PIL import Image
-        with Image.open(path) as source:
-            image = source.convert("RGB")
-            width, height = image.size
-            if width < 640 or height < 480:
-                raise RuntimeError(f"Plymouth screenshot resolution is too small: {width}x{height}")
-            pixels = list(image.getdata())
-    except (ImportError, OSError, ValueError) as exc:
+        width, height, pixels = read_ppm(path)
+    except (OSError, ValueError) as exc:
         raise RuntimeError(f"Cannot decode Plymouth screenshot: {exc}") from exc
+    if width < 640 or height < 480:
+        raise RuntimeError(f"Plymouth screenshot resolution is too small: {width}x{height}")
     total = width * height
-    violet = sum(1 for r, g, b in pixels if r <= 65 and g <= 45 and b <= 100 and b > r)
-    white = sum(1 for r, g, b in pixels if r >= 190 and g >= 190 and b >= 190)
-    orange = sum(1 for r, g, b in pixels if r >= 160 and 45 <= g <= 170 and b <= 90 and r > g * 1.35)
-    colors = ppm_info(path)["sampled_unique_colors"]
+    violet = white = orange = 0
+    for offset in range(0, len(pixels), 3):
+        r, g, b = pixels[offset], pixels[offset + 1], pixels[offset + 2]
+        violet += r <= 65 and g <= 45 and b <= 100 and b > r
+        white += r >= 190 and g >= 190 and b >= 190
+        orange += r >= 160 and 45 <= g <= 170 and b <= 90 and r > g * 1.35
+    colors = len({pixels[offset:offset + 3] for offset in range(0, len(pixels), 12)})
     metrics = {
         "width": width,
         "height": height,
