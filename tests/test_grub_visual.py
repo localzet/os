@@ -79,6 +79,12 @@ class GrubVisualAcceptanceTests(unittest.TestCase):
         self.assertIn('Localzet Glass: high-contrast opaque fallback active', smoke)
         self.assertIn('Localzet Glass: high-contrast opaque fallback active', panel)
 
+    def test_nested_shell_is_stopped_before_pipewire_teardown(self):
+        smoke = (ROOT / "scripts/ci/gnome50-visual-smoke.sh").read_text()
+        cleanup = smoke.split("cleanup() {", 1)[1].split("\\n  }", 1)[0]
+        self.assertLess(cleanup.index('kill "$shell_pid"'), cleanup.index('kill "$wireplumber_pid"'))
+        self.assertLess(cleanup.index('wait "$shell_pid"'), cleanup.index('kill "$pipewire_pid"'))
+
 
 if __name__ == "__main__":
     unittest.main()
