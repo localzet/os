@@ -326,8 +326,14 @@ def advance():
                 return GLib.SOURCE_CONTINUE
         elif phase == 9:
             assert not app.last_error and state() == "exited"
+            app.clear_detail()
             select_fixture()
+            buffer = app.detail_text.get_buffer()
+            overview = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True)
+            assert "Снимок не запрошен." in overview and "Метрики" in overview and "Логи" in overview, overview
+            capture("rootless-container-overview")
             capture("rootless-stopped")
+            print("PASS: selected container explains on-demand metrics/logs without background polling", flush=True)
             print("PASS: rootless GTK cancel, confirmed start/stop, real metrics and logs", flush=True)
             app.navigate("compose")
         elif phase == 10:
