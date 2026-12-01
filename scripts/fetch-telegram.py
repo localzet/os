@@ -76,9 +76,8 @@ def _safe_member_path(name: str) -> str:
 def inspect_archive(path: Path, kind: str) -> dict:
     if kind not in ("linux-x64", "source"):
         raise ValueError("unknown Telegram archive kind")
-    required = ("LEGAL", "LICENSE", "Telegram/SourceFiles/core/update_verify.h",
-                "Telegram/SourceFiles/core/update_keys.h", "Telegram/SourceFiles/_other/updater_linux.cpp")
     names = {}
+    top_levels = set()
     members = []
     required_paths = {}
     icons = []
@@ -88,6 +87,7 @@ def inspect_archive(path: Path, kind: str) -> dict:
             if index >= MAX_ARCHIVE_FILES:
                 raise ValueError("Telegram archive contains too many entries")
             normalized = _safe_member_path(member.name)
+            top_levels.add(PurePosixPath(normalized).parts[0])
             member_kind = "directory" if member.isdir() else "file" if member.isfile() else "link"
             if normalized in names:
                 if names[normalized] == "directory" and member_kind == "directory":
@@ -114,13 +114,8 @@ def inspect_archive(path: Path, kind: str) -> dict:
             if kind == "linux-x64":
                 members.append((normalized, member))
             elif member.isfile():
-                for suffix in required:
-                    if normalized == suffix or normalized.endswith("/" + suffix):
-                        if suffix in required_paths:
-                            raise ValueError(f"duplicate required source file: {suffix}")
-                        required_paths[suffix] = normalized
                 if len(icons) < 40 and PurePosixPath(normalized).suffix.lower() in (".png", ".svg", ".xpm"):
-                    if "Telegram/Resources/" in normalized:
+                    if "/Telegram/Resources/" in "/" + normalized:
                         icons.append(normalized)
 
     if not names:
@@ -133,9 +128,19 @@ def inspect_archive(path: Path, kind: str) -> dict:
         root = PurePosixPath(executables[0]).parts[0]
         return {"kind": kind, "entries": len(names), "unpacked_bytes": unpacked,
                 "root": root, "executable": executables[0], "icon_candidates": icons}
-    for suffix in required:
-        if suffix not in required_paths:
-            raise ValueError(f"source archive is missing {suffix}")
+    if len(top_levels) != 1:
+        raise ValueError("source archive must have exactly one top-level directory")
+    root = next(iter(top_levels))
+    required_paths = {
+        "LEGAL": f"{root}/LEGAL",
+        "LICENSE": f"{root}/LICENSE",
+        "update_verify.h": f"{root}/Telegram/SourceFiles/core/update_verify.h",
+        "update_keys.h": f"{root}/Telegram/SourceFiles/core/update_keys.h",
+        "updater_linux.cpp": f"{root}/Telegram/SourceFiles/_other/updater_linux.cpp",
+    }
+    for label, exact_path in required_paths.items():
+        if names.get(exact_path) != "file":
+            raise ValueError(f"source archive is missing {label}")
     return {"kind": kind, "entries": len(names), "unpacked_bytes": unpacked,
             "required_source_files": required_paths, "icon_candidates": icons}
 
@@ -150,9 +155,11 @@ def safe_extract(path: Path, destination: Path, kind: str) -> dict:
     required = set(details["required_source_files"].values())
     with tarfile.open(path, mode="r:*") as archive:
         for member in archive:
-            if not member.isfile() or member.name not in required:
+            if not member.isfile():
                 continue
             normalized = _safe_member_path(member.name)
+            if normalized not in required:
+                continue
             parts = PurePosixPath(normalized).parts
             relative = PurePosixPath(*parts[1:]) if len(parts) > 1 else PurePosixPath(parts[0])
             target = destination.joinpath(*relative.parts)
