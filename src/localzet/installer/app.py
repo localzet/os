@@ -44,7 +44,9 @@ def create_application():
             if self.window:
                 self.window.present()
                 return
-            self.window = Adw.ApplicationWindow(application=self, title="Установка Localzet OS")
+            window_title = ("Установка Localzet OS — QEMU" if self.qemu_engineering
+                            else "Диагностика накопителей — Localzet OS")
+            self.window = Adw.ApplicationWindow(application=self, title=window_title)
             self.appearance = apply_midnight(self.window)
             self.window.set_default_size(740, 660)
             self.window.connect("close-request", lambda *_: self.running)
