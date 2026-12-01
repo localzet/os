@@ -45,6 +45,46 @@ commit="$(flatpak info --system --show-commit "$app")"
 runtime="$(flatpak info --system --show-runtime "$app")"
 [[ "$runtime" =~ ^[a-zA-Z0-9._-]+/x86_64/[a-zA-Z0-9._-]+$ ]]
 flatpak info --system "$runtime" >/dev/null
+
+# A normal Mesa GL extension declares the Freedesktop runtime it extends.
+# Flatpak may deploy that extension with GNOME Platform without separately
+# deploying the declared base ref. Resolve the signed metadata and install
+# that exact Flathub base runtime before recording every ref and its licenses.
+gl_refs="$(flatpak list --system --runtime --columns=ref | grep -E '^org\.freedesktop\.Platform\.GL\.default/x86_64/[^[:space:]]+$' | grep -Ev -- '-extra$' || true)"
+while IFS= read -r short_gl_ref; do
+    [[ -n "$short_gl_ref" ]] || continue
+    gl_ref="runtime/$short_gl_ref"
+    gl_location="$(flatpak info --system --show-location "$gl_ref")"
+    [[ "$gl_location" == /var/lib/flatpak/runtime/org.freedesktop.Platform.GL.default/x86_64/* ]]
+    extension_metadata="$root$gl_location/metadata"
+    [[ -s "$extension_metadata" ]]
+    extension_info="$(python3 - "$extension_metadata" <<'PY'
+import configparser
+import sys
+config = configparser.ConfigParser(interpolation=None)
+if not config.read(sys.argv[1], encoding="utf-8"):
+    raise SystemExit("Cannot read signed Mesa extension metadata")
+name = config.get("Runtime", "name", fallback="")
+base_ref = config.get("ExtensionOf", "ref", fallback="")
+if name != "org.freedesktop.Platform.GL.default":
+    raise SystemExit("Unexpected Mesa extension identity")
+if not base_ref.startswith("runtime/org.freedesktop.Platform/x86_64/"):
+    raise SystemExit("Unexpected Mesa extension base runtime")
+print(name + "\t" + base_ref)
+PY
+)"
+    IFS=$'\t' read -r extension_name base_ref <<< "$extension_info"
+    [[ "$extension_name" == org.freedesktop.Platform.GL.default ]]
+    [[ "$base_ref" =~ ^runtime/org\.freedesktop\.Platform/x86_64/[A-Za-z0-9._-]+$ ]]
+    if ! flatpak info --system "$base_ref" >/dev/null 2>&1; then
+        echo "Telegram preload: installing signed Mesa base runtime $base_ref"
+        flatpak install --system --noninteractive --assumeyes --arch=x86_64 flathub "$base_ref"
+    fi
+    test "$(flatpak info --system --show-origin "$base_ref")" = flathub
+    base_commit="$(flatpak info --system --show-commit "$base_ref")"
+    [[ "$base_commit" =~ ^[a-f0-9]{64}$ ]]
+done <<< "$gl_refs"
+
 extra_refs="$(flatpak list --system --runtime --columns=ref | grep -E '^(org\.freedesktop\.Platform\.GL\.default|org\.freedesktop\.Platform\.codecs-extra)/x86_64/.*-extra$' || true)"
 [[ -z "$extra_refs" ]] || { printf 'Patent-restricted Flatpak extensions were installed despite masks:\n%s\n' "$extra_refs" >&2; exit 2; }
 chroot "$root" test -f "/var/lib/flatpak/exports/share/applications/$app.desktop"
