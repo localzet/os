@@ -11,7 +11,7 @@ work="$(mktemp -d)"
 pid=""
 wm=""
 cleanup() {
-    flatpak kill --user "$app_id" >/dev/null 2>&1 || true
+    flatpak kill "$app_id" >/dev/null 2>&1 || true
     if [[ -n "$pid" ]]; then kill -TERM -- "-$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
     if [[ -n "$wm" ]]; then kill "$wm" 2>/dev/null || true; wait "$wm" 2>/dev/null || true; fi
     rm -rf -- "$work"
@@ -130,7 +130,7 @@ wait_for_app_exit() {
     local context="${1:-the next document}"
     local running window
     for attempt in $(seq 1 60); do
-        running="$(flatpak ps --user --columns=application 2>/dev/null || true)"
+        running="$(flatpak ps --columns=application 2>/dev/null || true)"
         window="$(xdotool search --onlyvisible --name 'Localzet-offline-review' 2>/dev/null | head -n1 || true)"
         if ! grep -Fxq "$app_id" <<< "$running" && [[ -z "$window" ]]; then
             return 0
@@ -141,7 +141,7 @@ wait_for_app_exit() {
         sleep 1
     done
     echo "FAIL: ONLYOFFICE remained alive before $context" >&2
-    flatpak ps --user --columns=application >&2 || true
+    flatpak ps --columns=application >&2 || true
     xwininfo -root -tree >&2 || true
     return 1
 }
@@ -149,7 +149,7 @@ wait_for_app_exit() {
 open_document() {
     local file="$1" marker="$2" stem window=""
     stem="$(basename "$file")"
-    flatpak kill --user "$app_id" >/dev/null 2>&1 || true
+    flatpak kill "$app_id" >/dev/null 2>&1 || true
     wait_for_app_exit "opening $stem"
     setsid flatpak run --user "$app_id" "$file" > "$out/$stem.log" 2>&1 &
     pid=$!
@@ -192,7 +192,7 @@ close_document() {
     xdotool windowactivate --sync "$window" 2>/dev/null || true
     xdotool key --clearmodifiers ctrl+q 2>/dev/null || true
     sleep 3
-    flatpak kill --user "$app_id" >/dev/null 2>&1 || true
+    flatpak kill "$app_id" >/dev/null 2>&1 || true
     if [[ -n "$pid" ]]; then
         kill -TERM -- "-$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
