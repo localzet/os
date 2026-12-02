@@ -129,25 +129,15 @@ class UserNetTests(unittest.TestCase):
 
 
     def test_gpl2_only_go_dependency_is_blocked_against_gpl3_only(self):
-        manifest = {
-            "schema": 1,
-            "status": "blocked-pending-upstream-resolution",
-            "base_project_license": "GPL-3.0-only",
-            "dependencies": [{
-                "module": "github.com/rasky/go-lzo",
-                "version": "v0.0.0-20200203143853-96a758eda86e",
-                "go_licenses_expressions": ["GPL-2.0", "GPL-2.0-only"],
-                "normalized_license": "GPL-2.0-only",
-                "reason": "Upstream README explicitly declares GPLv2 without an or-later grant.",
-                "source_readme_sha256": "9029295e7aa6d7c546bcf2f28ee8b4a23ccda9b4e1ac273e853934df82c370bf",
-                "source_license_sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
-            }]
-        }
-        rows = [{
-            "package": "github.com/rasky/go-lzo",
-            "license": "GPL-2.0",
-            "url": "https://github.com/rasky/go-lzo/blob/96a758eda86e/LICENSE.gpl"
-        }]
+        manifest = json.loads((ROOT / "config/upstream/usernet-go-license-compatibility.json").read_text())
+        removed = manifest["removed_dependency"]
+        replacement = manifest["replacement"]
+        patched = manifest["patched_upstream"]
+        rows = [
+            {"package": removed["module"], "license": "GPL-2.0-only", "url": "https://example.invalid/go-lzo"},
+            {"package": replacement["module"], "license": replacement["license"], "url": "https://example.invalid/lzo"},
+            {"package": patched["module"] + "/transport/openvpn", "license": "GPL-3.0-only", "url": "https://example.invalid/mihomo"},
+        ]
         blockers = license_audit.go_license_compatibility_blockers(rows, manifest)
         self.assertEqual(len(blockers), 1)
         self.assertEqual(blockers[0]["compatibility"], "blocked")
@@ -155,39 +145,69 @@ class UserNetTests(unittest.TestCase):
         self.assertEqual(blockers[0]["project_license"], "GPL-3.0-only")
 
     def test_gpl2_or_later_is_not_misclassified_as_gpl2_only(self):
-        manifest = {
-            "schema": 1,
-            "status": "blocked-pending-upstream-resolution",
-            "base_project_license": "GPL-3.0-only",
-            "dependencies": [{
-                "module": "github.com/rasky/go-lzo",
-                "version": "v0.0.0-20200203143853-96a758eda86e",
-                "go_licenses_expressions": ["GPL-2.0-or-later"],
-                "normalized_license": "GPL-2.0-or-later",
-                "reason": "test",
-                "source_readme_sha256": "0" * 64,
-                "source_license_sha256": "0" * 64
-            }]
-        }
-        rows = [{
-            "package": "github.com/rasky/go-lzo",
-            "license": "GPL-2.0-or-later",
-            "url": "https://example.invalid/LICENSE"
-        }]
+        manifest = json.loads((ROOT / "config/upstream/usernet-go-license-compatibility.json").read_text())
+        replacement = manifest["replacement"]
+        patched = manifest["patched_upstream"]
+        rows = [
+            {"package": "github.com/example/gpl2-or-later", "license": "GPL-2.0-or-later", "url": "https://example.invalid/LICENSE"},
+            {"package": replacement["module"], "license": replacement["license"], "url": "https://example.invalid/lzo"},
+            {"package": patched["module"] + "/transport/openvpn", "license": "GPL-3.0-only", "url": "https://example.invalid/mihomo"},
+        ]
         blockers = license_audit.go_license_compatibility_blockers(rows, manifest)
         self.assertEqual(blockers, [])
 
-    def test_usernet_manifest_remains_blocked_until_license_issue_is_resolved(self):
+    def test_wrong_lzo_replacement_license_fails_closed(self):
+        manifest = json.loads((ROOT / "config/upstream/usernet-go-license-compatibility.json").read_text())
+        replacement = manifest["replacement"]
+        patched = manifest["patched_upstream"]
+        rows = [
+            {"package": replacement["module"], "license": "MIT", "url": "https://example.invalid/lzo"},
+            {"package": patched["module"] + "/transport/openvpn", "license": "GPL-3.0-only", "url": "https://example.invalid/mihomo"},
+        ]
+        with self.assertRaises(SystemExit):
+            license_audit.go_license_compatibility_blockers(rows, manifest)
+
+    def test_usernet_manifest_remains_pending_manual_review_after_lzo_replacement(self):
         manifest = json.loads((ROOT / "config/upstream/usernet.json").read_text())
         self.assertEqual(manifest["source"]["build_mapping_status"], "verified")
-        self.assertEqual(manifest["licensing"]["license_review_status"], "blocked-license-compatibility")
-        self.assertEqual(manifest["licensing"]["redistribution_status"], "not-approved-license-incompatibility")
+        self.assertEqual(manifest["licensing"]["license_review_status"], "pending-manual-license-review")
+        self.assertEqual(manifest["licensing"]["redistribution_status"], "not-approved-manual-license-review")
+        self.assertEqual(manifest["source_build"]["status"], "permissive-lzo-replacement-pending-ci")
+        patch, = manifest["source_build"]["dependency_patches"]
+        self.assertEqual(patch["replacement_module"], "github.com/go-compressions/lzo")
+        self.assertEqual(patch["replacement_version"], "v0.4.1")
+        self.assertEqual(patch["replacement_license"], "BSD-3-Clause")
         self.assertEqual(manifest["license"], "GPL-3.0-only")
+
+    def test_lzo_replacement_patch_is_pinned_and_bounded(self):
+        manifest = json.loads((ROOT / "config/upstream/usernet-go-license-compatibility.json").read_text())
+        record = manifest["patched_upstream"]
+        patch_path = ROOT / record["patch_file"]
+        self.assertTrue(patch_path.is_file())
+        self.assertEqual(hashlib.sha256(patch_path.read_bytes()).hexdigest(), record["patch_sha256"])
+        patch = patch_path.read_text()
+        self.assertIn("github.com/go-compressions/lzo", patch)
+        self.assertIn("maxOpenVPNDecompressedPacketSize", patch)
+        self.assertIn("TestLzo1xDecompressSafeBoundsExpansion", patch)
+        self.assertEqual(record["replacement_license"], "BSD-3-Clause")
+        self.assertEqual(record["replacement_commit"], "7078fdbdeade92b3e620d793e9f4a999ac9bbccf")
 
     def test_build_script_records_actual_flclashcore_linked_modules(self):
         script = (ROOT / "scripts/ci/build-usernet-source-package.sh").read_text()
         self.assertIn('go version -m "$core_binary"', script)
         self.assertIn('go_lzo_module="github.com/rasky/go-lzo"', script)
-        self.assertIn('go_lzo_version="v0.0.0-20200203143853-96a758eda86e"', script)
-        self.assertIn('$1 == "dep" && $2 == module && $3 == version', script)
-        self.assertIn("FlClashCore-buildinfo.txt", script)
+        self.assertIn('go_lzo_replacement_module="github.com/go-compressions/lzo"', script)
+        self.assertIn('go_lzo_replacement_version="v0.4.1"', script)
+        self.assertIn('if grep -Fq "$go_lzo_module" "$out_dir/FlClashCore-buildinfo.txt"', script)
+        self.assertIn('awk -v module="$go_lzo_replacement_module" -v version="$go_lzo_replacement_version"', script)
+        self.assertIn('"redistribution_status": "not-approved-manual-license-review"', script)
+        self.assertNotIn('go_lzo_version="v0.0.0-20200203143853-96a758eda86e"', script)
+
+    def test_usernet_source_package_checksums_cover_lzo_patch_and_license_evidence(self):
+        script = (ROOT / "scripts/ci/build-usernet-source-package.sh").read_text()
+        self.assertIn("0002-mihomo-permissive-lzo-decoder.patch", script)
+        self.assertIn("mihomo-source-manifest.json", script)
+        self.assertIn("mihomo-LICENSE", script)
+        self.assertIn("mihomo-go.mod", script)
+        self.assertIn("mihomo-go.sum", script)
+
