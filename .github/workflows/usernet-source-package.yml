@@ -6,6 +6,16 @@ name: UserNet source package audit
 # branch; the release candidate validates the external-client manifest/P0
 # policy without pretending that an unshippable DEB is part of the image.
 on:
+  pull_request:
+    paths:
+      - "config/upstream/usernet.json"
+      - "config/upstream/usernet-go-license-compatibility.json"
+      - "patches/usernet/**"
+      - "tests/test_usernet.py"
+      - "scripts/ci/prepare-usernet-mihomo-lzo.sh"
+      - "scripts/ci/build-usernet-source-package.sh"
+      - "scripts/ci/audit-usernet-licenses.py"
+      - ".github/workflows/usernet-source-package.yml"
   push:
     branches:
       - "build/usernet-source-package-rc"
