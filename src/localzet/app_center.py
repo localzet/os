@@ -222,6 +222,7 @@ def main() -> int:
             # forcing a tall, narrow modal that clips its final paragraphs.
             dialog.set_follows_content_size(False)
             dialog.set_content_width(520)
+            dialog.set_content_height(480)
             dialog.add_response("cancel", "Отмена")
             dialog.add_response("install", "Продолжить")
             dialog.set_response_appearance("install", Adw.ResponseAppearance.SUGGESTED)
