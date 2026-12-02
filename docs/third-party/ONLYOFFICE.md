@@ -76,7 +76,7 @@ The repository is public, so a GitHub Actions artifact is accessible to readers 
 The Standard and Complete profiles expose the external Flathub app
 `org.onlyoffice.desktopeditors`; the Flatpak payload is not bundled in the
 ISO. Before opening Ptyxis, the native App Center shows a modal consent
-summary with the official Flathub source, app ID, AGPL-3.0 license,
+summary with the official Flathub source, app ID, AGPL-3.0-only license,
 per-user-only installation, update channel and the upstream
 `host filesystem` + `network` permissions. It explicitly warns that the
 editor can read and modify files available to the user and is not isolated
