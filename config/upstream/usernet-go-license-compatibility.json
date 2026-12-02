@@ -1,22 +1,41 @@
 {
-  "schema": 1,
-  "status": "blocked-pending-upstream-resolution",
+  "schema": 2,
+  "status": "candidate-permissive-replacement-pending-ci",
   "base_project_license": "GPL-3.0-only",
-  "dependencies": [
-    {
-      "module": "github.com/rasky/go-lzo",
-      "version": "v0.0.0-20200203143853-96a758eda86e",
-      "go_licenses_expressions": [
-        "GPL-2.0",
-        "GPL-2.0-only"
-      ],
-      "normalized_license": "GPL-2.0-only",
-      "source_readme": "licenses/go/github.com/rasky/go-lzo/README.md",
-      "source_readme_sha256": "9029295e7aa6d7c546bcf2f28ee8b4a23ccda9b4e1ac273e853934df82c370bf",
-      "source_license": "licenses/go/github.com/rasky/go-lzo/LICENSE.gpl",
-      "source_license_sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
-      "reason": "Upstream README explicitly says the project shares the original GPLv2 license and does not state an or-later grant.",
-      "resolution": "Obtain an explicit upstream permission/exception or replace the dependency with a GPL-3.0-compatible implementation; do not redistribute while unresolved."
-    }
-  ]
+  "removed_dependency": {
+    "module": "github.com/rasky/go-lzo",
+    "version": "v0.0.0-20200203143853-96a758eda86e",
+    "license": "GPL-2.0-only",
+    "source_readme": "licenses/go/github.com/rasky/go-lzo/README.md",
+    "source_readme_sha256": "9029295e7aa6d7c546bcf2f28ee8b4a23ccda9b4e1ac273e853934df82c370bf",
+    "source_license": "licenses/go/github.com/rasky/go-lzo/LICENSE.gpl",
+    "source_license_sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+    "reason": "The pinned upstream README explicitly says the implementation is a straightforward port of the original LZO1X source and shares GPLv2; it does not grant GPL-2.0-or-later."
+  },
+  "replacement": {
+    "module": "github.com/go-compressions/lzo",
+    "version": "v0.4.1",
+    "source_commit": "7078fdbdeade92b3e620d793e9f4a999ac9bbccf",
+    "license": "BSD-3-Clause",
+    "license_file": "LICENSE",
+    "license_sha256": "155a62c882c44507904a01d256dc937c2bd21c12604abc4ad01e92f3a55f3936",
+    "api": "DecodeBlock",
+    "usage": "Decoder only; no GPL encoder or source is copied.",
+    "clean_room_basis": "The pinned README says the decoder was written from the published Linux kernel LZO stream-format prose and checked against liblzo2 as a black box; it reports extensive differential fuzzing and guard-page tests.",
+    "go_directive": "1.27.1"
+  },
+  "patched_upstream": {
+    "module": "github.com/metacubex/mihomo",
+    "version": "v1.19.33",
+    "source_commit": "3f27ef39f8c96bbfbc8b0b9bb10f5c9ef60149d8",
+    "source_license": "GPL-3.0-only",
+    "patch_file": "patches/usernet/0002-mihomo-permissive-lzo-decoder.patch",
+    "patch_sha256": "9bff8121794f0aaf710b04f709f5bf3ababab7a818db0200e88c2f50e5aa1ab9",
+    "change": "Replace transport/openvpn's GPL-2.0-only decoder import with the bounded BSD-3-Clause DecodeBlock API; retain the OpenVPN compression marker and add protocol-level tests."
+  },
+  "remaining_review": [
+    "Flutter proxy and rust_api plugin LICENSE files are TODO placeholders, not grants.",
+    "MetaCubeX/chacha v0.1.5 MIT evidence is an unsigned direct child commit and remains pending manual review."
+  ],
+  "redistribution_status": "not-approved-manual-license-review"
 }
