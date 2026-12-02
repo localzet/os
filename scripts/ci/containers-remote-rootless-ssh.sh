@@ -8,9 +8,18 @@ port="${LOCALZET_REMOTE_TEST_PORT:-2222}"
 runtime="${XDG_RUNTIME_DIR:-/run/user/$uid}"
 socket="$runtime/docker.sock"
 [[ "$uid" -gt 0 && "$port" =~ ^[0-9]+$ && "$port" -ge 1 && "$port" -le 65535 ]]
-[[ -S "$socket" ]] || { echo "Rootless Docker socket is missing: $socket" >&2; exit 2; }
 
 real_home="$HOME"
+export XDG_RUNTIME_DIR="$runtime"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus"
+export PYTHONPATH="$repo/src"
+python3 -c 'from localzet.rootless_docker import change; print(change("start"))'
+for attempt in $(seq 1 30); do
+    [[ -S "$socket" ]] && break
+    sleep 1
+done
+[[ -S "$socket" ]] || { echo "Rootless Docker socket did not appear: $socket" >&2; exit 2; }
+
 client_home="$(mktemp -d)"
 work="$(mktemp -d)"
 ssh_dir="$real_home/.ssh"
@@ -29,6 +38,8 @@ cleanup() {
         grep -Fvx -- "$client_line" "$authorized_keys" > "$work/authorized_keys.cleaned" || true
         install -m 0600 "$work/authorized_keys.cleaned" "$authorized_keys"
     fi
+    HOME="$real_home" XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" \
+        PYTHONPATH="$repo/src" python3 -c 'from localzet.rootless_docker import change; print(change("stop"))' >/dev/null 2>&1 || true
     rm -rf -- "$client_home" "$work"
 }
 trap cleanup EXIT
