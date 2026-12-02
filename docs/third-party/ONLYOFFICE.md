@@ -70,3 +70,27 @@ Before public ISO distribution, obtain upstream confirmation of the exact source
 ## CI artifact enforcement
 
 The repository is public, so a GitHub Actions artifact is accessible to readers of the repository. While the corresponding source/build mapping is unverified, the Complete RC workflow may assemble, boot and install this image only inside disposable CI. It must not upload the ISO. It may upload test logs, screenshots, package inventory, licensing evidence and the exact ISO checksum without the binary. The workflow enables the ISO artifact only when the manifest records verified corresponding source, redistribution status and a supported update channel.
+
+## App Center Flathub installation
+
+The Standard and Complete profiles expose the external Flathub app
+`org.onlyoffice.desktopeditors`; the Flatpak payload is not bundled in the
+ISO. Before opening Ptyxis, the native App Center shows a modal consent
+summary with the official Flathub source, app ID, AGPL-3.0 license,
+per-user-only installation, update channel and the upstream
+`host filesystem` + `network` permissions. It explicitly warns that the
+editor can read and modify files available to the user and is not isolated
+from local documents.
+
+The dialog defaults to **Cancel**. Closing or cancelling it must not start
+Ptyxis or Flatpak. Choosing Continue only opens the normal Flatpak command;
+the user must still review and accept Flatpak's own source, permissions and
+size prompt. Flatpak reports the exact download and installed sizes before
+the download begins. Updates are delivered by Flathub. No root install,
+`--assumeyes`, or non-interactive flag is used by the desktop action.
+
+The candidate App Center workflow captures the actual consent dialog and
+OCR-checks the source, license, broad permissions and size disclosure. Its
+separate disposable CI Office job performs the explicitly automated
+Flathub install, records the signed commit and permission set, launches a
+local DOCX fixture, saves an edit and verifies the document round trip.
