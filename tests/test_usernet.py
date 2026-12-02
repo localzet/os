@@ -219,3 +219,7 @@ class UserNetTests(unittest.TestCase):
         self.assertIn('"integration/aurora-professional-candidate"', workflow)
         self.assertIn('"patches/usernet/**"', workflow)
         self.assertIn("workflow_dispatch", workflow)
+        prepare = workflow.index("name: Prepare pinned Mihomo with permissive LZO decoder")
+        build = workflow.index("name: Build, package, and audit the source-built DEB")
+        self.assertLess(prepare, build)
+        self.assertIn("bash scripts/ci/prepare-usernet-mihomo-lzo.sh", workflow)

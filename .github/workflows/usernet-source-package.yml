@@ -113,6 +113,9 @@ jobs:
           bash tool/hooks/test.sh
           flutter test
 
+      - name: Prepare pinned Mihomo with permissive LZO decoder
+        run: bash scripts/ci/prepare-usernet-mihomo-lzo.sh
+
       - name: Build, package, and audit the source-built DEB
         run: |
           bash scripts/ci/build-usernet-source-package.sh
