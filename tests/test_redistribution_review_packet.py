@@ -132,9 +132,9 @@ class RedistributionReviewPacketTests(unittest.TestCase):
         release_dir.mkdir(parents=True)
         (release_dir / "archive_ubuntu_dists_resolute_InRelease").write_bytes(b"signed metadata")
         fake = subprocess.CompletedProcess(
-            ["gpgv"], 0, "[GNUPG:] VALIDSIG AABBCCDDEEFF00112233445566778899AABBCCDD\\n", ""
+            ["gpgv"], 0, "[GNUPG:] VALIDSIG AABBCCDDEEFF00112233445566778899AABBCCDD\n", ""
         )
-        with patch.object(module, "shutil_which", return_value="/usr/bin/gpgv"), \\
+        with patch.object(module, "shutil_which", return_value="/usr/bin/gpgv"), \
              patch.object(module.subprocess, "run", return_value=fake):
             report, _ = module.archive_evidence(self.root)
         self.assertEqual(report["valid_inrelease_signatures"], 1)
