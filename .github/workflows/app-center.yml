@@ -130,7 +130,7 @@ jobs:
           # before bilingual OCR; full-window English-only OCR silently
           # garbles Cyrillic and falsely reports missing disclosure.
           with Image.open("out/app-center/office-consent.png") as screenshot:
-              dialog = screenshot.crop((305, 20, 625, 600)).resize((960, 1740))
+              dialog = screenshot.crop((195, 20, 735, 600)).resize((1620, 1740))
               dialog.save("out/app-center/office-consent-crop.png")
           consent_ocr = subprocess.run(
               ["tesseract", "out/app-center/office-consent-crop.png", "stdout",
@@ -138,7 +138,9 @@ jobs:
               check=True, capture_output=True, text=True, timeout=30,
           ).stdout.casefold()
           required_consent = ("flathub", "agpl-3.0", "host", "filesystem", "network",
-                              "download size", "installed size")
+                              "x11/wayland", "pulseaudio", "gpu/dri", "ipc",
+                              "download size", "installed size", "обновления поступают",
+                              "до второго подтверждения")
           missing_consent = [token for token in required_consent if token not in consent_ocr]
           assert not missing_consent, (missing_consent, consent_ocr)
           print("PASS: ONLYOFFICE install consent discloses Flathub, AGPL-3.0, host/network access and size")
