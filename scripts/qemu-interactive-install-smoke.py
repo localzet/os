@@ -450,6 +450,9 @@ class Guest:
                 print("PASS: OCR confirms the actual populated GNOME Files drawable", flush=True)
                 self._files_drawable_captured = True
             if b"LOCALZET_CANDIDATE_ABOUT_CAPTURE_READY" in lines and not getattr(self, "_about_qmp_captured", False):
+                # Dismiss a first-session Shell/Command Hub overlay so the
+                # capture proves the actual Control Center page underneath.
+                self.key("esc")
                 self.wake_display()
                 time.sleep(2)
                 self.capture("about")
@@ -2005,8 +2008,24 @@ launch_app_args() {
     echo "Control Center page did not launch: $unit" >&2
     return 1
 }
+# A first-session Localzet Components window may already own the
+# Control Center process. A second "gnome-control-center info" would only
+# activate that stale Network page and make the About screenshot misleading.
+stop_control_center
+for attempt in $(seq 1 15); do
+    ! control_center_running && break
+    sleep 1
+done
+if control_center_running; then
+    echo "Pre-existing Control Center did not exit before About capture" >&2
+    exit 1
+fi
 launch_app_args about /usr/bin/gnome-control-center info
 sleep 5
+if ! control_center_running; then
+    echo "Fresh About Control Center process exited before capture" >&2
+    exit 1
+fi
 printf 'LOCALZET_CANDIDATE_ABOUT_CAPTURE_READY\n'
 sleep 8
 launch_app_args appearance /usr/bin/gnome-control-center appearance
