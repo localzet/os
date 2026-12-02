@@ -12,15 +12,20 @@ key. It does not alter authentication or disable password requirements.
 The pre-authentication Ubuntu 26.04 GDM greeter uses the Ubuntu-owned
 `com.ubuntu.login-screen` schema, not `org.gnome.desktop.background`.
 The Localzet GDM dconf database sets `background-picture-uri` to the
-packaged Aurora photograph and `background-size` to `zoom`; the build
-reads both values back through the active `gdm` profile. The installed-image
-QEMU gate captures the actual unauthenticated greeter and measures photographic
-texture in four unobstructed background regions. A flat color or gradient
-fallback cannot pass by merely varying the top bar or login controls.
+packaged Aurora photograph and `background-size` to `cover`; the build
+reads both values back through the active `gdm` profile. The three brand-critical
+keys are locked in the system database so a stale GDM per-user dconf value cannot
+shadow the image. The build also reads the effective URI as the `gdm` account and
+checks that this account can read the file. The installed-image QEMU gate captures
+the actual unauthenticated greeter and measures photographic texture in four
+unobstructed background regions. A flat color or gradient fallback cannot pass
+by merely varying the top bar or login controls.
 
-The separate `gdm-theme.gresource` derivative patches only the GNOME
-`#lockDialogGroup` lock-screen backdrop. It is built from the active signed
-Ubuntu resource, compiled under `/usr/share/localzet/gdm`, and selected
+The separate `gdm-theme.gresource` derivative patches only the GDM greeter's
+GNOME `#lockDialogGroup` backdrop as a CSS fallback. The supported dconf
+`background-picture-uri` remains authoritative for the photograph. The derivative
+is built from the active signed Ubuntu resource, compiled under
+`/usr/share/localzet/gdm`, and selected
 through the existing update-alternatives group without overwriting Yaru or
 GNOME package-owned files. A dpkg path trigger rebuilds the Localzet derivative
 after GNOME Shell theme updates; if refresh fails, the Localzet alternative is
@@ -34,9 +39,9 @@ GNOME's authenticated lock-screen background is a separate
 `org.gnome.desktop.screensaver picture-uri`. The installed rootfs sets it in
 both the user and dedicated `gdm` dconf profiles, pointing to the same
 packaged Aurora photograph, and verifies the effective values after
-`dconf update`. The CSS extension only styles the native clock and
-notifications. The installed-image smoke keeps the greeter and lock-screen
-screenshots distinct; both remain acceptance evidence.
+`dconf update`. The CSS extension styles the native clock, notifications and lock-screen
+backdrop without changing the GDM greeter. The installed-image smoke keeps the
+greeter and lock-screen screenshots distinct; both remain acceptance evidence.
 
 The OS exposes `LOGO=localzet-logo` and packages the original logo in hicolor.
 GNOME Control Center 50 upstream reads LOGO **only if** distributor-logo

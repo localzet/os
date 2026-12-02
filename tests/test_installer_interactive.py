@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from localzet.installer.interactive import (
     eligible_plan, confirmation_for, validate_request, secure_boot_disabled,
-    qemu_installer_enabled, EFI_GUID,
+    qemu_installer_enabled, stable_device, EFI_GUID,
 )
 
 
@@ -94,6 +94,44 @@ class InteractiveInstallerTests(unittest.TestCase):
                 request[field] = value
                 with self.assertRaises(ValueError):
                     validate_request(request)
+
+    def test_stable_device_waits_for_udev_and_accepts_same_target_aliases(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "nvme0n1"
+            target.touch()
+            by_id = root / "by-id"
+            by_id.mkdir()
+            first = by_id / "nvme-QEMU_NVMe_Ctrl_LZ_TEST_NVME"
+            second = by_id / "nvme-eui.LZ_TEST_NVME"
+            first.symlink_to(target)
+            second.symlink_to(target)
+            with patch("localzet.installer.interactive.subprocess.run") as settle:
+                selected = stable_device(str(target), by_id_dir=by_id)
+            self.assertEqual(selected, first)
+            settle.assert_called_once()
+
+    def test_stable_device_fails_closed_without_a_persistent_alias(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "nvme0n1"
+            target.touch()
+            by_id = root / "by-id"
+            by_id.mkdir()
+            with patch("localzet.installer.interactive.subprocess.run"):
+                with self.assertRaisesRegex(ValueError, "by-id"):
+                    stable_device(str(target), by_id_dir=by_id)
+
+    def test_stable_device_fails_closed_when_udev_does_not_settle(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "nvme0n1"
+            target.touch()
+            by_id = root / "by-id"
+            by_id.mkdir()
+            with patch("localzet.installer.interactive.subprocess.run", side_effect=FileNotFoundError):
+                with self.assertRaisesRegex(ValueError, "udev"):
+                    stable_device(str(target), by_id_dir=by_id)
 
 
 class QemuOnlyInstallerTests(unittest.TestCase):

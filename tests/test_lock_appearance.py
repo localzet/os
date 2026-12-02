@@ -44,6 +44,20 @@ class LockAppearanceTests(unittest.TestCase):
         self.assertIn("assert_gsettings gdm org.gnome.desktop.background picture-uri", rootfs)
         self.assertIn("assert_gsettings gdm org.gnome.desktop.screensaver picture-uri", rootfs)
 
+    def test_gdm_greeter_branding_is_locked_against_user_db_shadowing(self):
+        rootfs = (ROOT / "packaging/live/customize-rootfs.sh").read_text()
+        self.assertIn('mkdir -p "$root/etc/dconf/db/localzet-gdm.d/locks"', rootfs)
+        for key in (
+            "/org/gnome/login-screen/logo",
+            "/com/ubuntu/login-screen/background-picture-uri",
+            "/com/ubuntu/login-screen/background-size",
+        ):
+            self.assertIn(key, rootfs)
+        self.assertIn("background-size='cover'", rootfs)
+        self.assertIn("runuser -u gdm", rootfs)
+        self.assertIn("dconf read /com/ubuntu/login-screen/background-picture-uri", rootfs)
+        self.assertIn("GDM user cannot read the Aurora wallpaper", rootfs)
+
     def test_packaged_and_enabled(self):
         for path in ("scripts/build-desktop-deb.sh", "packaging/live/customize-rootfs.sh"):
             self.assertIn("localzet-lock@localzet.com", (ROOT / path).read_text())

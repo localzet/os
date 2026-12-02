@@ -114,10 +114,19 @@ def validate_request(request: dict) -> None:
     validate_account(request["username"], request["password"])
 
 
-def stable_device(path: str) -> Path:
+def stable_device(path: str, *, by_id_dir: Path = Path("/dev/disk/by-id")) -> Path:
+    """Wait for udev, then bind the reviewed device to a persistent NVMe alias."""
+    try:
+        subprocess.run(
+            ["udevadm", "settle", "--timeout=10"],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError("udev не завершил создание стабильного идентификатора SSD.") from error
+
     target = Path(path).resolve(strict=True)
     candidates = []
-    for candidate in Path("/dev/disk/by-id").glob("nvme-*LZ_TEST_NVME*"):
+    for candidate in by_id_dir.glob("nvme-*LZ_TEST_NVME*"):
         if re.search(r"-part[0-9]+$", candidate.name):
             continue
         try:
@@ -125,9 +134,12 @@ def stable_device(path: str) -> Path:
                 candidates.append(candidate)
         except OSError:
             continue
-    if len(candidates) != 1:
-        raise ValueError("Не найден единственный by-id путь виртуального диска LZ_TEST_NVME.")
-    return candidates[0]
+    if not candidates:
+        raise ValueError(f"Не найден by-id путь виртуального диска LZ_TEST_NVME для {target}.")
+    # Several persistent aliases may legitimately identify the same NVMe
+    # namespace. Every accepted alias above resolves to the already reviewed
+    # block device; choose deterministically instead of failing on aliases.
+    return sorted(candidates, key=lambda candidate: candidate.name)[0]
 
 
 EFI_GUID = "8be4df61-93ca-11d2-aa0d-00e098032b8c"

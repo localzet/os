@@ -132,12 +132,20 @@ background-size='cover'
 picture-uri='file:///usr/share/backgrounds/localzet/executive-dusk.jpg'
 picture-options='zoom'
 
-# Keep the GDM profile aligned; the pre-authentication wallpaper itself
-# is supplied by the separate Localzet-owned gdm-theme.gresource alternative.
+# Keep the GDM profile aligned. The dconf keys above are authoritative;
+# the resource derivative provides a branded CSS fallback for the greeter.
 [org/gnome/desktop/background]
 picture-uri='file:///usr/share/backgrounds/localzet/executive-dusk.jpg'
 picture-uri-dark='file:///usr/share/backgrounds/localzet/executive-dusk.jpg'
 picture-options='zoom'
+EOF
+# The GDM greeter has its own user database. Lock the brand-critical keys so
+# a stale per-user empty value cannot shadow the system wallpaper.
+mkdir -p "$root/etc/dconf/db/localzet-gdm.d/locks"
+cat > "$root/etc/dconf/db/localzet-gdm.d/locks/00-brand" <<'EOF'
+/org/gnome/login-screen/logo
+/com/ubuntu/login-screen/background-picture-uri
+/com/ubuntu/login-screen/background-size
 EOF
 test -s "$root/usr/share/backgrounds/budgie/mt_shuksan_by_ezspain.jpg"
 test -s "$root/usr/share/backgrounds/budgie/mont_blanc_from_arpy_lake_by_puffettacicciottella.jpg"
@@ -153,7 +161,7 @@ gdm_resource_sha_before="$(sha256sum "$gdm_resource" | awk '{print $1}')"
 # explicitly. Otherwise dpkg-trigger has no DPKG_MAINTSCRIPT_PACKAGE context
 # and the path trigger can remain unprocessed in the disposable rootfs.
 gdm_trigger_log="$(chroot "$root" dpkg-trigger --by-package=localzet-desktop --no-await /usr/share/gnome-shell && chroot "$root" dpkg --triggers-only --pending 2>&1)"
-if ! grep -Fq "PASS: GDM resource has a Localzet-owned lock-screen override" <<< "$gdm_trigger_log"; then
+if ! grep -Fq "PASS: GDM resource has a Localzet-owned greeter background override" <<< "$gdm_trigger_log"; then
     printf 'FAIL: GDM path trigger did not rebuild the resource. Trigger output:\n%s\n' "$gdm_trigger_log" >&2
     exit 2
 fi
@@ -210,6 +218,15 @@ assert_gsettings gdm com.ubuntu.login-screen background-size "'cover'"
 assert_gsettings user org.gnome.desktop.screensaver picture-uri "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
 assert_gsettings gdm org.gnome.desktop.background picture-uri "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
 assert_gsettings gdm org.gnome.desktop.screensaver picture-uri "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
+gdm_wallpaper="$(chroot "$root" /usr/sbin/runuser -u gdm -- /usr/bin/env DCONF_PROFILE=gdm /usr/bin/dconf read /com/ubuntu/login-screen/background-picture-uri)"
+if [[ "$gdm_wallpaper" != "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'" ]]; then
+    printf 'FAIL: effective GDM-user wallpaper was shadowed: %s\n' "$gdm_wallpaper" >&2
+    exit 2
+fi
+if ! chroot "$root" /usr/sbin/runuser -u gdm -- /usr/bin/test -r /usr/share/backgrounds/localzet/executive-dusk.jpg; then
+    echo "FAIL: GDM user cannot read the Aurora wallpaper" >&2
+    exit 2
+fi
 test -f "$root/usr/share/icons/hicolor/scalable/apps/localzet-logo.svg"
 install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-live-ready.py" "$root/usr/lib/localzet/localzet-live-ready.py"
 install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-live-ready.service" "$root/usr/lib/systemd/system/localzet-live-ready.service"
