@@ -450,13 +450,10 @@ class Guest:
                 print("PASS: OCR confirms the actual populated GNOME Files drawable", flush=True)
                 self._files_drawable_captured = True
             if b"LOCALZET_CANDIDATE_ABOUT_CAPTURE_READY" in lines and not getattr(self, "_about_qmp_captured", False):
-                # The first-session Localzet Components window is a separate
-                # GTK application, not the gnome-control-center process. It can
-                # remain above the freshly launched About window even after the
-                # Control Center process was restarted. Dismiss Shell overlays,
-                # then close that foreground Components window before capture.
+                # The guest stopped the test-owned Components and Windows
+                # Runtime services before launching About. Dismiss only Shell
+                # overlays here: Alt+F4 could close the About page being tested.
                 self.key("esc")
-                self.key("alt-f4")
                 self.wake_display()
                 time.sleep(2)
                 self.capture("about")
@@ -2012,9 +2009,23 @@ launch_app_args() {
     echo "Control Center page did not launch: $unit" >&2
     return 1
 }
-# A first-session Localzet Components window may already own the
-# Control Center process. A second "gnome-control-center info" would only
-# activate that stale Network page and make the About screenshot misleading.
+# The installed test deliberately exercised Localzet Components and
+# Windows Runtime earlier. Stop only those two test-owned user services before
+# launching About: their GTK windows (including a modal Remote Desktop dialog)
+# can remain above a newly launched Control Center window in Mutter.
+for app in localzet-settings localzet-windows; do
+    runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+        systemctl --user stop "localzet-candidate-$app.service" >/dev/null 2>&1 || true
+    if runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+        systemctl --user is-active --quiet "localzet-candidate-$app.service"; then
+        echo "First-session application remained active before About capture: $app" >&2
+        exit 1
+    fi
+done
+# A first-session Control Center process may separately own a stale page.
+# Restart it only after the two app windows above have been stopped.
 stop_control_center
 for attempt in $(seq 1 15); do
     ! control_center_running && break

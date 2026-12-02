@@ -36,13 +36,25 @@ class QemuAccelerationFallbackTests(unittest.TestCase):
         )
         self.assertFalse(MODULE.should_retry_with_tcg("tcg", log))
 
-    def test_about_capture_closes_first_session_components_before_screenshot(self):
+    def test_about_capture_stops_first_session_windows_before_launch(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        start = source.index("    if branded_control_center:")
+        end = source.index("    if executive_review and office:", start)
+        branded_check = source[start:end]
+        self.assertIn("for app in localzet-settings localzet-windows", branded_check)
+        self.assertIn('systemctl --user stop "localzet-candidate-$app.service"', branded_check)
+        self.assertIn('systemctl --user is-active --quiet "localzet-candidate-$app.service"', branded_check)
+        self.assertLess(branded_check.index("systemctl --user stop"),
+                        branded_check.index("launch_app_args about"))
+
+    def test_about_capture_never_sends_alt_f4_to_the_page_under_test(self):
         source = SCRIPT.read_text(encoding="utf-8")
         start = source.index('if b"LOCALZET_CANDIDATE_ABOUT_CAPTURE_READY"')
         end = source.index('if b"LOCALZET_CANDIDATE_APPEARANCE_CAPTURE_READY"', start)
         about_handler = source[start:end]
-        self.assertIn('self.key("alt-f4")', about_handler)
-        self.assertLess(about_handler.index('self.key("alt-f4")'),
+        self.assertIn('self.key("esc")', about_handler)
+        self.assertNotIn('self.key("alt-f4")', about_handler)
+        self.assertLess(about_handler.index('self.wake_display()'),
                         about_handler.index('self.capture("about")'))
 
 
