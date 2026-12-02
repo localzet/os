@@ -30,7 +30,7 @@
     "source_commit": "3f27ef39f8c96bbfbc8b0b9bb10f5c9ef60149d8",
     "source_license": "GPL-3.0-only",
     "patch_file": "patches/usernet/0002-mihomo-permissive-lzo-decoder.patch",
-    "patch_sha256": "9bff8121794f0aaf710b04f709f5bf3ababab7a818db0200e88c2f50e5aa1ab9",
+    "patch_sha256": "b890e4c6c9c1e1e7e38943a6d36a377a20aec985cb9e4c9e5dc60b1258374540",
     "change": "Replace transport/openvpn's GPL-2.0-only decoder import with the bounded BSD-3-Clause DecodeBlock API; retain the OpenVPN compression marker and add protocol-level tests."
   },
   "remaining_review": [
