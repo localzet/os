@@ -16,6 +16,8 @@ class App:
     flatpak_id: str | None = None
     native: str | None = None
     website: str | None = None
+    license: str | None = None
+    permissions: tuple[str, ...] = ()
 
 
 APPS = {
@@ -45,7 +47,16 @@ APPS = {
     "vscode": App("Visual Studio Code", "Разработка и браузеры", "Официальный пакет Microsoft", "localzet-catalog-vscode", native="/usr/bin/code", website="https://code.visualstudio.com/download"),
     "chrome": App("Google Chrome", "Разработка и браузеры", "Официальный пакет Google", "localzet-catalog-chrome", native="/usr/bin/google-chrome-stable", website="https://www.google.com/chrome/"),
     "edge": App("Microsoft Edge", "Разработка и браузеры", "Официальный пакет Microsoft", "localzet-catalog-edge", native="/usr/bin/microsoft-edge-stable", website="https://www.microsoft.com/edge"),
-    "office": App("ONLYOFFICE", "Офис", "Flathub · AGPL-3.0 · upstream requests host filesystem + network access", "localzet-catalog-office", native="/usr/bin/onlyoffice-desktopeditors", flatpak_id="org.onlyoffice.desktopeditors", website="https://www.onlyoffice.com/download-desktop"),
+    "office": App(
+        "ONLYOFFICE", "Офис",
+        "Flathub · AGPL-3.0 · host filesystem + network access",
+        "localzet-catalog-office",
+        native="/usr/bin/onlyoffice-desktopeditors",
+        flatpak_id="org.onlyoffice.desktopeditors",
+        website="https://www.onlyoffice.com/download-desktop",
+        license="AGPL-3.0",
+        permissions=("host filesystem", "network"),
+    ),
     "microsoft365": App("Microsoft 365", "Офис", "Веб-версия; настольная версия требует лицензии и Windows", "com.localzet.Microsoft365Web", website="https://www.microsoft365.com/"),
 }
 FLATPAK = "/usr/bin/flatpak"
@@ -68,6 +79,35 @@ def install_command(key: str) -> tuple[str, ...]:
 
 def terminal_command(key: str) -> tuple[str, ...]:
     return (PTYXIS, "--new-window", "--title=" + APPS[key].name, "--", *install_command(key))
+
+
+def install_disclosure(key: str) -> str:
+    """Return the information shown before opening an external installer."""
+    app = APPS[key]
+    if not app.flatpak_id:
+        raise ValueError("No curated Flatpak install action")
+    lines = [
+        "Источник: официальный Flathub (подписанные OSTree-метаданные).",
+        f"Приложение: {app.flatpak_id}",
+        "Установка: только для текущего пользователя, без системных прав.",
+    ]
+    if app.license:
+        lines.append(f"Лицензия: {app.license}.")
+    if app.permissions:
+        lines.append("Разрешения upstream: " + " + ".join(app.permissions) + ".")
+    if key == "office" and "host filesystem" in app.permissions:
+        lines.append(
+            "Редактор может читать и изменять доступные вашему пользователю файлы "
+            "и обращаться к сети. Не считайте его изолированным от документов."
+        )
+    lines.extend((
+        "Точный размер загрузки и размер после установки (download size / installed size) "
+        "Flatpak покажет до загрузки.",
+        "Обновления поступают через Flathub.",
+        "Продолжение откроет Flatpak: отдельно проверьте источник, разрешения и размер. "
+        "До второго подтверждения загрузка не начнётся.",
+    ))
+    return "\\n".join(lines)
 
 
 def flatpak_installed() -> frozenset[str]:
