@@ -212,3 +212,10 @@ class UserNetTests(unittest.TestCase):
         self.assertIn("mihomo-go.mod", script)
         self.assertIn("mihomo-go.sum", script)
 
+
+    def test_usernet_source_package_workflow_is_path_scoped_to_candidate_prs(self):
+        workflow = (ROOT / ".github/workflows/usernet-source-package.yml").read_text()
+        self.assertIn("pull_request:", workflow)
+        self.assertIn('"integration/aurora-professional-candidate"', workflow)
+        self.assertIn('"patches/usernet/**"', workflow)
+        self.assertIn("workflow_dispatch", workflow)
