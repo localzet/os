@@ -2,6 +2,7 @@ import csv
 import hashlib
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -192,6 +193,17 @@ class UserNetTests(unittest.TestCase):
         self.assertIn("TestLzo1xDecompressSafeBoundsExpansion", patch)
         self.assertEqual(replacement["license"], "BSD-3-Clause")
         self.assertEqual(replacement["source_commit"], "7078fdbdeade92b3e620d793e9f4a999ac9bbccf")
+
+    def test_mihomo_lzo_preparation_script_is_single_and_shell_valid(self):
+        script = ROOT / "scripts/ci/prepare-usernet-mihomo-lzo.sh"
+        source = script.read_text(encoding="utf-8")
+        subprocess.run(["bash", "-n", str(script)], check=True)
+        self.assertEqual(source.count('go test -tags purego ./...'), 1)
+        self.assertEqual(source.count('patch --dry-run -d "$destination" -p1'), 1)
+        self.assertNotIn("\\t' read -r module", source)
+        self.assertTrue(source.rstrip().endswith(
+            'echo "Prepared pinned Mihomo $version with BSD-3-Clause LZO decoder; GPL-2.0-only go-lzo removed."'
+        ))
 
     def test_build_script_records_actual_flclashcore_linked_modules(self):
         script = (ROOT / "scripts/ci/build-usernet-source-package.sh").read_text()
