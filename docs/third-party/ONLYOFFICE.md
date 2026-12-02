@@ -94,3 +94,21 @@ OCR-checks the source, license, broad permissions and size disclosure. Its
 separate disposable CI Office job performs the explicitly automated
 Flathub install, records the signed commit and permission set, launches a
 local DOCX fixture, saves an edit and verifies the document round trip.
+
+
+## Observed Flathub runtime permissions
+
+The disposable Flathub acceptance job recorded the actual `org.onlyoffice.desktopeditors` permission set at commit
+`bcff77b3d3007b6c526780484b7df88e2c07558f0ddbceeae7602df6050a4c22`:
+
+- Filesystems: `host` (in addition to `/tmp` and GVFS paths)
+- Shared: `network`, `ipc`
+- Sockets: `x11`, `wayland`, `pulseaudio`
+- Devices: `dri`
+
+This is broader than filesystem and network access alone. The App Center consent
+summary must disclose display, audio, GPU/DRI and IPC access as well as the
+full host filesystem and network. Do not describe the upstream Flatpak as a
+restricted document-only sandbox. Re-check the live permission manifest when
+the pinned Flathub commit changes; the CI gate asserts these permission
+categories and the actual DOCX test includes Cyrillic text.
