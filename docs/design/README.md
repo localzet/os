@@ -73,7 +73,12 @@ create/start/stop/restart, inspect/exec, live logs/metrics, images/builds,
 registries, volumes, networks, Compose stacks/YAML editor, import/export,
 backup/restore and safe destructive confirmations. Design is dense table
 and split-pane workspace, not a tile launcher. No unrestricted socket
-permissions, docker-group auto-enrollment, or root GUI. Test actual actions,
+permissions, docker-group auto-enrollment, or root GUI. SSH remote endpoints
+support either the explicit rootful socket `/var/run/docker.sock` or a
+rootless user socket `/run/user/<uid>/docker.sock`, with strict known-host
+verification and no password prompts or forwarding. TLS remote endpoints are
+read-only. Remote Compose, image/volume/network management and remote backups
+are not yet exposed; do not claim full remote parity. Test actual actions,
 credentials redaction, resource usage and interruption/recovery.
 
 ### Windows and gaming

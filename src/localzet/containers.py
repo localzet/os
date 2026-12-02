@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import selectors
 import time
+import shlex
 import stat
 import subprocess
 
@@ -361,33 +362,52 @@ def validate_remote_host(host: str, port: int) -> None:
 
 @dataclass(frozen=True)
 class RemoteEngine:
+    """SSH connection to a rootful or rootless Docker socket on a remote host."""
     host: str
     user: str
     port: int = 22
+    socket_path: str = "/var/run/docker.sock"
 
     def validate(self):
         validate_remote_host(self.host, self.port)
         if not isinstance(self.user, str) or not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_.-]{0,63}", self.user):
             raise EngineError("Invalid SSH user")
+        if self.socket_path != "/var/run/docker.sock":
+            match = re.fullmatch(r"/run/user/([1-9][0-9]{0,9})/docker\.sock", self.socket_path) if isinstance(self.socket_path, str) else None
+            if match is None or int(match.group(1)) > 4294967294:
+                raise EngineError("Remote socket must be /var/run/docker.sock or /run/user/<uid>/docker.sock")
 
-    def _run(self, command: str) -> str:
+    def _run(self, *command: str) -> str:
         # OpenSSH known_hosts and keys are managed by the user outside this
         # app. No automatic trust, password prompt, proxy or host escalation.
         self.validate()
+        inventory_command = ("container", "ls", "--all", "--no-trunc", "--format", "{{json .}}")
+        action_command = (
+            len(command) == 3 and command[0] == "container"
+            and command[1] in ACTIONS and ID.fullmatch(command[2]) is not None
+        )
+        if tuple(command) != inventory_command and not action_command:
+            raise EngineError("Unsupported remote Docker operation")
         host = self.host
         env = {"PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "LC_ALL": "C.UTF-8"}
         agent = os.environ.get("SSH_AUTH_SOCK")
         if agent:
             env["SSH_AUTH_SOCK"] = agent
-        # Explicit OpenSSH options and fixed remote command. No remote shell
-        # interpolation of user input; the destination is an argv element.
+        # Build a fixed Docker argv and quote every token for the remote shell.
+        # The socket path is restricted to the rootful socket or one numeric
+        # rootless UID; command arguments are an allowlisted tuple above.
+        remote_argv = [
+            "/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "LC_ALL=C.UTF-8",
+            "/usr/bin/docker", "--host", f"unix://{self.socket_path}", *command,
+        ]
+        remote_command = " ".join(shlex.quote(value) for value in remote_argv)
         args = ["/usr/bin/ssh", "-F", "/dev/null", "-T", "-o", "BatchMode=yes",
                 "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10",
                 "-o", f"UserKnownHostsFile={Path.home() / '.ssh/known_hosts'}",
                 "-o", "GlobalKnownHostsFile=/dev/null",
                 "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no",
                 "-o", "ForwardX11=no", "-p", str(self.port), "-l", self.user, "--", host,
-                "/usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 /usr/bin/docker --host unix:///var/run/docker.sock " + command]
+                remote_command]
         try:
             proc = subprocess.run(args, capture_output=True, text=True, timeout=25, env=env, check=False)
         except (OSError, subprocess.SubprocessError) as exc:
@@ -399,7 +419,7 @@ class RemoteEngine:
         return proc.stdout
 
     def inventory(self) -> tuple[Container, ...]:
-        return parse_inventory(self._run("container ls --all --no-trunc --format '{{json .}}'"))
+        return parse_inventory(self._run("container", "ls", "--all", "--no-trunc", "--format", "{{json .}}"))
 
     def action(self, action: str, container_id: str) -> tuple[Container, ...]:
         if action not in ACTIONS or not isinstance(container_id, str) or not ID.fullmatch(container_id):
@@ -407,9 +427,10 @@ class RemoteEngine:
         row = next((item for item in self.inventory() if item.id == container_id), None)
         if row is None:
             raise EngineError("Remote container no longer exists")
-        if action == "start" and row.state not in ("created", "exited") or action != "start" and row.state != "running":
+        if (action == "start" and row.state not in ("created", "exited")
+                or action != "start" and row.state != "running"):
             raise EngineError("Remote container state changed; refresh")
-        self._run("container " + action + " " + container_id)
+        self._run("container", action, container_id)
         return self.inventory()
 
 

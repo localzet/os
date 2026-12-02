@@ -1218,7 +1218,7 @@ def create_application():
             if self.busy:
                 return
             prompt = Adw.AlertDialog(heading="Удалённый Docker · SSH / TLS",
-                body="Управление удалёнными контейнерами. Заранее настройте ключи и проверьте ключ сервера в known_hosts. Никаких паролей, автоматического принятия ключей или повышения привилегий.")
+                body="SSH поддерживает rootful /var/run/docker.sock и rootless /run/user/<uid>/docker.sock. Заранее настройте ключи и проверьте ключ сервера в known_hosts. Никаких паролей, автоматического принятия ключей или повышения привилегий.")
             form = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             host = Gtk.Entry(placeholder_text="server.example.org")
             user = Gtk.Entry(placeholder_text="SSH user")
@@ -1226,6 +1226,8 @@ def create_application():
             port.set_value(22)
             protocol = Gtk.DropDown.new_from_strings(["SSH", "TLS · только просмотр"])
             certificate = Gtk.Entry(placeholder_text="/path/to/certificates")
+            socket_path = Gtk.Entry(placeholder_text="/var/run/docker.sock или /run/user/1000/docker.sock")
+            socket_path.set_text("/var/run/docker.sock")
             connection_name = Gtk.Entry(placeholder_text="Имя для сохранения (необязательно)")
             store = RemoteStore()
             saved = Gtk.DropDown.new_from_strings([])
@@ -1238,6 +1240,7 @@ def create_application():
                 tls = protocol.get_selected() == 1
                 user.set_sensitive(not tls)
                 certificate.set_sensitive(tls)
+                socket_path.set_sensitive(not tls)
                 port.set_value(2376 if tls else 22)
             protocol.connect("notify::selected", protocol_changed)
             protocol_changed()
@@ -1253,13 +1256,15 @@ def create_application():
                     port.set_value(endpoint.port)
                     user.set_text("" if tls else endpoint.user)
                     certificate.set_text(endpoint.certificate_dir if tls else "")
+                    socket_path.set_text("" if tls else endpoint.socket_path)
                     connection_name.set_text("")
                 except (EngineError, OSError, ValueError) as error:
                     self.status.set_label(str(error))
             load.connect("clicked", load_endpoint)
             for label, widget in (("Сохранённые подключения", saved), ("", load),
                                   ("Протокол", protocol), ("Хост", host), ("Пользователь SSH", user),
-                                  ("Порт", port), ("TLS: ca.pem, cert.pem, key.pem", certificate),
+                                  ("Порт", port), ("Docker socket (SSH)", socket_path),
+                                  ("TLS: ca.pem, cert.pem, key.pem", certificate),
                                   ("Сохранить как", connection_name)):
                 form.append(Gtk.Label(label=label, xalign=0))
                 form.append(widget)
@@ -1272,10 +1277,11 @@ def create_application():
                 if choice != "connect" or self.busy:
                     return
                 remote = (TLSEngine(host.get_text(), port.get_value_as_int(), certificate.get_text())
-                          if protocol.get_selected() == 1 else RemoteEngine(host.get_text(), user.get_text(), port.get_value_as_int()))
+                          if protocol.get_selected() == 1 else RemoteEngine(
+                              host.get_text(), user.get_text(), port.get_value_as_int(), socket_path.get_text().strip()))
                 name = connection_name.get_text()
                 endpoint_label = (f"TLS · {remote.host}:{remote.port}" if isinstance(remote, TLSEngine)
-                                  else f"SSH · {remote.user}@{remote.host}:{remote.port}")
+                                  else f"SSH · {remote.user}@{remote.host}:{remote.port} · {remote.socket_path}")
                 def connect_worker():
                     rows = remote.inventory()
                     if name:
