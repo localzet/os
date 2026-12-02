@@ -207,16 +207,16 @@ def main() -> int:
         if not (root / copyright_path.lstrip("/")).is_file():
             raise RuntimeError(f"Upstream GDM theme copyright file is missing: {copyright_path}")
         notice = (
-            "Localzet Aurora GDM theme derivative\\n"
-            f"Upstream package: {owner}\\n"
-            f"Upstream version: {version}\\n"
-            f"Source resource: {source_rel}\\n"
-            f"Upstream copyright: {copyright_path}\\n"
-            f"Source SHA-256: {source_sha}\\n"
-            f"Generated resource SHA-256: {custom_sha}\\n"
-            "Localzet modifies only the #lockDialogGroup background to use the\\n"
-            "bundled Aurora wallpaper. All other upstream resource entries are\\n"
-            "preserved. The package-owned source resource is not overwritten.\\n"
+            "Localzet Aurora GDM theme derivative\n"
+            f"Upstream package: {owner}\n"
+            f"Upstream version: {version}\n"
+            f"Source resource: {source_rel}\n"
+            f"Upstream copyright: {copyright_path}\n"
+            f"Source SHA-256: {source_sha}\n"
+            f"Generated resource SHA-256: {custom_sha}\n"
+            "Localzet modifies only the #lockDialogGroup background to use the\n"
+            "bundled Aurora wallpaper. All other upstream resource entries are\n"
+            "preserved. The package-owned source resource is not overwritten.\n"
         )
         (custom_dir / "NOTICE").write_text(notice, encoding="utf-8")
         run(
