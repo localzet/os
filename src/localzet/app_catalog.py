@@ -87,9 +87,9 @@ def install_disclosure(key: str) -> str:
     if not app.flatpak_id:
         raise ValueError("No curated Flatpak install action")
     lines = [
-        "Источник: официальный Flathub (подписанные OSTree-метаданные).",
-        f"Приложение: {app.flatpak_id}",
-        "Установка: только для текущего пользователя, без системных прав.",
+        "Источник: официальный Flathub (подписанные метаданные).",
+        f"ID: {app.flatpak_id}",
+        "Установка: только для пользователя, без системных прав.",
     ]
     if app.license:
         lines.append(f"Лицензия: {app.license}.")
@@ -97,15 +97,13 @@ def install_disclosure(key: str) -> str:
         lines.append("Разрешения upstream: " + ", ".join(app.permissions) + ".")
     if key == "office" and "host filesystem" in app.permissions:
         lines.append(
-            "Доступ host filesystem позволяет читать и изменять файлы, доступные "
-            "вашему пользователю. Не считайте редактор изолированным от документов."
+            "Host filesystem даёт доступ к вашим файлам; редактор не изолирован "
+            "от документов."
         )
     lines.extend((
-        "Точный размер загрузки и размер после установки (download size / installed size) "
-        "Flatpak покажет до загрузки.",
-        "Обновления поступают через Flathub.",
-        "Продолжение откроет Flatpak: отдельно проверьте источник, разрешения и размер. "
-        "До второго подтверждения загрузка не начнётся.",
+        "Flatpak покажет download size / installed size до загрузки.",
+        "Обновления: Flathub.",
+        "Продолжить откроет Flatpak; загрузка начнётся только после второго подтверждения.",
     ))
     return "\n".join(lines)
 
