@@ -83,6 +83,8 @@ jobs:
     if: ${{ github.ref == 'refs/heads/integration/aurora-professional-candidate' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 155
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -214,8 +216,20 @@ jobs:
           compression-level: 0
           retention-days: 30
           if-no-files-found: error
-      - name: Upload non-distributable Complete RC evidence (without ISO)
+      - name: Create unpublished private engineering draft (never publish ISO)
         if: success() && steps.distribution.outputs.allowed != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/ci/create-private-candidate-draft.py \\
+            --iso dist/localzet-aurora-complete-rc.iso \\
+            --sha256-file dist/localzet-aurora-complete-rc.iso.sha256 \\
+            --inventory dist/package-inventory.json \\
+            --blocked-report dist/REDISTRIBUTION-BLOCKED.txt \\
+            --evidence-root dist \\
+            --output-dir dist/private-release
+      - name: Upload non-distributable Complete RC evidence (without ISO parts)
+        if: ${{ !cancelled() && steps.distribution.outputs.allowed != 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: aurora-complete-rc-non-distributable-evidence
@@ -232,6 +246,12 @@ jobs:
             dist/license-analysis.json
             dist/redistribution-review-packet.zip
             dist/redistribution-review-summary.json
+            dist/private-release/PARTS.sha256
+            dist/private-release/REASSEMBLE.txt
+            dist/private-release/PRIVATE-ENGINEERING-NOTICE.md
+            dist/private-release/RELEASE-NOTES.md
+            dist/private-release/aurora-complete-rc-evidence.zip
+            dist/private-release/private-candidate-release-plan.json
           compression-level: 0
           retention-days: 30
           if-no-files-found: warn
