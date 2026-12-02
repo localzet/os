@@ -79,10 +79,20 @@ jobs:
             xdotool mousemove --window "$window" 850 185 click 1
             sleep 1
             import -window root out/app-center/office-consent.png
+            # Exercise the visible Cancel button, then reopen the dialog
+            # and exercise the window-close/Escape response independently.
+            xdotool mousemove --window "$window" 345 505 click 1
+            sleep 1
+            if pgrep -x ptyxis >/dev/null; then
+              echo "Cancel button unexpectedly launched the Flatpak installer" >&2
+              exit 1
+            fi
+            xdotool mousemove --window "$window" 850 185 click 1
+            sleep 1
             xdotool key Escape
             sleep 1
             if pgrep -x ptyxis >/dev/null; then
-              echo "Cancel unexpectedly launched the Flatpak installer" >&2
+              echo "Closing the consent dialog unexpectedly launched the Flatpak installer" >&2
               exit 1
             fi
             xdotool key ctrl+f
