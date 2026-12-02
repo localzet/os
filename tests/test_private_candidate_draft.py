@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 
@@ -91,10 +92,10 @@ class PrivateCandidateDraftTests(unittest.TestCase):
             self.assertEqual(
                 (output / "PARTS.sha256").read_text().count("\n"), 5
             )
-            self.assertEqual(result["iso_sha256"], hashlib.sha256(iso.read_bytes()).hexdigest())
+            self.assertEqual(result["plan"]["iso_sha256"], hashlib.sha256(iso.read_bytes()).hexdigest())
             self.assertEqual(result["tag"], "private-aurora-professional-rc-aaaaaaaaaaaa")
             self.assertIn("DO NOT PUBLISH OR REDISTRIBUTE", (output / "PRIVATE-ENGINEERING-NOTICE.md").read_text())
-            self.assertIn("QEMU-only", (output / "PRIVATE-ENGINEERING-NOTICE.md").read_text())
+            self.assertIn("QEMU/CI only", (output / "PRIVATE-ENGINEERING-NOTICE.md").read_text())
             with zipfile.ZipFile(output / "aurora-complete-rc-evidence.zip") as archive:
                 names = archive.namelist()
             self.assertIn("candidate-logs/installed.png", names)
@@ -119,8 +120,8 @@ class PrivateCandidateDraftTests(unittest.TestCase):
                 "GITHUB_SHA": "a" * 40,
                 "GITHUB_REF_NAME": "main",
             }, clear=False):
-                with self.assertRaises(SystemExit):
-                    MODULE.main()
+                with self.assertRaises(ValueError):
+                    MODULE.validate_context("localzet/os", "a" * 40, "main")
 
     def test_upload_uses_unpublished_draft_and_never_publish(self):
         with tempfile.TemporaryDirectory() as tmp:
