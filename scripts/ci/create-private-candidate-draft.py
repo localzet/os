@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Prepare and upload an unpublished, private engineering draft for a verified RC.
+"""Create an unpublished GitHub draft for a verified but non-redistributable RC.
 
-The public redistribution gate remains authoritative. This path is used only
-when the exact installed-image candidate passes but package review is blocked.
-It creates a GitHub *draft* release and never publishes it.
+The public redistribution gate remains authoritative. This path is only for
+private engineering evaluation after the exact installed-image tests succeed.
+ISO parts are streamed one at a time to keep runner disk usage bounded.
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ import zipfile
 
 MAX_RELEASE_ASSET_BYTES = 2 * 1024**3 - 1
 DEFAULT_CHUNK_BYTES = 1_800_000_000
+READ_BLOCK_BYTES = 4 * 1024 * 1024
 ISO_NAME = "localzet-aurora-complete-rc.iso"
 REFERENCE_SHA256 = "0352fc93154997b1bb7e3510a797f2fc74a257477957b9a023ab6fe1261622af"
 SAFE_EVIDENCE_SUFFIXES = {".png", ".ppm", ".log", ".txt", ".json", ".md", ".zip", ".sha256", ".sig", ".asc"}
@@ -28,7 +29,7 @@ FORBIDDEN_PARTS = {"rootfs", "home", "secrets", "credentials", "tokens"}
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        for chunk in iter(lambda: stream.read(READ_BLOCK_BYTES), b""):
             digest.update(chunk)
     return digest.hexdigest()
 
@@ -47,6 +48,40 @@ def read_iso_digest(checksum_file: Path, iso: Path) -> str:
     raise ValueError(f"{checksum_file} does not contain a sha256 entry for {iso.name}")
 
 
+def hash_iso_parts(iso: Path, chunk_bytes: int) -> list[dict]:
+    if not 0 < chunk_bytes <= MAX_RELEASE_ASSET_BYTES:
+        raise ValueError("Each split asset must remain below GitHub's 2 GiB release-asset limit")
+    parts: list[dict] = []
+    with iso.open("rb") as source:
+        index = 0
+        while True:
+            remaining = chunk_bytes
+            digest = hashlib.sha256()
+            size = 0
+            while remaining:
+                data = source.read(min(READ_BLOCK_BYTES, remaining))
+                if not data:
+                    break
+                digest.update(data)
+                size += len(data)
+                remaining -= len(data)
+            if size == 0:
+                break
+            if size > MAX_RELEASE_ASSET_BYTES:
+                raise ValueError("A split asset exceeds GitHub's 2 GiB limit")
+            parts.append({
+                "name": f"{ISO_NAME}.part-{index:02d}",
+                "size": size,
+                "sha256": digest.hexdigest(),
+            })
+            index += 1
+            if size < chunk_bytes:
+                break
+    if not parts:
+        raise ValueError("Cannot split an empty ISO")
+    return parts
+
+
 def require_blocked_inventory(inventory_path: Path, blocked_report: Path) -> dict:
     inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
     if inventory.get("status") != "review-required":
@@ -60,41 +95,10 @@ def require_blocked_inventory(inventory_path: Path, blocked_report: Path) -> dic
     return inventory
 
 
-def write_parts(iso: Path, output_dir: Path, chunk_bytes: int) -> list[Path]:
-    if not 0 < chunk_bytes <= MAX_RELEASE_ASSET_BYTES:
-        raise ValueError("Each split asset must remain below GitHub's 2 GiB release-asset limit")
-    output_dir.mkdir(parents=True, exist_ok=True)
-    if output_dir.is_symlink():
-        raise ValueError("Output directory must not be a symlink")
-    for old in output_dir.glob(f"{ISO_NAME}.part-*"):
-        if old.is_symlink():
-            raise ValueError(f"Refusing a pre-existing symlink: {old.name}")
-        if old.is_file():
-            old.unlink()
-        else:
-            raise ValueError(f"Refusing a non-regular pre-existing part: {old.name}")
-    parts: list[Path] = []
-    with iso.open("rb") as source:
-        index = 0
-        while True:
-            data = source.read(chunk_bytes)
-            if not data:
-                break
-            part = output_dir / f"{ISO_NAME}.part-{index:02d}"
-            part.write_bytes(data)
-            if part.stat().st_size > MAX_RELEASE_ASSET_BYTES:
-                raise ValueError(f"Release part exceeds the GitHub asset limit: {part.name}")
-            parts.append(part)
-            index += 1
-    if not parts:
-        raise ValueError("Cannot split an empty ISO")
-    return parts
-
-
-def write_checksums(parts: list[Path], iso_digest: str, output_dir: Path) -> tuple[Path, Path, Path]:
+def write_checksums(parts: list[dict], iso_digest: str, output_dir: Path) -> tuple[Path, Path, Path]:
     parts_file = output_dir / "PARTS.sha256"
     parts_file.write_text(
-        "".join(f"{sha256_file(part)}  {part.name}\n" for part in parts),
+        "".join(f"{part['sha256']}  {part['name']}\n" for part in parts),
         encoding="utf-8",
     )
     iso_file = output_dir / f"{ISO_NAME}.sha256"
@@ -164,13 +168,7 @@ def write_evidence_zip(root: Path, output_dir: Path, extra_files: list[Path]) ->
     return evidence
 
 
-def write_notice(
-    output_dir: Path,
-    commit: str,
-    iso_digest: str,
-    inventory: dict,
-    parts: list[Path],
-) -> Path:
+def write_notice(output_dir: Path, commit: str, iso_digest: str, inventory: dict, part_count: int) -> Path:
     notice = output_dir / "PRIVATE-ENGINEERING-NOTICE.md"
     notice.write_text(
         "# PRIVATE ENGINEERING CANDIDATE — DO NOT PUBLISH OR REDISTRIBUTE\n\n"
@@ -179,7 +177,7 @@ def write_notice(
         f"- Candidate commit: `{commit}`\n"
         f"- ISO: `{ISO_NAME}`\n"
         f"- ISO SHA-256: `{iso_digest}`\n"
-        f"- Split assets: {len(parts)} (each below 2 GiB)\n"
+        f"- Split assets: {part_count} (each below 2 GiB)\n"
         f"- Installed package inventory: {inventory['package_count']} packages; "
         f"{len(inventory['license_review_required'])} still require human license review\n"
         "- Redistribution gate: BLOCKED; the ISO is available only as a private engineering draft.\n"
@@ -204,20 +202,14 @@ def write_notice(
     return notice
 
 
-def write_release_notes(
-    output_dir: Path,
-    commit: str,
-    iso_digest: str,
-    inventory: dict,
-    parts: list[Path],
-) -> Path:
+def write_release_notes(output_dir: Path, commit: str, iso_digest: str, inventory: dict, part_count: int) -> Path:
     notes = output_dir / "RELEASE-NOTES.md"
     notes.write_text(
         "# Private Aurora Professional engineering candidate\n\n"
         "**DRAFT ONLY — NOT FOR PUBLIC DISTRIBUTION. Do not publish this release.**\n\n"
         f"Commit: `{commit}`\n\n"
         f"ISO SHA-256: `{iso_digest}`\n\n"
-        "The ISO is split into assets below GitHub's per-asset size limit. "
+        f"The ISO is split into {part_count} assets below GitHub's per-asset size limit. "
         "Download every `localzet-aurora-complete-rc.iso.part-*` asset, then follow "
         "`REASSEMBLE.txt` and verify the final ISO checksum before booting.\n\n"
         "The installed-image job passed before this draft is created. Evidence is attached "
@@ -241,6 +233,13 @@ def write_release_notes(
         encoding="utf-8",
     )
     return notes
+
+
+def validate_context(repo: str, commit: str, ref_name: str) -> None:
+    if repo != "localzet/os" or ref_name != "integration/aurora-professional-candidate":
+        raise ValueError("Private draft upload is restricted to localzet/os on the exact candidate branch")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("GITHUB_SHA must be a full 40-character commit SHA")
 
 
 def gh_run(args: list[str], *, allow_404: bool = False) -> subprocess.CompletedProcess[str]:
@@ -270,7 +269,18 @@ def resolve_tag_commit(repo: str, tag: str) -> str | None:
     raise ValueError(f"Unexpected tag object type: {obj['type']}")
 
 
-def upload_private_draft(repo: str, tag: str, commit: str, title: str, notes: Path, assets: list[Path]) -> str:
+def upload_private_draft(
+    repo: str,
+    tag: str,
+    commit: str,
+    title: str,
+    notes: Path,
+    iso: Path,
+    chunk_bytes: int,
+    part_specs: list[dict],
+    output_dir: Path,
+    static_assets: list[Path],
+) -> str:
     release = gh_json(f"repos/{repo}/releases/tags/{tag}", optional=True)
     tag_commit = resolve_tag_commit(repo, tag)
     if tag_commit is not None and tag_commit != commit:
@@ -284,28 +294,55 @@ def upload_private_draft(repo: str, tag: str, commit: str, title: str, notes: Pa
         ])
     else:
         gh_run(["release", "edit", tag, "--title", title, "--notes-file", str(notes)])
-    gh_run(["release", "upload", tag, *[str(path) for path in assets], "--clobber"])
+
+    if output_dir.is_symlink():
+        raise ValueError("Temporary part directory must not be a symlink")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    with iso.open("rb") as source:
+        for spec in part_specs:
+            part = output_dir / spec["name"]
+            if part.is_symlink():
+                raise ValueError(f"Refusing a pre-existing part symlink: {part.name}")
+            digest = hashlib.sha256()
+            remaining = spec["size"]
+            try:
+                with part.open("wb") as target:
+                    while remaining:
+                        data = source.read(min(READ_BLOCK_BYTES, remaining))
+                        if not data:
+                            raise ValueError(f"Unexpected end of ISO while streaming {part.name}")
+                        target.write(data)
+                        digest.update(data)
+                        remaining -= len(data)
+                if part.stat().st_size != spec["size"] or digest.hexdigest() != spec["sha256"]:
+                    raise ValueError(f"ISO changed while preparing {part.name}")
+                if part.stat().st_size > MAX_RELEASE_ASSET_BYTES:
+                    raise ValueError(f"Release part exceeds GitHub's 2 GiB limit: {part.name}")
+                gh_run(["release", "upload", tag, str(part), "--clobber"])
+            finally:
+                if part.exists() and not part.is_symlink():
+                    part.unlink()
+
+    gh_run(["release", "upload", tag, *[str(path) for path in static_assets], "--clobber"])
     final = gh_json(f"repos/{repo}/releases/tags/{tag}")
     if not final or final.get("draft") is not True:
         raise ValueError("GitHub did not retain the release as an unpublished draft")
     if final.get("tag_name") != tag or resolve_tag_commit(repo, tag) != commit:
         raise ValueError("Draft release tag does not resolve to the exact candidate commit")
+    expected = {part["name"]: part for part in part_specs}
+    expected.update({
+        path.name: {"size": path.stat().st_size, "sha256": sha256_file(path)}
+        for path in static_assets
+    })
     actual_assets = {asset["name"]: asset for asset in final.get("assets", [])}
-    for path in assets:
-        asset = actual_assets.get(path.name)
-        if asset is None or asset.get("size") != path.stat().st_size:
-            raise ValueError(f"Draft release asset missing or size mismatch: {path.name}")
-        digest = asset.get("digest")
-        if digest and digest != f"sha256:{sha256_file(path)}":
-            raise ValueError(f"GitHub asset digest mismatch: {path.name}")
+    for name, spec in expected.items():
+        asset = actual_assets.get(name)
+        if asset is None or asset.get("size") != spec["size"]:
+            raise ValueError(f"Draft release asset missing or size mismatch: {name}")
+        remote_digest = asset.get("digest")
+        if remote_digest and remote_digest != f"sha256:{spec['sha256']}":
+            raise ValueError(f"GitHub asset digest mismatch: {name}")
     return final["html_url"]
-
-
-def validate_context(repo: str, commit: str, ref_name: str) -> None:
-    if repo != "localzet/os" or ref_name != "integration/aurora-professional-candidate":
-        raise ValueError("Private draft upload is restricted to localzet/os on the exact candidate branch")
-    if not re.fullmatch(r"[0-9a-f]{40}", commit):
-        raise ValueError("GITHUB_SHA must be a full 40-character commit SHA")
 
 
 def prepare_candidate(
@@ -332,18 +369,18 @@ def prepare_candidate(
     if build_commit != commit:
         raise ValueError("ISO provenance commit does not match the workflow SHA")
     iso_digest = read_iso_digest(checksum_file, iso)
+    parts = hash_iso_parts(iso, chunk_bytes)
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    parts = write_parts(iso, output_dir, chunk_bytes)
     parts_file, iso_file, reassemble = write_checksums(parts, iso_digest, output_dir)
-    notice = write_notice(output_dir, commit, iso_digest, inventory, parts)
-    notes = write_release_notes(output_dir, commit, iso_digest, inventory, parts)
+    notice = write_notice(output_dir, commit, iso_digest, inventory, len(parts))
+    notes = write_release_notes(output_dir, commit, iso_digest, inventory, len(parts))
     evidence = write_evidence_zip(
         evidence_root, output_dir,
         [parts_file, iso_file, reassemble, notice, notes],
     )
-    assets = [*parts, parts_file, iso_file, reassemble, notice, evidence]
-    for asset in assets:
+    static_assets = [parts_file, iso_file, reassemble, notice, notes, evidence]
+    for asset in static_assets:
         if asset.stat().st_size > MAX_RELEASE_ASSET_BYTES:
             raise ValueError(f"Release asset exceeds 2 GiB: {asset.name}")
 
@@ -360,14 +397,23 @@ def prepare_candidate(
         "iso_sha256": iso_digest,
         "package_count": inventory["package_count"],
         "license_review_required": len(inventory["license_review_required"]),
-        "assets": [{"name": p.name, "size": p.stat().st_size, "sha256": sha256_file(p)} for p in assets],
+        "parts": parts,
+        "assets": [{"name": p.name, "size": p.stat().st_size, "sha256": sha256_file(p)} for p in static_assets],
         "reassembly": reassemble.name,
         "notice": notice.name,
     }
     plan_path = output_dir / "private-candidate-release-plan.json"
     plan_path.write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    assets.append(plan_path)
-    return {"plan": plan, "tag": tag, "title": title, "assets": assets, "notes": notes}
+    static_assets.append(plan_path)
+    return {
+        "plan": plan,
+        "tag": tag,
+        "title": title,
+        "notes": notes,
+        "parts": parts,
+        "static_assets": static_assets,
+        "iso_digest": iso_digest,
+    }
 
 
 def main_from_args(argv: list[str] | None = None) -> int:
@@ -403,23 +449,25 @@ def main_from_args(argv: list[str] | None = None) -> int:
         if not os.environ.get("GH_TOKEN"):
             raise ValueError("GH_TOKEN is required for the private draft upload")
         url = upload_private_draft(
-            repo, prepared["tag"], commit, prepared["title"], prepared["notes"], prepared["assets"]
+            repo, prepared["tag"], commit, prepared["title"], prepared["notes"],
+            args.iso, args.chunk_bytes, prepared["parts"], args.output_dir,
+            prepared["static_assets"],
         )
         output = os.environ.get("GITHUB_OUTPUT")
         if output:
             with open(output, "a", encoding="utf-8") as stream:
                 stream.write(f"draft_url={url}\n")
                 stream.write(f"draft_tag={prepared['tag']}\n")
-                stream.write(f"iso_sha256={prepared['plan']['iso_sha256']}\n")
+                stream.write(f"iso_sha256={prepared['iso_digest']}\n")
         summary = os.environ.get("GITHUB_STEP_SUMMARY")
         if summary:
             with open(summary, "a", encoding="utf-8") as stream:
                 stream.write("## Private engineering draft created\n\n")
                 stream.write(f"[Open the unpublished draft release]({url})\n\n")
-                stream.write(f"ISO SHA-256: `{prepared['plan']['iso_sha256']}`\n\n")
+                stream.write(f"ISO SHA-256: `{prepared['iso_digest']}`\n\n")
                 stream.write("The draft is not a public release. Do not publish or redistribute it.\n")
         print(f"PRIVATE_DRAFT_URL={url}")
-        print(f"ISO_SHA256={prepared['plan']['iso_sha256']}")
+        print(f"ISO_SHA256={prepared['iso_digest']}")
         return 0
     except (OSError, ValueError, RuntimeError, KeyError, json.JSONDecodeError) as exc:
         print(f"Private candidate draft failed closed: {exc}", file=sys.stderr)
