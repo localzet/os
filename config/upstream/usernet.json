@@ -19,9 +19,9 @@
     "build_mapping_status": "verified"
   },
   "licensing": {
-    "license_review_status": "blocked-license-compatibility",
-    "redistribution_status": "not-approved-license-incompatibility",
-    "reason": "The source-built FlClashCore binary includes github.com/rasky/go-lzo v0.0.0-20200203143853-96a758eda86e. Its pinned upstream README explicitly declares GPLv2 (GPL-2.0-only), while UserNet is GPL-3.0-only; the combined binary is blocked from redistribution absent an upstream exception or compatible replacement. Two Flutter packages (proxy and rust_api) still contain TODO placeholder LICENSE files, and the MetaCubeX/chacha MIT evidence is an unsigned post-tag commit requiring manual review."
+    "license_review_status": "pending-manual-license-review",
+    "redistribution_status": "not-approved-manual-license-review",
+    "reason": "The exact pinned MetaCubeX/mihomo v1.19.33 source now has a candidate patch replacing the GPL-2.0-only go-lzo decoder with the pinned BSD-3-Clause clean-room LZO1X decoder. Source-build, decoder and OpenVPN protocol tests remain pending. Two Flutter plugin LICENSE placeholders and the unsigned supplemental MetaCubeX/chacha MIT evidence still require manual upstream review."
   },
   "license": "GPL-3.0-only",
   "source_build": {
@@ -57,18 +57,24 @@
         "purpose": "Make cache deletion idempotent and discard a remote rule-set download when its source URL changes while the download is in flight; includes upstream regression coverage."
       }
     ],
-    "status": "previous-source-build-passed-current-validation-blocked",
-    "previous_build_run": "46256000259",
-    "previous_installed_smoke_run": "46256000256",
-    "latest_validation": {
-      "workflow_run": "46286068514",
-      "status": "blocked-upstream-test",
-      "step": "go test ./...",
-      "test": "core.TestHandleProbeSendsTheRequestWithTheHandshake",
-      "observed": "chains = [], want the outbound the tunnel picked",
-      "package_produced": false
-    }
+    "status": "permissive-lzo-replacement-pending-ci",
+    "dependency_patches": [
+      {
+        "module": "github.com/metacubex/mihomo",
+        "version": "v1.19.33",
+        "source_commit": "3f27ef39f8c96bbfbc8b0b9bb10f5c9ef60149d8",
+        "source_license": "GPL-3.0-only",
+        "patch_file": "patches/usernet/0002-mihomo-permissive-lzo-decoder.patch",
+        "patch_sha256": "9bff8121794f0aaf710b04f709f5bf3ababab7a818db0200e88c2f50e5aa1ab9",
+        "replacement_module": "github.com/go-compressions/lzo",
+        "replacement_version": "v0.4.1",
+        "replacement_commit": "7078fdbdeade92b3e620d793e9f4a999ac9bbccf",
+        "replacement_license": "BSD-3-Clause",
+        "replacement_license_sha256": "155a62c882c44507904a01d256dc937c2bd21c12604abc4ad01e92f3a55f3936",
+        "purpose": "Replace the sole GPL-2.0-only OpenVPN LZO decoder with a bounded BSD-3-Clause LZO1X DecodeBlock implementation; preserve the OpenVPN 0x66/0xFA framing and add compressed literal, back-reference, and malformed-input tests."
+      }
+    ]
   },
-  "license_review_status": "blocked-license-compatibility",
-  "redistribution_status": "not-approved-license-incompatibility"
+  "license_review_status": "pending-manual-license-review",
+  "redistribution_status": "not-approved-manual-license-review"
 }
