@@ -36,6 +36,15 @@ class QemuAccelerationFallbackTests(unittest.TestCase):
         )
         self.assertFalse(MODULE.should_retry_with_tcg("tcg", log))
 
+    def test_about_capture_closes_first_session_components_before_screenshot(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        start = source.index('if b"LOCALZET_CANDIDATE_ABOUT_CAPTURE_READY"')
+        end = source.index('if b"LOCALZET_CANDIDATE_APPEARANCE_CAPTURE_READY"', start)
+        about_handler = source[start:end]
+        self.assertIn('self.key("alt-f4")', about_handler)
+        self.assertLess(about_handler.index('self.key("alt-f4")'),
+                        about_handler.index('self.capture("about")'))
+
 
 if __name__ == "__main__":
     unittest.main()
