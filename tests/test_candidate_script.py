@@ -43,12 +43,16 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertIn("--aptopt=Acquire::Retries=8", source)
         self.assertIn("--aptopt=Acquire::http::Pipeline-Depth=0", source)
         self.assertIn('--keyring="$keyring"', source)
+        self.assertIn('ubuntu_mirror="${LOCALZET_UBUNTU_MIRROR:-https://archive.ubuntu.com/ubuntu}"', source)
         self.assertNotIn("--allow-unauthenticated", source)
 
     def test_build_mirror_never_leaks_into_installed_sources(self):
         rootfs = (ROOT / "scripts/build-live-rootfs.sh").read_text()
         customize = (ROOT / "packaging/live/customize-rootfs.sh").read_text()
-        self.assertIn("http://azure.archive.ubuntu.com/ubuntu", rootfs)
+        self.assertIn("https://archive.ubuntu.com/ubuntu", rootfs)
+        self.assertIn("https://azure.archive.ubuntu.com/ubuntu", rootfs)
+        self.assertNotIn("http://archive.ubuntu.com/ubuntu", rootfs)
+        self.assertNotIn("http://azure.archive.ubuntu.com/ubuntu", rootfs)
         self.assertIn("Acquire::http::Pipeline-Depth=0", rootfs)
         self.assertIn("URIs: https://archive.ubuntu.com/ubuntu", customize)
         self.assertIn("URIs: https://security.ubuntu.com/ubuntu", customize)
