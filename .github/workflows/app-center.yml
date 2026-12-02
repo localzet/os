@@ -191,7 +191,7 @@ jobs:
       - name: Install Flatpak and disposable desktop test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak openbox xvfb xauth xdotool dbus-x11 imagemagick python3-pil python3-docx tesseract-ocr
+          sudo apt-get install -y --no-install-recommends flatpak openbox xvfb xauth xdotool dbus-x11 imagemagick python3-pil python3-docx tesseract-ocr tesseract-ocr-rus
       - name: Install ONLYOFFICE from the signed Flathub remote and record permissions
         env:
           XDG_DATA_HOME: ${{ runner.temp }}/onlyoffice-data
@@ -212,9 +212,16 @@ jobs:
               if "=" in line and not line.startswith("["):
                   key, value = line.split("=", 1)
                   permissions[key] = set(filter(None, value.split(";")))
-          assert "host" in permissions.get("filesystems", set()), permissions
-          assert "network" in permissions.get("shared", set()), permissions
-          print("Reviewed ONLYOFFICE upstream permissions:", permissions)
+          required = {
+              "filesystems": {"host"},
+              "shared": {"network", "ipc"},
+              "sockets": {"x11", "wayland", "pulseaudio"},
+              "devices": {"dri"},
+          }
+          for category, values in required.items():
+              missing = values - permissions.get(category, set())
+              assert not missing, (category, missing, permissions)
+          print("Reviewed complete ONLYOFFICE upstream permission set:", permissions)
           PY
           PYTHONPATH=src python3 - <<'PY'
           from localzet.app_catalog import action, flatpak_installed
@@ -234,6 +241,7 @@ jobs:
           document = Document()
           document.add_heading("Localzet Aurora Office Fixture", level=1)
           document.add_paragraph("This local document is stored on disk for offline editing.")
+          document.add_paragraph("Проверка кириллицы: Ёжик, съешь ещё этих мягких французских булок.")
           document.save(path)
           print("Created local DOCX fixture:", path)
           PY
@@ -301,15 +309,18 @@ jobs:
           document = Document("out/office/Localzet Aurora Office Fixture.docx")
           text = "\n".join(paragraph.text for paragraph in document.paragraphs)
           assert document.paragraphs[-1].text.endswith("Localzet offline round-trip edit"), text
-          print("PASS: ONLYOFFICE saved the edited DOCX back to disk")
+          assert any("Проверка кириллицы" in paragraph.text and "съешь ещё этих мягких французских булок" in paragraph.text
+                     for paragraph in document.paragraphs), text
+          print("PASS: ONLYOFFICE saved the edited DOCX and preserved Cyrillic text")
           import subprocess
           ocr = subprocess.run(
-              ["tesseract", "out/office/office-saved.png", "stdout", "-l", "eng", "--psm", "6"],
+              ["tesseract", "out/office/office-saved.png", "stdout", "-l", "rus+eng", "--psm", "6"],
               check=True, capture_output=True, text=True, timeout=30,
           ).stdout.casefold()
           assert "localzet aurora office" in ocr, ocr
           assert "offline editing" in ocr, ocr
-          print("PASS: OCR confirms the edited ONLYOFFICE document window")
+          assert "проверка кириллицы" in ocr, ocr
+          print("PASS: OCR confirms the edited ONLYOFFICE window and Cyrillic rendering")
           PY
           if grep -E 'Traceback|Segmentation fault|FATAL' out/office/office.log; then
             cat out/office/office.log
