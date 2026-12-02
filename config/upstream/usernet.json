@@ -65,7 +65,7 @@
         "source_commit": "3f27ef39f8c96bbfbc8b0b9bb10f5c9ef60149d8",
         "source_license": "GPL-3.0-only",
         "patch_file": "patches/usernet/0002-mihomo-permissive-lzo-decoder.patch",
-        "patch_sha256": "9bff8121794f0aaf710b04f709f5bf3ababab7a818db0200e88c2f50e5aa1ab9",
+        "patch_sha256": "b890e4c6c9c1e1e7e38943a6d36a377a20aec985cb9e4c9e5dc60b1258374540",
         "replacement_module": "github.com/go-compressions/lzo",
         "replacement_version": "v0.4.1",
         "replacement_commit": "7078fdbdeade92b3e620d793e9f4a999ac9bbccf",
