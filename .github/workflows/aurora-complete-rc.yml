@@ -221,12 +221,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/ci/create-private-candidate-draft.py \\
-            --iso dist/localzet-aurora-complete-rc.iso \\
-            --sha256-file dist/localzet-aurora-complete-rc.iso.sha256 \\
-            --inventory dist/package-inventory.json \\
-            --blocked-report dist/REDISTRIBUTION-BLOCKED.txt \\
-            --evidence-root dist \\
+          python3 scripts/ci/create-private-candidate-draft.py \
+            --iso dist/localzet-aurora-complete-rc.iso \
+            --sha256-file dist/localzet-aurora-complete-rc.iso.sha256 \
+            --inventory dist/package-inventory.json \
+            --blocked-report dist/REDISTRIBUTION-BLOCKED.txt \
+            --evidence-root dist \
             --output-dir dist/private-release
       - name: Upload non-distributable Complete RC evidence (without ISO parts)
         if: ${{ !cancelled() && steps.distribution.outputs.allowed != 'true' }}
