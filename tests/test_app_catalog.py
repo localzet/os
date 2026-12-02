@@ -63,6 +63,34 @@ class AppCatalogTests(unittest.TestCase):
             ("launch", (c.FLATPAK, "run", "org.onlyoffice.desktopeditors")),
         )
 
+    def test_onlyoffice_install_disclosure_explains_source_license_permissions_and_size(self):
+        app = c.APPS["office"]
+        self.assertEqual(app.license, "AGPL-3.0")
+        self.assertEqual(app.permissions, ("host filesystem", "network"))
+        disclosure = c.install_disclosure("office").casefold()
+        for phrase in (
+            "flathub",
+            "org.onlyoffice.desktopeditors",
+            "agpl-3.0",
+            "host filesystem",
+            "network",
+            "не считайте его изолированным",
+            "download size",
+            "installed size",
+            "до загрузки",
+            "обновления поступают через flathub",
+            "до второго подтверждения",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase.casefold(), disclosure)
+
+    def test_flatpak_install_disclosure_rejects_non_flatpak_catalog_entries(self):
+        with self.assertRaises(ValueError):
+            c.install_disclosure("vscode")
+        disclosure = c.install_disclosure("steam")
+        self.assertIn("официальный Flathub", disclosure)
+        self.assertIn("размер загрузки", disclosure)
+
     def test_native_vendor_apps_are_detected_without_reinstall(self):
         for key, path in (("vscode", "/usr/bin/code"), ("chrome", "/usr/bin/google-chrome-stable"),
                           ("edge", "/usr/bin/microsoft-edge-stable")):
