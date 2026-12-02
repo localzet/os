@@ -213,8 +213,7 @@ def main() -> int:
 
         def confirm_install(self, key, command):
             app = app_catalog.APPS[key]
-            dialog = Adw.MessageDialog.new(
-                self.window,
+            dialog = Adw.AlertDialog.new(
                 f"Установить {app.name}?",
                 app_catalog.install_disclosure(key),
             )
@@ -223,10 +222,13 @@ def main() -> int:
             dialog.set_response_appearance("install", Adw.ResponseAppearance.SUGGESTED)
             dialog.set_default_response("cancel")
             dialog.set_close_response("cancel")
-            dialog.set_modal(True)
 
-            def on_response(message, response):
-                message.close()
+            def on_response(message, result, _user_data):
+                try:
+                    response = message.choose_finish(result)
+                except GLib.Error as error:
+                    self.status.set_label(str(error))
+                    return
                 if response != "install":
                     self.status.set_label("Установка отменена.")
                     return
@@ -239,8 +241,7 @@ def main() -> int:
                 except (OSError, ValueError, subprocess.SubprocessError) as error:
                     self.status.set_label(str(error))
 
-            dialog.connect("response", on_response)
-            dialog.present()
+            dialog.choose(self.window, None, on_response, None)
 
         def activate_app(self, key):
             if os.geteuid() == 0:
