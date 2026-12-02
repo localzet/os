@@ -64,9 +64,15 @@ def write_parts(iso: Path, output_dir: Path, chunk_bytes: int) -> list[Path]:
     if not 0 < chunk_bytes <= MAX_RELEASE_ASSET_BYTES:
         raise ValueError("Each split asset must remain below GitHub's 2 GiB release-asset limit")
     output_dir.mkdir(parents=True, exist_ok=True)
+    if output_dir.is_symlink():
+        raise ValueError("Output directory must not be a symlink")
     for old in output_dir.glob(f"{ISO_NAME}.part-*"):
-        if old.is_file() and not old.is_symlink():
+        if old.is_symlink():
+            raise ValueError(f"Refusing a pre-existing symlink: {old.name}")
+        if old.is_file():
             old.unlink()
+        else:
+            raise ValueError(f"Refusing a non-regular pre-existing part: {old.name}")
     parts: list[Path] = []
     with iso.open("rb") as source:
         index = 0
@@ -111,7 +117,7 @@ def safe_evidence_files(root: Path) -> list[tuple[Path, str]]:
     def add(path: Path, arcname: str) -> None:
         if path.is_symlink() or not path.is_file():
             return
-        if any(part.lower() in FORBIDDEN_PARTS for part in path.parts):
+        if any(part.lower() in FORBIDDEN_PARTS for part in Path(arcname).parts):
             return
         if path.suffix.lower() not in SAFE_EVIDENCE_SUFFIXES:
             return
