@@ -49,7 +49,7 @@ class AppCatalogTests(unittest.TestCase):
     def test_office_has_a_confirmed_flathub_install_and_launch_path(self):
         app = c.APPS["office"]
         self.assertEqual(app.flatpak_id, "org.onlyoffice.desktopeditors")
-        self.assertIn("host filesystem + network access", app.note)
+        self.assertIn("host filesystem, network, display, audio and GPU access", app.note)
         self.assertEqual(
             c.install_command("office"),
             ("/usr/bin/flatpak", "install", "--user", "--from",
@@ -66,7 +66,7 @@ class AppCatalogTests(unittest.TestCase):
     def test_onlyoffice_install_disclosure_explains_source_license_permissions_and_size(self):
         app = c.APPS["office"]
         self.assertEqual(app.license, "AGPL-3.0")
-        self.assertEqual(app.permissions, ("host filesystem", "network"))
+        self.assertEqual(app.permissions, ("host filesystem", "network", "X11/Wayland display", "PulseAudio audio", "GPU/DRI", "IPC"))
         disclosure = c.install_disclosure("office").casefold()
         for phrase in (
             "flathub",
@@ -74,7 +74,12 @@ class AppCatalogTests(unittest.TestCase):
             "agpl-3.0",
             "host filesystem",
             "network",
-            "не считайте его изолированным",
+            "x11/wayland display",
+            "pulseaudio audio",
+            "gpu/dri",
+            "ipc",
+            "доступ host filesystem позволяет",
+            "не считайте редактор изолированным",
             "download size",
             "installed size",
             "до загрузки",
