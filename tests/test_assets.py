@@ -143,7 +143,7 @@ class AssetsTests(unittest.TestCase):
         self.assertIn("Upstream copyright:", rootfs)
         self.assertIn("[com/ubuntu/login-screen]", rootfs)
         self.assertIn("background-picture-uri='file:///usr/share/backgrounds/localzet/executive-dusk.jpg'", rootfs)
-        self.assertIn("background-size='zoom'", rootfs)
+        self.assertIn("background-size='cover'", rootfs)
         self.assertIn("assert_gsettings gdm com.ubuntu.login-screen background-picture-uri", rootfs)
         self.assertIn("assert_gsettings gdm com.ubuntu.login-screen background-size", rootfs)
         self.assertIn('if ! dconf_update_output="$(chroot "$root" dconf update 2>&1)"; then', rootfs)
