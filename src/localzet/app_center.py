@@ -26,6 +26,7 @@ def main() -> int:
             self.window = None
             self.section = "all"
             self.pool = ThreadPoolExecutor(max_workers=1)
+            self._install_dialog = None
 
         def do_activate(self):
             if self.window:
@@ -223,7 +224,11 @@ def main() -> int:
             dialog.set_default_response("cancel")
             dialog.set_close_response("cancel")
 
+            self._install_dialog = dialog
+
             def on_response(message, result, _user_data):
+                if self._install_dialog is message:
+                    self._install_dialog = None
                 try:
                     response = message.choose_finish(result)
                 except GLib.Error as error:
