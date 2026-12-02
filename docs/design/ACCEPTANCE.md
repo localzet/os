@@ -34,6 +34,23 @@ diagnostics remain manual and restricted to that same candidate branch. The fina
 therefore builds and boots one exact integrated SHA rather than a succession
 of partial PR images.
 
+## Private engineering candidate delivery
+
+When the exact installed-image QEMU workflow succeeds but the redistribution
+gate remains blocked, the candidate workflow may create an **unpublished
+GitHub draft release** for owner-only engineering evaluation. The ISO is split
+into parts below the per-asset size limit; the draft carries the part hashes,
+reassembly instructions, exact whole-ISO SHA-256, installed screenshots and
+test evidence. The public Actions evidence artifact contains no ISO parts.
+
+This is not a workaround for redistribution approval: the draft must remain
+unpublished and must not be mirrored, shared publicly or used as a stable
+release. Its notice records the exact candidate commit, unreviewed package
+count, missing visual-reference limitation and all uncompleted physical and
+feature gates. The workflow fails closed if the package inventory claims to be
+reviewed or approved, if the tag points at another commit, or if GitHub does
+not confirm that the release remains a draft.
+
 ## ONLYOFFICE Flathub runtime verification — 2026-11-30
 
 The disposable Ubuntu 26.04 run [46334088871](https://github.com/localzet/os/actions/runs/46334088871)
