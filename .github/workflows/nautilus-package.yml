@@ -22,6 +22,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   package:
+    # The unified candidate pipeline builds exact-SHA packages; avoid duplicate per-PR rebuilds here.
+    if: github.event_name == 'workflow_dispatch' || github.head_ref != 'fix/aurora-complete-candidate-ready'
     runs-on: ubuntu-26.04
     timeout-minutes: 65
     steps:
