@@ -44,6 +44,10 @@ class AuroraCompleteRcTriggerTests(unittest.TestCase):
             WORKFLOW.count("github.head_ref == 'test/containers-compose-studio-installed' && github.base_ref == 'integration/aurora-professional-candidate'"),
             2,
         )
+        self.assertEqual(
+            WORKFLOW.count("github.head_ref == 'fix/aurora-installed-control-center-panel-ids' && github.base_ref == 'integration/aurora-professional-candidate'"),
+            2,
+        )
 
     def test_candidate_push_uses_preloads_only_on_the_integrated_branch(self):
         self.assertIn("github.base_ref == 'integration/aurora-professional-candidate'", WORKFLOW)

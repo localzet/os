@@ -2037,7 +2037,8 @@ if control_center_running; then
     echo "Pre-existing Control Center did not exit before About capture" >&2
     exit 1
 fi
-launch_app_args about /usr/bin/gnome-control-center info
+# Use GNOME 50's canonical nested System → About route; `info` is not a panel ID.
+launch_app_args about /usr/bin/gnome-control-center system about
 sleep 5
 if ! control_center_running; then
     echo "Fresh About Control Center process exited before capture" >&2
@@ -2045,7 +2046,8 @@ if ! control_center_running; then
 fi
 printf 'LOCALZET_CANDIDATE_ABOUT_CAPTURE_READY\n'
 sleep 8
-launch_app_args appearance /usr/bin/gnome-control-center appearance
+# GNOME 50 exposes theme/background controls through the `background` panel.
+launch_app_args appearance /usr/bin/gnome-control-center background
 sleep 5
 printf 'LOCALZET_CANDIDATE_APPEARANCE_CAPTURE_READY\n'
 sleep 8
@@ -2474,13 +2476,14 @@ def main():
             installed.text(password)
             installed.key("ret")
             time.sleep(25 if installed.accel == "kvm" else 60)
-            # Authenticate the installed system via GDM, then switch to the
-            # real TTY before launching applications. No GUI key queue.
+            # Dismiss GNOME Overview before capturing the actual clean desktop;
+            # keep the screenshot before switching to the real TTY.
+            installed.key("esc")
+            time.sleep(2)
             installed.capture("desktop-before-console")
             desktop_screen = installed.screen.with_name(f"{installed.screen.stem}-desktop-before-console.ppm")
             if gdm_screen.read_bytes() == desktop_screen.read_bytes():
                 raise RuntimeError("GDM greeter screenshot is identical to the authenticated desktop")
-            installed.key("esc")
             installed.key("ctrl-alt-f3")
             time.sleep(20 if installed.accel == "kvm" else 45)
             installed.capture("tty-login")
