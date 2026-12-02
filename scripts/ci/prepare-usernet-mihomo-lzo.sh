@@ -50,7 +50,7 @@ values = [
     row["replacement_module"], row["replacement_version"], row["replacement_commit"],
     row["replacement_license"], row["replacement_license_sha256"],
 ]
-print("\\n".join(values))
+print("\n".join(values))
 PY
 mapfile -t fields < "$manifest_values_file"
 [[ ${#fields[@]} -eq 10 ]] || {
