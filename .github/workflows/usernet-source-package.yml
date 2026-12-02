@@ -21,6 +21,7 @@ on:
   push:
     branches:
       - "build/usernet-source-package-rc"
+      - "fix/usernet-lzo-permissive-candidate"
   workflow_dispatch:
 
 permissions:
