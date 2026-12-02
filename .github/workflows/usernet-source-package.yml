@@ -7,6 +7,8 @@ name: UserNet source package audit
 # policy without pretending that an unshippable DEB is part of the image.
 on:
   pull_request:
+    branches:
+      - "integration/aurora-professional-candidate"
     paths:
       - "config/upstream/usernet.json"
       - "config/upstream/usernet-go-license-compatibility.json"
