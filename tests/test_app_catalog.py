@@ -65,7 +65,7 @@ class AppCatalogTests(unittest.TestCase):
 
     def test_onlyoffice_install_disclosure_explains_source_license_permissions_and_size(self):
         app = c.APPS["office"]
-        self.assertEqual(app.license, "AGPL-3.0")
+        self.assertEqual(app.license, "AGPL-3.0-only")
         self.assertEqual(app.permissions, ("host filesystem", "network", "X11/Wayland display", "PulseAudio audio", "GPU/DRI", "IPC"))
         disclosure = c.install_disclosure("office").casefold()
         for phrase in (
