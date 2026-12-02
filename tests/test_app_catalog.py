@@ -49,7 +49,7 @@ class AppCatalogTests(unittest.TestCase):
     def test_office_has_a_confirmed_flathub_install_and_launch_path(self):
         app = c.APPS["office"]
         self.assertEqual(app.flatpak_id, "org.onlyoffice.desktopeditors")
-        self.assertIn("host filesystem + network access", app.note)
+        self.assertIn("host filesystem, network, display, audio and GPU access", app.note)
         self.assertEqual(
             c.install_command("office"),
             ("/usr/bin/flatpak", "install", "--user", "--from",
@@ -62,6 +62,39 @@ class AppCatalogTests(unittest.TestCase):
             c.action("office", frozenset({"org.onlyoffice.desktopeditors"})),
             ("launch", (c.FLATPAK, "run", "org.onlyoffice.desktopeditors")),
         )
+
+    def test_onlyoffice_install_disclosure_explains_source_license_permissions_and_size(self):
+        app = c.APPS["office"]
+        self.assertEqual(app.license, "AGPL-3.0-only")
+        self.assertEqual(app.permissions, ("host filesystem", "network", "X11/Wayland display", "PulseAudio audio", "GPU/DRI", "IPC"))
+        disclosure = c.install_disclosure("office").casefold()
+        for phrase in (
+            "flathub",
+            "org.onlyoffice.desktopeditors",
+            "agpl-3.0",
+            "host filesystem",
+            "network",
+            "x11/wayland display",
+            "pulseaudio audio",
+            "gpu/dri",
+            "ipc",
+            "host filesystem даёт доступ",
+            "редактор не изолирован от документов",
+            "download size",
+            "installed size",
+            "до загрузки",
+            "обновления: flathub",
+            "только после второго подтверждения",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase.casefold(), disclosure)
+
+    def test_flatpak_install_disclosure_rejects_non_flatpak_catalog_entries(self):
+        with self.assertRaises(ValueError):
+            c.install_disclosure("vscode")
+        disclosure = c.install_disclosure("steam")
+        self.assertIn("официальный Flathub", disclosure)
+        self.assertIn("download size / installed size", disclosure)
 
     def test_native_vendor_apps_are_detected_without_reinstall(self):
         for key, path in (("vscode", "/usr/bin/code"), ("chrome", "/usr/bin/google-chrome-stable"),

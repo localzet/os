@@ -65,16 +65,17 @@
     "redistribution": "The Flatpak payload is not included in the Localzet ISO; the user installs it from the signed Flathub remote after explicit consent."
   },
   "last_verified": {
-    "date": "2026-11-30",
-    "workflow_run": 46334088871,
-    "artifact_sha256": "89ac7e4a80b129fac863e2a12e4e6c82c6a5be844e69bafe192d236027845c5f",
-    "scope": "Signed Flathub OSTree install and commit parity; offline DOCX/XLSX/PPTX edit-save-reopen; PDF visible-content render and print view",
+    "date": "2026-12-02",
+    "workflow_run": 46830681839,
+    "artifact_sha256": "630db208117ded70a4db53bdd9cfd06f72e39dd22954a0bb1066fd163c85d650",
+    "scope": "Signed Flathub OSTree install and commit parity; full upstream permission set; offline DOCX/XLSX/PPTX edit-save-reopen with Cyrillic; PDF visible-content render and print view",
     "verified": [
       "DOCX/XLSX/PPTX visible content and edit-save-reopen round-trips",
+      "Cyrillic text rendering in the offline document fixtures",
       "PDF visible content and actual print view with printer/range controls",
       "Flathub signed OSTree commit parity",
       "DOCX/XLSX/PPTX MIME handlers present in exported desktop entries; no user default handlers changed",
-      "Upstream host-filesystem and network permissions recorded"
+      "Full upstream host-filesystem, network, X11/Wayland, PulseAudio, DRI and IPC permission set recorded"
     ],
     "not_verified": [
       "physical printer output or completed print job (no printer in CI)",

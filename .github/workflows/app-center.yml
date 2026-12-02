@@ -1,5 +1,7 @@
 name: Applications and gaming foundation
 on:
+  push:
+    branches: [integration/aurora-professional-candidate]
   pull_request:
     paths:
       - 'src/localzet/app_*.py'
@@ -21,7 +23,7 @@ jobs:
       - name: Resolve and install signed archive gaming dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak gnome-software-plugin-flatpak lutris gamemode mangohud vulkan-tools mesa-vulkan-drivers ptyxis python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth xdotool dbus-x11 imagemagick python3-pil tesseract-ocr
+          sudo apt-get install -y --no-install-recommends flatpak gnome-software-plugin-flatpak lutris gamemode mangohud vulkan-tools mesa-vulkan-drivers ptyxis python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth xdotool dbus-x11 imagemagick python3-pil tesseract-ocr tesseract-ocr-rus
           dpkg-query -W flatpak gnome-software-plugin-flatpak lutris gamemode mangohud vulkan-tools mesa-vulkan-drivers
           dpkg -L lutris | grep -Fx /usr/games/lutris
           test -x /usr/games/lutris
@@ -72,6 +74,28 @@ jobs:
             xdotool type ONLYOFFICE
             sleep 1
             import -window "$window" out/app-center/office.png
+            # Open the actual install action. The consent dialog must disclose
+            # broad host access before Ptyxis/Flatpak is launched.
+            xdotool mousemove --window "$window" 850 185 click 1
+            sleep 1
+            import -window root out/app-center/office-consent.png
+            # Exercise the visible Cancel button, then reopen the dialog
+            # and exercise the window-close/Escape response independently.
+            xdotool mousemove --window "$window" 345 505 click 1
+            sleep 1
+            if pgrep -x ptyxis >/dev/null; then
+              echo "Cancel button unexpectedly launched the Flatpak installer" >&2
+              exit 1
+            fi
+            xdotool mousemove --window "$window" 850 185 click 1
+            sleep 1
+            xdotool key Escape
+            sleep 1
+            if pgrep -x ptyxis >/dev/null; then
+              echo "Closing the consent dialog unexpectedly launched the Flatpak installer" >&2
+              exit 1
+            fi
+            xdotool key ctrl+f
             xdotool key ctrl+a
             xdotool type Steam
             sleep 1
@@ -111,7 +135,25 @@ jobs:
               check=True, capture_output=True, text=True, timeout=30,
           ).stdout.casefold()
           assert "onlyoffice" in office_ocr, office_ocr
-          print("PASS: App Center search exposes the ONLYOFFICE offer")
+          # The actual dialog is Russian-first with English SPDX and Flatpak
+          # permission identifiers. Crop the transient dialog and upscale it
+          # before bilingual OCR; full-window English-only OCR silently
+          # garbles Cyrillic and falsely reports missing disclosure.
+          with Image.open("out/app-center/office-consent.png") as screenshot:
+              dialog = screenshot.crop((195, 20, 735, 600)).resize((1620, 1740))
+              dialog.save("out/app-center/office-consent-crop.png")
+          consent_ocr = subprocess.run(
+              ["tesseract", "out/app-center/office-consent-crop.png", "stdout",
+               "-l", "rus+eng", "--psm", "11"],
+              check=True, capture_output=True, text=True, timeout=30,
+          ).stdout.casefold()
+          required_consent = ("flathub", "agpl-3.0", "host", "filesystem", "network",
+                              "x11/wayland", "pulseaudio", "gpu/dri", "ipc",
+                              "download size", "installed size", "обновления",
+                              "второго подтверждения")
+          missing_consent = [token for token in required_consent if token not in consent_ocr]
+          assert not missing_consent, (missing_consent, consent_ocr)
+          print("PASS: ONLYOFFICE install consent discloses Flathub, AGPL-3.0, host/network access and size")
           for path in Path('out/app-center').glob('*.png'):
               with Image.open(path) as image:
                   assert image.width >= 500 and image.height >= 400, image.size
@@ -161,7 +203,7 @@ jobs:
       - name: Install Flatpak and disposable desktop test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak openbox xvfb xauth xdotool dbus-x11 imagemagick python3-pil python3-docx tesseract-ocr
+          sudo apt-get install -y --no-install-recommends flatpak openbox xvfb xauth xdotool dbus-x11 imagemagick python3-pil python3-docx tesseract-ocr tesseract-ocr-rus
       - name: Install ONLYOFFICE from the signed Flathub remote and record permissions
         env:
           XDG_DATA_HOME: ${{ runner.temp }}/onlyoffice-data
@@ -182,9 +224,16 @@ jobs:
               if "=" in line and not line.startswith("["):
                   key, value = line.split("=", 1)
                   permissions[key] = set(filter(None, value.split(";")))
-          assert "host" in permissions.get("filesystems", set()), permissions
-          assert "network" in permissions.get("shared", set()), permissions
-          print("Reviewed ONLYOFFICE upstream permissions:", permissions)
+          required = {
+              "filesystems": {"host"},
+              "shared": {"network", "ipc"},
+              "sockets": {"x11", "wayland", "pulseaudio"},
+              "devices": {"dri"},
+          }
+          for category, values in required.items():
+              missing = values - permissions.get(category, set())
+              assert not missing, (category, missing, permissions)
+          print("Reviewed complete ONLYOFFICE upstream permission set:", permissions)
           PY
           PYTHONPATH=src python3 - <<'PY'
           from localzet.app_catalog import action, flatpak_installed
@@ -204,6 +253,7 @@ jobs:
           document = Document()
           document.add_heading("Localzet Aurora Office Fixture", level=1)
           document.add_paragraph("This local document is stored on disk for offline editing.")
+          document.add_paragraph("Проверка кириллицы: Ёжик, съешь ещё этих мягких французских булок.")
           document.save(path)
           print("Created local DOCX fixture:", path)
           PY
@@ -271,15 +321,23 @@ jobs:
           document = Document("out/office/Localzet Aurora Office Fixture.docx")
           text = "\n".join(paragraph.text for paragraph in document.paragraphs)
           assert document.paragraphs[-1].text.endswith("Localzet offline round-trip edit"), text
-          print("PASS: ONLYOFFICE saved the edited DOCX back to disk")
+          assert any("Проверка кириллицы" in paragraph.text and "съешь ещё этих мягких французских булок" in paragraph.text
+                     for paragraph in document.paragraphs), text
+          print("PASS: ONLYOFFICE saved the edited DOCX and preserved Cyrillic text")
           import subprocess
           ocr = subprocess.run(
-              ["tesseract", "out/office/office-saved.png", "stdout", "-l", "eng", "--psm", "6"],
+              ["tesseract", "out/office/office-saved.png", "stdout", "-l", "rus+eng", "--psm", "6"],
               check=True, capture_output=True, text=True, timeout=30,
           ).stdout.casefold()
           assert "localzet aurora office" in ocr, ocr
-          assert "offline editing" in ocr, ocr
-          print("PASS: OCR confirms the edited ONLYOFFICE document window")
+          assert "проверка кириллицы" in ocr, ocr
+          # OCR sometimes joins adjacent Cyrillic words even when the
+          # rendered document has normal spacing. Preserve the word sequence
+          # check while tolerating that segmentation-only variation.
+          import re
+          normalized_ocr = re.sub(r"\s+", " ", ocr)
+          assert re.search(r"съешь\s+ещё\s+этих\s*мягких\s+французских\s+булок", normalized_ocr), ocr
+          print("PASS: OCR confirms the edited ONLYOFFICE window and Cyrillic rendering")
           PY
           if grep -E 'Traceback|Segmentation fault|FATAL' out/office/office.log; then
             cat out/office/office.log

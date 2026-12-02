@@ -25,8 +25,14 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
 
         app = app_catalog.APPS["office"]
         self.assertEqual(app.flatpak_id, self.config["app_id"])
+        self.assertEqual(app.license, self.config["manifest"]["app_license"])
         self.assertIn("host filesystem", app.note)
-        self.assertIn("network access", app.note)
+        self.assertIn("network", app.note)
+        self.assertIn("display, audio and GPU access", app.note)
+        self.assertEqual(
+            app.permissions,
+            ("host filesystem", "network", "X11/Wayland display", "PulseAudio audio", "GPU/DRI", "IPC"),
+        )
         self.assertEqual(
             app_catalog.install_command("office"),
             (
@@ -48,7 +54,9 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
         self.assertFalse(self.config["distribution"]["localzet_bundles_payload"])
         self.assertIn("explicit user action", self.config["distribution"]["installation"])
         permissions = self.config["upstream_permissions"]
-        self.assertIn("network", permissions["shared"])
+        self.assertEqual(set(permissions["shared"]), {"network", "ipc"})
+        self.assertEqual(set(permissions["sockets"]), {"x11", "wayland", "pulseaudio"})
+        self.assertEqual(set(permissions["devices"]), {"dri"})
         self.assertIn("host", permissions["filesystems"])
         self.assertFalse(self.config["review"]["localzet_permission_overrides"])
         tool = json.loads((ROOT / "config/test-tools/python-pptx.json").read_text(encoding="utf-8"))
@@ -135,7 +143,10 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
         source = SMOKE.read_text(encoding="utf-8")
         self.assertIn("wait_for_rendered_document", source)
         self.assertIn("wait_for_app_exit", source)
-        self.assertIn("flatpak ps --user --columns=application", source)
+        self.assertIn("flatpak ps --columns=application", source)
+        self.assertIn('flatpak kill "$app_id"', source)
+        self.assertNotIn("flatpak ps --user", source)
+        self.assertNotIn("flatpak kill --user", source)
         self.assertIn("for attempt in $(seq 1 120)", source)
         self.assertIn('if ocr_has_marker "$pending_ocr" "$marker"; then', source)
         self.assertIn("FAIL: rendered text not found after 120 seconds", source)
