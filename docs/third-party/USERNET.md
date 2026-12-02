@@ -36,3 +36,28 @@ The two Flutter/Dart placeholder license files (`plugins/proxy/LICENSE` and `plu
 ## Latest source audit attempt — 2026-11-29
 
 The pinned source commit and Localzet patch were checked, but the latest source-package workflow [46286068514](https://github.com/localzet/os/actions/runs/46286068514) stopped during `go test ./...` before packaging. The upstream test `core.TestHandleProbeSendsTheRequestWithTheHandshake` failed because the observed route chain was empty (`chains = []`) where the test expected `[DIRECT]`. No DEB was produced by that attempt. The test is not skipped or weakened; the source-package audit remains manually runnable on its dedicated RC branch while UserNet is excluded from the ISO. The earlier successful build/smoke remains historical evidence only and does not override this newer failure or the independent GPL compatibility blocker.
+
+
+## Permissive LZO replacement candidate — 2026-12-02
+
+A new engineering-only source patch proposes replacing the old
+`github.com/rasky/go-lzo` decoder with the decoder-only
+`github.com/go-compressions/lzo v0.4.1`, pinned to commit
+`7078fdbdeade92b3e620d793e9f4a999ac9bbccf`. Its recorded license is
+BSD-3-Clause, with the exact upstream `LICENSE` SHA-256
+`155a62c882c44507904a01d256dc937c2bd21c12604abc4ad01e92f3a55f3936`.
+The patch copies no GPL encoder. It preserves OpenVPN's `0x66` compressed
+and `0xFA` uncompressed packet markers, caps compressed output at 1 MiB,
+and adds literal, back-reference, corrupt-stream and expansion-limit tests.
+
+This is a **candidate replacement**, not a completed license clearance. The
+previous source-built binary and its recorded `go version -m` evidence still
+contain the GPL-2.0-only decoder; that historical artifact remains blocked.
+The new source build must verify the exact Mihomo and replacement commits,
+license bytes, native and pure-Go decoder tests, OpenVPN protocol tests, full
+UserNet tests, vulnerability checks, DEB build and actual unprivileged GUI
+launch before it can replace that historical evidence. Even a successful
+build does not resolve the two Flutter plugin `TODO` license placeholders,
+the unsigned supplemental MetaCubeX/chacha MIT evidence, or the manual
+redistribution review. UserNet remains excluded from the ISO and is not
+approved for redistribution.
