@@ -166,14 +166,30 @@ if [[ ! "$gdm_resource_sha_after" =~ ^[0-9a-f]{64}$ || "$gdm_resource_sha_after"
     exit 2
 fi
 printf 'PASS: GDM path trigger rebuilt the resource (before=%s after=%s)\n' "$gdm_resource_sha_before" "$gdm_resource_sha_after"
-test -f "$root/usr/share/doc/budgie-wallpapers-resolute/copyright"
+if [[ ! -f "$root/usr/share/doc/budgie-wallpapers-resolute/copyright" ]]; then
+    echo "Missing upstream Budgie wallpaper copyright notice" >&2
+    exit 2
+fi
 chroot "$root" dconf update
-test "$(chroot "$root" env DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get org.gnome.login-screen logo)" = "'/usr/share/localzet/brand/localzet-greeter.png'"
-test "$(chroot "$root" env DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get com.ubuntu.login-screen background-picture-uri)" = "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
-test "$(chroot "$root" env DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get com.ubuntu.login-screen background-size)" = "'zoom'"
-test "$(chroot "$root" env DCONF_PROFILE=user GSETTINGS_BACKEND=dconf gsettings get org.gnome.desktop.screensaver picture-uri)" = "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
-test "$(chroot "$root" env DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get org.gnome.desktop.background picture-uri)" = "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
-test "$(chroot "$root" env DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get org.gnome.desktop.screensaver picture-uri)" = "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
+assert_gsettings() {
+    local profile="$1" schema="$2" key="$3" expected="$4" actual
+    if ! actual="$(chroot "$root" env DCONF_PROFILE="$profile" GSETTINGS_BACKEND=dconf gsettings get "$schema" "$key")"; then
+        printf 'FAIL: unable to read GSettings value: profile=%s schema=%s key=%s\n' "$profile" "$schema" "$key" >&2
+        exit 2
+    fi
+    printf 'GSettings %s %s [%s] = %s\n' "$schema" "$key" "$profile" "$actual"
+    if [[ "$actual" != "$expected" ]]; then
+        printf 'FAIL: GSettings mismatch: profile=%s schema=%s key=%s expected=%s actual=%s\n' \
+            "$profile" "$schema" "$key" "$expected" "$actual" >&2
+        exit 2
+    fi
+}
+assert_gsettings gdm org.gnome.login-screen logo "'/usr/share/localzet/brand/localzet-greeter.png'"
+assert_gsettings gdm com.ubuntu.login-screen background-picture-uri "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
+assert_gsettings gdm com.ubuntu.login-screen background-size "'zoom'"
+assert_gsettings user org.gnome.desktop.screensaver picture-uri "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
+assert_gsettings gdm org.gnome.desktop.background picture-uri "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
+assert_gsettings gdm org.gnome.desktop.screensaver picture-uri "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
 test -f "$root/usr/share/icons/hicolor/scalable/apps/localzet-logo.svg"
 install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-live-ready.py" "$root/usr/lib/localzet/localzet-live-ready.py"
 install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-live-ready.service" "$root/usr/lib/systemd/system/localzet-live-ready.service"
