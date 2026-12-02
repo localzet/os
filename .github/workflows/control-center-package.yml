@@ -11,6 +11,7 @@ on:
       - 'assets/brand/**'
       - 'tests/test_control_center_brand.py'
       - 'scripts/install-branded-control-center.sh'
+      - 'scripts/qemu-interactive-install-smoke.py'
       - 'packaging/live/customize-rootfs.sh'
 permissions:
   contents: read
