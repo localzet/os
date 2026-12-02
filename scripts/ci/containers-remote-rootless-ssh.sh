@@ -10,23 +10,19 @@ socket="$runtime/docker.sock"
 [[ "$uid" -gt 0 && "$port" =~ ^[0-9]+$ && "$port" -ge 1 && "$port" -le 65535 ]]
 
 real_home="$HOME"
-export XDG_RUNTIME_DIR="$runtime"
-export DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus"
-export PYTHONPATH="$repo/src"
-python3 -c 'from localzet.rootless_docker import change; print(change("start"))'
-for attempt in $(seq 1 30); do
-    [[ -S "$socket" ]] && break
-    sleep 1
-done
-[[ -S "$socket" ]] || { echo "Rootless Docker socket did not appear: $socket" >&2; exit 2; }
-
-client_home="$(mktemp -d)"
-work="$(mktemp -d)"
 ssh_dir="$real_home/.ssh"
 authorized_keys="$ssh_dir/authorized_keys"
+identity="$ssh_dir/id_ed25519"
+known_hosts="$ssh_dir/known_hosts"
+work="$(mktemp -d)"
 client_line=""
-mkdir -p "$ssh_dir" "$client_home/.ssh"
-chmod 0700 "$ssh_dir" "$client_home/.ssh"
+
+mkdir -p "$ssh_dir"
+chmod 0700 "$ssh_dir"
+if [[ -e "$identity" || -e "$identity.pub" || -e "$known_hosts" ]]; then
+    echo "Refusing to overwrite a pre-existing SSH identity or known_hosts file in the CI runner home" >&2
+    exit 2
+fi
 touch "$authorized_keys"
 chmod 0600 "$authorized_keys"
 
@@ -38,14 +34,25 @@ cleanup() {
         grep -Fvx -- "$client_line" "$authorized_keys" > "$work/authorized_keys.cleaned" || true
         install -m 0600 "$work/authorized_keys.cleaned" "$authorized_keys"
     fi
+    rm -f -- "$identity" "$identity.pub" "$known_hosts" "$known_hosts.tmp"
     HOME="$real_home" XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" \
         PYTHONPATH="$repo/src" python3 -c 'from localzet.rootless_docker import change; print(change("stop"))' >/dev/null 2>&1 || true
-    rm -rf -- "$client_home" "$work"
+    rm -rf -- "$work"
 }
 trap cleanup EXIT
 
-ssh-keygen -q -t ed25519 -N '' -C "localzet-rootless-ssh-client" -f "$client_home/.ssh/id_ed25519"
-client_line="$(cat "$client_home/.ssh/id_ed25519.pub")"
+export XDG_RUNTIME_DIR="$runtime"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus"
+export PYTHONPATH="$repo/src"
+python3 -c 'from localzet.rootless_docker import change; print(change("start"))'
+for attempt in $(seq 1 30); do
+    [[ -S "$socket" ]] && break
+    sleep 1
+done
+[[ -S "$socket" ]] || { echo "Rootless Docker socket did not appear: $socket" >&2; exit 2; }
+
+ssh-keygen -q -t ed25519 -N '' -C "localzet-rootless-ssh-client" -f "$identity"
+client_line="$(cat "$identity.pub")"
 printf '%s\n' "$client_line" >> "$authorized_keys"
 ssh-keygen -q -t ed25519 -N '' -C "localzet-rootless-ssh-host" -f "$work/ssh_host_ed25519"
 
@@ -76,11 +83,11 @@ EOF
 sudo /usr/sbin/sshd -t -f "$work/sshd_config"
 sudo /usr/sbin/sshd -f "$work/sshd_config"
 
-known_hosts="$client_home/.ssh/known_hosts"
 for attempt in $(seq 1 30); do
     if ssh-keyscan -T 1 -t ed25519 -p "$port" 127.0.0.1 > "$known_hosts.tmp" 2>/dev/null \
         && grep -Fq "[127.0.0.1]:$port" "$known_hosts.tmp"; then
         mv "$known_hosts.tmp" "$known_hosts"
+        chmod 0600 "$known_hosts"
         break
     fi
     sleep 1
@@ -94,10 +101,11 @@ actual_fingerprints="$(ssh-keygen -lf "$known_hosts" | awk '{print $2}' | sort -
 }
 
 unset SSH_AUTH_SOCK || true
-export HOME="$client_home"
-ssh -F /dev/null -o "UserKnownHostsFile=$known_hosts" -o GlobalKnownHostsFile=/dev/null \
-    -o StrictHostKeyChecking=yes -o BatchMode=yes -o IdentitiesOnly=yes \
-    -i "$client_home/.ssh/id_ed25519" -p "$port" -l "$user" -- 127.0.0.1 /usr/bin/true
+ssh -F /dev/null -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
+    -o "UserKnownHostsFile=$known_hosts" -o GlobalKnownHostsFile=/dev/null \
+    -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no \
+    -p "$port" -l "$user" -- 127.0.0.1 \
+    "/usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 /usr/bin/docker --host unix://$socket container ls --all --no-trunc --format '{{json .}}'"
 
 export LOCALZET_REMOTE_USER="$user" LOCALZET_REMOTE_PORT="$port"
-PYTHONPATH="$repo/src" python3 "$repo/scripts/ci/containers-remote-rootless-smoke.py"
+python3 "$repo/scripts/ci/containers-remote-rootless-smoke.py"
