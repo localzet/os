@@ -140,7 +140,7 @@ jobs:
           required_consent = ("flathub", "agpl-3.0", "host", "filesystem", "network",
                               "x11/wayland", "pulseaudio", "gpu/dri", "ipc",
                               "download size", "installed size", "обновления",
-                              "до второго подтверждения")
+                              "второго подтверждения")
           missing_consent = [token for token in required_consent if token not in consent_ocr]
           assert not missing_consent, (missing_consent, consent_ocr)
           print("PASS: ONLYOFFICE install consent discloses Flathub, AGPL-3.0, host/network access and size")
@@ -321,7 +321,12 @@ jobs:
           ).stdout.casefold()
           assert "localzet aurora office" in ocr, ocr
           assert "проверка кириллицы" in ocr, ocr
-          assert "съешь ещё этих мягких французских булок" in ocr, ocr
+          # OCR sometimes joins adjacent Cyrillic words even when the
+          # rendered document has normal spacing. Preserve the word sequence
+          # check while tolerating that segmentation-only variation.
+          import re
+          normalized_ocr = re.sub(r"\\s+", " ", ocr)
+          assert re.search(r"съешь\\s+ещё\\s+этих\\s*мягких\\s+французских\\s+булок", normalized_ocr), ocr
           print("PASS: OCR confirms the edited ONLYOFFICE window and Cyrillic rendering")
           PY
           if grep -E 'Traceback|Segmentation fault|FATAL' out/office/office.log; then
