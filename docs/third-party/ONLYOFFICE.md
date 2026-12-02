@@ -112,3 +112,13 @@ full host filesystem and network. Do not describe the upstream Flatpak as a
 restricted document-only sandbox. Re-check the live permission manifest when
 the pinned Flathub commit changes; the CI gate asserts these permission
 categories and the actual DOCX test includes Cyrillic text.
+
+
+## Latest runtime evidence — 2026-12-02
+
+The signed Flathub acceptance run [46830681839](https://github.com/localzet/os/actions/runs/46830681839) passed on the PR candidate. Its evidence artifact SHA-256 is
+`630db208117ded70a4db53bdd9cfd06f72e39dd22954a0bb1066fd163c85d650`.
+It verified the installed signed OSTree commit and complete upstream permission
+set, offline DOCX/XLSX/PPTX edit-save-reopen with Cyrillic fixtures, PDF visible
+content and the print settings view. This is disposable CI evidence, not proof
+of physical printer output or final installed-ISO acceptance.
