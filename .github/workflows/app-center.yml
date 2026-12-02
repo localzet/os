@@ -318,8 +318,8 @@ jobs:
               check=True, capture_output=True, text=True, timeout=30,
           ).stdout.casefold()
           assert "localzet aurora office" in ocr, ocr
-          assert "offline editing" in ocr, ocr
           assert "проверка кириллицы" in ocr, ocr
+          assert "съешь ещё этих мягких французских булок" in ocr, ocr
           print("PASS: OCR confirms the edited ONLYOFFICE window and Cyrillic rendering")
           PY
           if grep -E 'Traceback|Segmentation fault|FATAL' out/office/office.log; then
