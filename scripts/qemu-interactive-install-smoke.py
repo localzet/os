@@ -29,6 +29,15 @@ LOCK_READY = b"LOCALZET_CANDIDATE_LOCKED"
 FAIL = b"LOCALZET_CANDIDATE_FAILED"
 
 
+def should_retry_with_tcg(accel: str, qemu_log: str) -> bool:
+    """Retry only the known host KVM device-permission failure, never guest/QEMU errors."""
+    return (
+        accel == "kvm"
+        and "Could not access KVM kernel module: Permission denied" in qemu_log
+        and "failed to initialize kvm: Permission denied" in qemu_log
+    )
+
+
 def ensure_ci_kvm_access(device: Path = Path("/dev/kvm")) -> bool:
     """Refresh only this disposable GitHub runner's KVM ACL between guest boots."""
     if not device.exists():
@@ -117,7 +126,9 @@ class Guest:
         self.screen = args.logs / f"{label}.ppm"
         self.socket = directory / f"{label}.sock"
         variables = directory / f"{label}.fd"
-        shutil.copyfile(args.ovmf_vars, variables)
+        self.variables = variables
+        self.ovmf_vars = Path(args.ovmf_vars)
+        shutil.copyfile(self.ovmf_vars, variables)
         ensure_ci_kvm_access()
         self.accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
         # The runner can lose /dev/kvm between boots; retain evidence.
@@ -163,28 +174,75 @@ class Guest:
             command += ["-boot", "order=d", "-cdrom", str(args.iso)]
         else:
             command += ["-boot", "order=c"]
+        self.command = command
         self.error_stream = self.errors.open("wb")
-        self.process = subprocess.Popen(command, stdout=self.error_stream, stderr=self.error_stream)
+        self.process = subprocess.Popen(self.command, stdout=self.error_stream, stderr=self.error_stream)
         self.connection = None
         self.stream = None
         self.sequence = 0
 
-    def connect(self):
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
+    def _restart_with_tcg(self):
+        """Retry the same disposable guest only after an explicit host KVM permission failure."""
+        if self.stream:
+            self.stream.close()
+            self.stream = None
+        if self.connection:
+            self.connection.close()
+            self.connection = None
+        if self.process.poll() is None:
+            self.process.terminate()
             try:
-                self.connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                self.connection.settimeout(10)
-                self.connection.connect(str(self.socket))
-                self.stream = self.connection.makefile("rwb")
-                if "QMP" not in json.loads(self.stream.readline()):
-                    raise RuntimeError("Invalid QMP greeting")
-                self.qmp("qmp_capabilities")
-                return
-            except OSError:
-                self.connection.close()
-                time.sleep(0.5)
-        raise RuntimeError("QMP unavailable")
+                self.process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+        self.error_stream.flush()
+        self.error_stream.close()
+        self.socket.unlink(missing_ok=True)
+        # KVM failed before guest execution. Start from the original firmware
+        # variables so the TCG retry is deterministic and isolated.
+        shutil.copyfile(self.ovmf_vars, self.variables)
+        self.accel = "tcg"
+        self.command[self.command.index("-accel") + 1] = "tcg"
+        self.command[self.command.index("-cpu") + 1] = "max"
+        self.error_stream = self.errors.open("ab")
+        self.process = subprocess.Popen(self.command, stdout=self.error_stream, stderr=self.error_stream)
+        self.sequence = 0
+        print("WARN: host denied KVM access; retrying the same disposable guest with TCG", flush=True)
+
+    def connect(self):
+        for attempt in range(2):
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                if self.process.poll() is not None:
+                    break
+                connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                try:
+                    connection.settimeout(10)
+                    connection.connect(str(self.socket))
+                    self.connection = connection
+                    self.stream = connection.makefile("rwb")
+                    if "QMP" not in json.loads(self.stream.readline()):
+                        raise RuntimeError("Invalid QMP greeting")
+                    self.qmp("qmp_capabilities")
+                    return
+                except OSError:
+                    connection.close()
+                    if self.connection is connection:
+                        self.connection = None
+                        self.stream = None
+                    if self.process.poll() is None:
+                        time.sleep(0.5)
+            if self.process.poll() is not None:
+                log = self.errors.read_text(encoding="utf-8", errors="replace")
+                if should_retry_with_tcg(self.accel, log):
+                    self._restart_with_tcg()
+                    continue
+                raise RuntimeError(
+                    f"QEMU exited before QMP (status {self.process.returncode}): {log[-2000:]}"
+                )
+            raise RuntimeError("QMP unavailable while QEMU remained running; refusing to mask the failure")
+        raise RuntimeError("QMP unavailable after the bounded KVM-to-TCG retry")
 
     def qmp(self, execute, arguments=None):
         self.sequence += 1
