@@ -25,6 +25,7 @@ class OnlyOfficeFlathubTests(unittest.TestCase):
 
         app = app_catalog.APPS["office"]
         self.assertEqual(app.flatpak_id, self.config["app_id"])
+        self.assertEqual(app.license, self.config["manifest"]["app_license"])
         self.assertIn("host filesystem", app.note)
         self.assertIn("network", app.note)
         self.assertIn("display, audio and GPU access", app.note)
