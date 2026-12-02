@@ -190,7 +190,7 @@ def main() -> int:
             self.refresh_button.set_sensitive(True)
             try:
                 self.installed = future.result()
-                self.status.set_label("Flatpak: установка для текущего пользователя с подтверждением источника и разрешений.")
+                self.status.set_label("Flatpak: пользовательская установка; источник, разрешения и размер проверяются до загрузки.")
             except (OSError, subprocess.SubprocessError):
                 self.installed = frozenset()
                 self.status.set_label("Не удалось прочитать список Flatpak. Повторите обновление.")
@@ -211,6 +211,37 @@ def main() -> int:
             self.render()
             return GLib.SOURCE_REMOVE
 
+        def confirm_install(self, key, command):
+            app = app_catalog.APPS[key]
+            dialog = Adw.MessageDialog.new(
+                self.window,
+                f"Установить {app.name}?",
+                app_catalog.install_disclosure(key),
+            )
+            dialog.add_response("cancel", "Отмена")
+            dialog.add_response("install", "Продолжить")
+            dialog.set_response_appearance("install", Adw.ResponseAppearance.SUGGESTED)
+            dialog.set_default_response("cancel")
+            dialog.set_close_response("cancel")
+            dialog.set_modal(True)
+
+            def on_response(message, response):
+                message.close()
+                if response != "install":
+                    self.status.set_label("Установка отменена.")
+                    return
+                try:
+                    subprocess.Popen(command, start_new_session=True)
+                    self.status.set_label(
+                        "Проверьте источник, разрешения и размер в Flatpak; "
+                        "подтвердите или отмените установку в терминале."
+                    )
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    self.status.set_label(str(error))
+
+            dialog.connect("response", on_response)
+            dialog.present()
+
         def activate_app(self, key):
             if os.geteuid() == 0:
                 return
@@ -218,10 +249,10 @@ def main() -> int:
                 kind, value = app_catalog.action(key, self.installed)
                 if kind == "website":
                     Gio.AppInfo.launch_default_for_uri(value, None)
-                elif kind in ("launch", "install"):
+                elif kind == "launch":
                     subprocess.Popen(value, start_new_session=True)
-                    if kind == "install":
-                        self.status.set_label("Подтвердите установку в Ptyxis, затем обновите список приложений.")
+                elif kind == "install":
+                    self.confirm_install(key, value)
             except (OSError, ValueError, subprocess.SubprocessError, GLib.Error) as error:
                 self.status.set_label(str(error))
 
