@@ -22,11 +22,13 @@ class AuroraCompleteRcDistributionGateTests(unittest.TestCase):
         self.assertIn('licensing.get("redistribution_status") == "verified"', GATE)
         self.assertIn('updates.get("status") == "verified"', GATE)
         blocks = re.findall(
-            r"(?ms)^      - name: Upload non-distributable Complete RC evidence \(without ISO\)\n(.*?)(?=^      - |\Z)",
+            r"(?ms)^      - name: Upload non-distributable Complete RC evidence \(without ISO(?: parts)?\)\n(.*?)(?=^      - |\Z)",
             WORKFLOW,
         )
         self.assertEqual(len(blocks), 1)
         self.assertIn("dist/REDISTRIBUTION-BLOCKED.txt", blocks[0])
+        self.assertIn("!cancelled() && steps.distribution.outputs.allowed != 'true'", blocks[0])
+        self.assertNotIn("dist/private-release/localzet-aurora-complete-rc.iso.part-", blocks[0])
         self.assertNotIn("dist/localzet-aurora-complete-rc.iso\n", blocks[0])
 
 
