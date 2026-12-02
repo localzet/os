@@ -538,6 +538,16 @@ class ContainersTests(unittest.TestCase):
             self.assertEqual(remote_argv[-6:], ["container", "ls", "--all", "--no-trunc", "--format", "{{json .}}"])
             self.assertNotIn("DOCKER_HOST", run.call_args.kwargs["env"])
 
+    def test_remote_ssh_rejects_unallowlisted_remote_commands(self):
+        from localzet.containers import RemoteEngine
+        with patch("localzet.containers.subprocess.run") as run:
+            remote = RemoteEngine("server.example.org", "dev")
+            for command in (("container", "exec", "abc", "id"), ("system", "prune"),
+                            ("container", "rm", "a" * 64), ("container", "start", "--help")):
+                with self.assertRaises(EngineError):
+                    remote._run(*command)
+            run.assert_not_called()
+
     def test_remote_ssh_failure_does_not_expose_diagnostics(self):
         from localzet.containers import RemoteEngine
         from subprocess import CompletedProcess
@@ -555,7 +565,7 @@ class ContainersTests(unittest.TestCase):
                     remote.action(action, identity)
             run.assert_not_called()
             remote.action("stop", CID)
-            run.assert_called_once_with("container stop " + CID)
+            run.assert_called_once_with("container", "stop", CID)
 
     def test_saved_remote_endpoints_roundtrip(self):
         from pathlib import Path
