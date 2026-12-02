@@ -1,0 +1,186 @@
+diff --git a/transport/openvpn/lzo.go b/transport/openvpn/lzo.go
+--- a/transport/openvpn/lzo.go
++++ b/transport/openvpn/lzo.go
+@@ -1,52 +1,62 @@
+-package openvpn
+-
+-import (
+-	"bytes"
+-	"errors"
+-
+-	"github.com/rasky/go-lzo"
+-)
+-
+-const (
+-	lzoCompressNone = 0xFA // not compressed
+-	lzoCompressLZO  = 0x66 // LZO compressed
+-)
+-
+-var ErrLZODecompress = errors.New("lzo decompression failed")
+-
+-// lzo1xDecompressSafe handles OpenVPN comp-lzo data packets.
+-// First byte is the compression header, followed by the payload.
+-func lzo1xDecompressSafe(src []byte) ([]byte, error) {
+-	if len(src) == 0 {
+-		return nil, ErrLZODecompress
+-	}
+-
+-	switch src[0] {
+-	case lzoCompressNone:
+-		if len(src) > 1 {
+-			return src[1:], nil
+-		}
+-		return nil, nil
+-	case lzoCompressLZO:
+-		if len(src) > 1 {
+-			r := bytes.NewReader(src[1:])
+-			out, err := lzo.Decompress1X(r, len(src)-1, 0)
+-			if err != nil {
+-				return nil, ErrLZODecompress
+-			}
+-			return out, nil
+-		}
+-		return nil, nil
+-	default:
+-		return nil, ErrLZODecompress
+-	}
+-}
+-
+-// lzo1xCompressSafe handles OpenVPN comp-lzo data packets.
+-// Prepend comp-lzo header (0xfa = not compressed) to satisfy servers expecting the framing.
+-func lzo1xCompressSafe(src []byte) ([]byte, error) {
+-	lzoPacket := make([]byte, 1+len(src))
+-	lzoPacket[0] = lzoCompressNone
+-	copy(lzoPacket[1:], src)
+-	return lzoPacket, nil
+-}
++package openvpn
++
++import (
++	"errors"
++	"fmt"
++
++	"github.com/go-compressions/lzo"
++)
++
++const (
++	lzoCompressNone = 0xFA // not compressed
++	lzoCompressLZO  = 0x66 // LZO compressed
++	// OpenVPN data packets are bounded; cap decompressed input from an
++	// untrusted peer so a compressed packet cannot request unbounded memory.
++	maxOpenVPNDecompressedPacketSize = 1 << 20
++)
++
++var ErrLZODecompress = errors.New("lzo decompression failed")
++
++// lzo1xDecompressSafe handles OpenVPN comp-lzo data packets.
++// First byte is the compression header, followed by the payload.
++func lzo1xDecompressSafe(src []byte) ([]byte, error) {
++	if len(src) == 0 {
++		return nil, ErrLZODecompress
++	}
++
++	switch src[0] {
++	case lzoCompressNone:
++		if len(src) > 1 {
++			return src[1:], nil
++		}
++		return nil, nil
++	case lzoCompressLZO:
++		if len(src) > 1 {
++			payload := src[1:]
++			maxOutput := len(payload)
++			if maxOutput > maxOpenVPNDecompressedPacketSize/lzo.MaxExpansion {
++				maxOutput = maxOpenVPNDecompressedPacketSize
++			} else {
++				maxOutput *= lzo.MaxExpansion
++			}
++			out := make([]byte, maxOutput)
++			n, err := lzo.DecodeBlock(out, payload)
++			if err != nil {
++				return nil, fmt.Errorf("%w: %w", ErrLZODecompress, err)
++			}
++			return out[:n], nil
++		}
++		return nil, nil
++	default:
++		return nil, ErrLZODecompress
++	}
++}
++
++// lzo1xCompressSafe handles OpenVPN comp-lzo data packets.
++// Prepend comp-lzo header (0xfa = not compressed) to satisfy servers expecting the framing.
++func lzo1xCompressSafe(src []byte) ([]byte, error) {
++	lzoPacket := make([]byte, 1+len(src))
++	lzoPacket[0] = lzoCompressNone
++	copy(lzoPacket[1:], src)
++	return lzoPacket, nil
++}
+diff --git a/transport/openvpn/lzo_compat_test.go b/transport/openvpn/lzo_compat_test.go
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/transport/openvpn/lzo_compat_test.go
+@@ -0,0 +1,62 @@
++package openvpn
++
++import (
++	"bytes"
++	"errors"
++	"testing"
++)
++
++func TestLzo1xDecompressSafeUncompressed(t *testing.T) {
++	packet := append([]byte{lzoCompressNone}, []byte("hello")...)
++	got, err := lzo1xDecompressSafe(packet)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !bytes.Equal(got, []byte("hello")) {
++		t.Fatalf("got %q, want %q", got, "hello")
++	}
++}
++
++func TestLzo1xDecompressSafeCompressedLiteral(t *testing.T) {
++	// LZO1X: five initial literals ("hello"), then the end-of-stream marker.
++	packet := []byte{lzoCompressLZO, 0x16, 'h', 'e', 'l', 'l', 'o', 0x11, 0x00, 0x00}
++	got, err := lzo1xDecompressSafe(packet)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !bytes.Equal(got, []byte("hello")) {
++		t.Fatalf("got %q, want %q", got, "hello")
++	}
++}
++
++func TestLzo1xDecompressSafeCompressedBackReference(t *testing.T) {
++	// LZO1X: five literals followed by a five-byte M3 match at distance five.
++	packet := []byte{lzoCompressLZO, 0x16, 'h', 'e', 'l', 'l', 'o', 0x23, 0x10, 0x00, 0x11, 0x00, 0x00}
++	got, err := lzo1xDecompressSafe(packet)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !bytes.Equal(got, []byte("hellohello")) {
++		t.Fatalf("got %q, want %q", got, "hellohello")
++	}
++}
++
++func TestLzo1xDecompressSafeRejectsCorruptCompressedPayload(t *testing.T) {
++	_, err := lzo1xDecompressSafe([]byte{lzoCompressLZO, 0x16, 'h'})
++	if !errors.Is(err, ErrLZODecompress) {
++		t.Fatalf("got %v, want ErrLZODecompress", err)
++	}
++}
++
++func TestLzo1xDecompressSafeBoundsExpansion(t *testing.T) {
++	// One literal followed by an LZO1X distance-one match whose extended
++	// length exceeds the 1 MiB OpenVPN packet ceiling.
++	payload := []byte{18, 'a', 0x20}
++	payload = append(payload, make([]byte, 4112)...)
++	payload = append(payload, 0x01, 0x00, 0x00, 0x11, 0x00, 0x00)
++	packet := append([]byte{lzoCompressLZO}, payload...)
++	_, err := lzo1xDecompressSafe(packet)
++	if !errors.Is(err, ErrLZODecompress) {
++		t.Fatalf("got %v, want bounded ErrLZODecompress", err)
++	}
++}
