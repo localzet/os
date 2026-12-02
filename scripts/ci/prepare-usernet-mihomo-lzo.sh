@@ -11,7 +11,8 @@ out_dir="$(mkdir -p "$OUT_DIR" && realpath "$OUT_DIR")"
 manifest="$repo_root/config/upstream/usernet.json"
 compatibility="$repo_root/config/upstream/usernet-go-license-compatibility.json"
 
-manifest_values="$(python3 - "$manifest" "$compatibility" "$USERNET_SOURCE_COMMIT" <<'PY'
+manifest_values_file="$out_dir/usernet-dependency-values.txt"
+python3 - "$manifest" "$compatibility" "$USERNET_SOURCE_COMMIT" > "$manifest_values_file" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -49,14 +50,24 @@ values = [
     row["replacement_module"], row["replacement_version"], row["replacement_commit"],
     row["replacement_license"], row["replacement_license_sha256"],
 ]
-print("\t".join(values))
+print("\\n".join(values))
 PY
-)"
-[[ -n "$manifest_values" ]] || {
-  echo "Pinned UserNet dependency manifest produced no validated values" >&2
+mapfile -t fields < "$manifest_values_file"
+[[ ${#fields[@]} -eq 10 ]] || {
+  echo "Pinned UserNet dependency manifest produced an incomplete value set" >&2
   exit 1
 }
-IFS="$repo_root/$patch_rel"
+module="${fields[0]}"
+version="${fields[1]}"
+source_commit="${fields[2]}"
+patch_rel="${fields[3]}"
+patch_sha="${fields[4]}"
+replacement_module="${fields[5]}"
+replacement_version="${fields[6]}"
+replacement_commit="${fields[7]}"
+replacement_license="${fields[8]}"
+replacement_license_sha="${fields[9]}"
+patch_file="$repo_root/$patch_rel"
 actual_patch_sha="$(sha256sum "$patch_file" | awk '{print $1}')"
 [[ "$actual_patch_sha" == "$patch_sha" ]] || {
   echo "Mihomo patch SHA-256 mismatch: expected $patch_sha, got $actual_patch_sha" >&2
