@@ -502,6 +502,11 @@ class ContainersTests(unittest.TestCase):
                 ("server", "dev", 0), ("server", "dev", 65536)):
                 with self.assertRaises(EngineError):
                     RemoteEngine(host, user, port).inventory()
+            for socket_path in ("relative.sock", "/tmp/docker.sock", "/var/run/docker.sock;id",
+                                "/run/user/0/docker.sock", "/run/user/1000/../../docker.sock",
+                                "/run/user/4294967295/docker.sock"):
+                with self.assertRaises(EngineError):
+                    RemoteEngine("server", "dev", 22, socket_path).inventory()
             run.assert_not_called()
 
     def test_remote_ssh_uses_fixed_read_only_command(self):
@@ -517,6 +522,20 @@ class ContainersTests(unittest.TestCase):
             self.assertIn("ForwardAgent=no", args)
             self.assertEqual(args[-6:-1], ["2222", "-l", "dev", "--", "server.example.org"])
             self.assertIn("container ls --all --no-trunc", args[-1])
+            self.assertIn("unix:///var/run/docker.sock", args[-1])
+            self.assertNotIn("DOCKER_HOST", run.call_args.kwargs["env"])
+
+    def test_remote_ssh_supports_rootless_socket_with_fixed_argv(self):
+        from localzet.containers import RemoteEngine
+        from subprocess import CompletedProcess
+        from shlex import split
+        with patch("localzet.containers.subprocess.run", return_value=CompletedProcess([], 0, stdout=json.dumps(ROW), stderr="")) as run:
+            rows = RemoteEngine("server.example.org", "dev", 2222, "/run/user/1000/docker.sock").inventory()
+            self.assertEqual(rows, parse_inventory(json.dumps(ROW)))
+            remote_argv = split(run.call_args.args[0][-1])
+            socket_index = remote_argv.index("--host")
+            self.assertEqual(remote_argv[socket_index + 1], "unix:///run/user/1000/docker.sock")
+            self.assertEqual(remote_argv[-6:], ["container", "ls", "--all", "--no-trunc", "--format", "{{json .}}"])
             self.assertNotIn("DOCKER_HOST", run.call_args.kwargs["env"])
 
     def test_remote_ssh_failure_does_not_expose_diagnostics(self):
@@ -545,12 +564,20 @@ class ContainersTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             store = RemoteStore(Path(directory) / "connections")
             ssh = RemoteEngine("server.example.org", "dev", 2222)
+            rootless = RemoteEngine("server.example.org", "dev", 2222, "/run/user/1000/docker.sock")
             tls = TLSEngine("server.example.org", 2376, "/home/dev/certs")
             store.save("dev", ssh)
             store.save("production", tls)
-            self.assertEqual(store.names(), ("dev", "production"))
+            store.save("rootless", rootless)
+            self.assertEqual(store.names(), ("dev", "production", "rootless"))
             self.assertEqual(store.load("dev"), ssh)
             self.assertEqual(store.load("production"), tls)
+            self.assertEqual(store.load("rootless"), rootless)
+            (store.root / "legacy.json").write_text(json.dumps({
+                "transport": "ssh", "host": "server.example.org", "user": "dev", "port": 22
+            }))
+            (store.root / "legacy.json").chmod(0o600)
+            self.assertEqual(store.load("legacy"), RemoteEngine("server.example.org", "dev"))
             self.assertEqual((store.root / "dev.json").stat().st_mode & 0o777, 0o600)
             with self.assertRaises(EngineError):
                 store.save("dev", tls)

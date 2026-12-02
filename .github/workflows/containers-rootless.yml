@@ -9,6 +9,8 @@ on:
       - 'src/localzet/containers_app.py'
       - 'packaging/containers/**'
       - 'scripts/ci/containers-rootless-gtk.py'
+      - 'scripts/ci/containers-remote-rootless-ssh.sh'
+      - 'scripts/ci/containers-remote-rootless-smoke.py'
       - 'tests/test_rootless_docker.py'
       - 'tests/test_containers_rootless_gtk.py'
       - '.github/workflows/containers-rootless.yml'
@@ -24,7 +26,7 @@ jobs:
       - name: Install signed Ubuntu packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends docker.io docker-compose-v2 rootlesskit uidmap slirp4netns fuse-overlayfs busybox-static python3-gi python3-cairo gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-vte-3.91 gsettings-desktop-schemas dconf-gsettings-backend adwaita-icon-theme dbus-x11 xvfb xauth xdotool imagemagick
+          sudo apt-get install -y --no-install-recommends docker.io docker-compose-v2 rootlesskit uidmap slirp4netns fuse-overlayfs busybox-static openssh-client openssh-server python3-gi python3-cairo gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-vte-3.91 gsettings-desktop-schemas dconf-gsettings-backend adwaita-icon-theme dbus-x11 xvfb xauth xdotool imagemagick
           sudo systemctl disable --now docker.service docker.socket containerd.service
           sudo install -D -m 0644 packaging/containers/localzet-rootless-docker.service /usr/lib/systemd/user/localzet-rootless-docker.service
           sudo install -D -m 0644 packaging/containers/docker-rootless.json /usr/share/localzet/docker-rootless.json
@@ -57,6 +59,8 @@ jobs:
           ! systemctl is-active --quiet docker.socket
           ! systemctl is-active --quiet containerd.service
           echo 'PASS: actual unprivileged rootless engine and container; system daemon inactive'
+      - name: Exercise remote rootless Docker over pinned SSH host key
+        run: bash scripts/ci/containers-remote-rootless-ssh.sh
       - name: Exercise real GTK and rootless Compose Studio lifecycle
         run: |
           set -Eeuo pipefail

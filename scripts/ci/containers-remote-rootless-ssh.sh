@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+user="$(id -un)"
+uid="$(id -u)"
+port="${LOCALZET_REMOTE_TEST_PORT:-2222}"
+runtime="${XDG_RUNTIME_DIR:-/run/user/$uid}"
+socket="$runtime/docker.sock"
+[[ "$uid" -gt 0 && "$port" =~ ^[0-9]+$ && "$port" -ge 1 && "$port" -le 65535 ]]
+[[ -S "$socket" ]] || { echo "Rootless Docker socket is missing: $socket" >&2; exit 2; }
+
+real_home="$HOME"
+client_home="$(mktemp -d)"
+work="$(mktemp -d)"
+ssh_dir="$real_home/.ssh"
+authorized_keys="$ssh_dir/authorized_keys"
+client_line=""
+mkdir -p "$ssh_dir" "$client_home/.ssh"
+chmod 0700 "$ssh_dir" "$client_home/.ssh"
+touch "$authorized_keys"
+chmod 0600 "$authorized_keys"
+
+cleanup() {
+    if [[ -s "$work/sshd.pid" ]]; then
+        sudo kill "$(cat "$work/sshd.pid")" 2>/dev/null || true
+    fi
+    if [[ -n "$client_line" && -f "$authorized_keys" ]]; then
+        grep -Fvx -- "$client_line" "$authorized_keys" > "$work/authorized_keys.cleaned" || true
+        install -m 0600 "$work/authorized_keys.cleaned" "$authorized_keys"
+    fi
+    rm -rf -- "$client_home" "$work"
+}
+trap cleanup EXIT
+
+ssh-keygen -q -t ed25519 -N '' -C "localzet-rootless-ssh-client" -f "$client_home/.ssh/id_ed25519"
+client_line="$(cat "$client_home/.ssh/id_ed25519.pub")"
+printf '%s\n' "$client_line" >> "$authorized_keys"
+ssh-keygen -q -t ed25519 -N '' -C "localzet-rootless-ssh-host" -f "$work/ssh_host_ed25519"
+
+sudo install -d -m 0755 /run/sshd
+cat > "$work/sshd_config" <<EOF
+Port $port
+ListenAddress 127.0.0.1
+AddressFamily inet
+HostKey $work/ssh_host_ed25519
+PidFile $work/sshd.pid
+AuthorizedKeysFile .ssh/authorized_keys
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+AllowUsers $user
+StrictModes yes
+UsePAM yes
+AllowTcpForwarding no
+X11Forwarding no
+PermitTunnel no
+PermitTTY no
+PermitUserEnvironment no
+PrintMotd no
+LogLevel VERBOSE
+EOF
+sudo /usr/sbin/sshd -t -f "$work/sshd_config"
+sudo /usr/sbin/sshd -f "$work/sshd_config"
+
+known_hosts="$client_home/.ssh/known_hosts"
+for attempt in $(seq 1 30); do
+    if ssh-keyscan -T 1 -t ed25519 -p "$port" 127.0.0.1 > "$known_hosts.tmp" 2>/dev/null \
+        && grep -Fq "[127.0.0.1]:$port" "$known_hosts.tmp"; then
+        mv "$known_hosts.tmp" "$known_hosts"
+        break
+    fi
+    sleep 1
+done
+test -s "$known_hosts"
+expected_fingerprint="$(ssh-keygen -lf "$work/ssh_host_ed25519.pub" | awk '{print $2}')"
+actual_fingerprints="$(ssh-keygen -lf "$known_hosts" | awk '{print $2}' | sort -u)"
+[[ "$actual_fingerprints" == "$expected_fingerprint" ]] || {
+    echo "The scanned SSH host key does not match the generated test host key" >&2
+    exit 2
+}
+
+unset SSH_AUTH_SOCK || true
+export HOME="$client_home"
+ssh -F /dev/null -o "UserKnownHostsFile=$known_hosts" -o GlobalKnownHostsFile=/dev/null \
+    -o StrictHostKeyChecking=yes -o BatchMode=yes -o IdentitiesOnly=yes \
+    -i "$client_home/.ssh/id_ed25519" -p "$port" -l "$user" -- 127.0.0.1 /usr/bin/true
+
+export LOCALZET_REMOTE_USER="$user" LOCALZET_REMOTE_PORT="$port"
+PYTHONPATH="$repo/src" python3 "$repo/scripts/ci/containers-remote-rootless-smoke.py"
