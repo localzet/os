@@ -79,12 +79,12 @@ class AppCatalogTests(unittest.TestCase):
             "gpu/dri",
             "ipc",
             "host filesystem даёт доступ",
-            "не считайте редактор изолированным",
+            "редактор не изолирован от документов",
             "download size",
             "installed size",
             "до загрузки",
             "обновления: flathub",
-            "до второго подтверждения",
+            "только после второго подтверждения",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase.casefold(), disclosure)
@@ -94,7 +94,7 @@ class AppCatalogTests(unittest.TestCase):
             c.install_disclosure("vscode")
         disclosure = c.install_disclosure("steam")
         self.assertIn("официальный Flathub", disclosure)
-        self.assertIn("размер загрузки", disclosure)
+        self.assertIn("download size / installed size", disclosure)
 
     def test_native_vendor_apps_are_detected_without_reinstall(self):
         for key, path in (("vscode", "/usr/bin/code"), ("chrome", "/usr/bin/google-chrome-stable"),
