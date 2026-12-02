@@ -30,13 +30,23 @@ tracked_expected = {
 }
 optional_generated = {"?? services/helper/Cargo.lock"}
 allowed = tracked_expected | optional_generated
-
-# Cargo ignores this generated lockfile in the pinned upstream tree. Its absence
-# from git status is therefore normal; validate the file itself independently.
-if set(lines) != tracked_expected and set(lines) != tracked_expected | optional_generated:
-    print("Unexpected UserNet source modifications; expected only the pinned Go manifests and the reviewed Localzet race fixes:", file=sys.stderr)
-    print("\\n".join(lines), file=sys.stderr)
+unexpected = [
+    line for line in lines
+    if line not in allowed and not line.startswith("?? core/third_party/mihomo/")
+]
+missing = tracked_expected - set(lines)
+if unexpected or missing:
+    print("Unexpected UserNet source modifications; only the pinned Go manifests, reviewed Localzet patches, and exact Mihomo source copy are allowed:", file=sys.stderr)
+    print("\\n".join(unexpected + sorted(missing)), file=sys.stderr)
     raise SystemExit(1)
+mihomo = source_dir / "core/third_party/mihomo"
+for relative in (
+    "go.mod", "go.sum", "LICENSE",
+    "transport/openvpn/lzo.go", "transport/openvpn/lzo_compat_test.go",
+):
+    path = mihomo / relative
+    if not path.is_file() or path.stat().st_size == 0:
+        raise SystemExit(f"Patched Mihomo source is missing required file: {path}")
 lockfile = source_dir / "services/helper/Cargo.lock"
 if not lockfile.is_file() or lockfile.stat().st_size == 0:
     raise SystemExit("Generated Rust Cargo.lock is missing or empty")
@@ -69,6 +79,49 @@ git -C "$source_dir" apply --reverse --check "$localzet_patch_file"
 git -C "$source_dir" diff --check
 cp "$localzet_patch_file" "$out_dir/0001-localzet-runtime-race-fixes.patch"
 
+mihomo_dir="$source_dir/core/third_party/mihomo"
+mihomo_source_manifest="$out_dir/mihomo-source-manifest.json"
+mihomo_patch_file="$repo_root/patches/usernet/0002-mihomo-permissive-lzo-decoder.patch"
+test -s "$mihomo_source_manifest" || { echo "Pinned Mihomo source manifest is missing" >&2; exit 1; }
+test -s "$mihomo_patch_file" || { echo "Pinned Mihomo LZO patch is missing" >&2; exit 1; }
+mihomo_patch_sha="$(sha256sum "$mihomo_patch_file" | awk '{print $1}')"
+mihomo_patch_expected_sha="$(python3 - "$repo_root/config/upstream/usernet.json" <<'PY'
+import json, re, sys
+from pathlib import Path
+manifest = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+records = manifest.get("source_build", {}).get("dependency_patches", [])
+if len(records) != 1:
+    raise SystemExit("Expected exactly one pinned Mihomo dependency patch")
+digest = records[0].get("patch_sha256", "")
+if not re.fullmatch(r"[a-f0-9]{64}", digest):
+    raise SystemExit("Mihomo dependency patch SHA-256 is invalid")
+print(digest)
+PY
+)"
+[[ "$mihomo_patch_sha" == "$mihomo_patch_expected_sha" ]] || {
+  echo "Mihomo LZO patch hash mismatch: expected $mihomo_patch_expected_sha, got $mihomo_patch_sha" >&2
+  exit 1
+}
+python3 - "$mihomo_source_manifest" "$mihomo_dir" "$mihomo_patch_sha" <<'PY'
+import json, sys
+from pathlib import Path
+manifest = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+source = Path(sys.argv[2])
+if manifest.get("module") != "github.com/metacubex/mihomo" or manifest.get("version") != "v1.19.33":
+    raise SystemExit("Unexpected patched Mihomo source module/version")
+if manifest.get("source_commit") != "3f27ef39f8c96bbfbc8b0b9bb10f5c9ef60149d8":
+    raise SystemExit("Unexpected pinned Mihomo source commit")
+if manifest.get("patch_sha256") != sys.argv[3]:
+    raise SystemExit("Patched Mihomo source manifest has a different patch SHA-256")
+if manifest.get("replacement_module") != "github.com/go-compressions/lzo" or manifest.get("replacement_version") != "v0.4.1":
+    raise SystemExit("Unexpected permissive LZO replacement module/version")
+if "github.com/rasky/go-lzo" in (source / "go.mod").read_text(encoding="utf-8"):
+    raise SystemExit("GPL-2.0-only go-lzo remains in the local Mihomo module")
+PY
+cp "$mihomo_source_manifest" "$out_dir/mihomo-source-manifest.json"
+cp "$mihomo_dir/go.mod" "$out_dir/mihomo-go.mod"
+cp "$mihomo_dir/go.sum" "$out_dir/mihomo-go.sum"
+
 export TZ=UTC
 export LC_ALL=C.UTF-8
 export SOURCE_DATE_EPOCH="$(git -C "$source_dir" show -s --format=%ct HEAD)"
@@ -81,25 +134,43 @@ test -s pubspec.yaml
 test -s pubspec.lock
 test -s core/go.mod
 test -s core/go.sum
+test -s core/third_party/mihomo/go.mod
+test -s core/third_party/mihomo/go.sum
 test -s services/helper/Cargo.toml
+[[ "$(awk '$1 == "go" { print $2 }' core/go.mod)" == "1.27.1" ]] || {
+  echo "Expected Go 1.27.1 after the permissive decoder replacement" >&2; exit 1;
+}
 [[ "$(awk '$1 == "toolchain" { print $2 }' core/go.mod)" == "go1.27.4" ]] || {
   echo "Expected the patched Go 1.27.4 toolchain directive" >&2; exit 1;
 }
 awk '$1 == "github.com/gobwas/ws" && $2 == "v1.5.0" { ok=1 } END { exit !ok }' core/go.mod || {
   echo "Expected github.com/gobwas/ws v1.5.0 (GO-2026-6940)" >&2; exit 1;
 }
+awk '$1 == "replace" && $2 == "github.com/metacubex/mihomo" && $3 == "=>" && $4 == "./third_party/mihomo" { ok=1 } END { exit !ok }' core/go.mod || {
+  echo "Expected the pinned local Mihomo source replacement" >&2; exit 1;
+}
+if grep -Fq 'github.com/rasky/go-lzo' core/go.mod core/go.sum core/third_party/mihomo/go.mod core/third_party/mihomo/go.sum; then
+  echo "GPL-2.0-only go-lzo remains in the UserNet/Mihomo Go manifests" >&2; exit 1;
+fi
+grep -Fq 'github.com/go-compressions/lzo v0.4.1' core/go.mod
+grep -Fq 'github.com/go-compressions/lzo v0.4.1' core/third_party/mihomo/go.mod
 if awk '$1 == "github.com/gobwas/ws" && $2 == "v1.4.0" { found=1 } END { exit !found }' core/go.mod; then
   echo "Vulnerable github.com/gobwas/ws v1.4.0 remains in go.mod" >&2; exit 1;
 fi
 (cd core && go mod verify)
+(cd core/third_party/mihomo && go test ./transport/openvpn)
 
 go_mod_sha="$(sha256sum core/go.mod | awk '{print $1}')"
 go_sum_sha="$(sha256sum core/go.sum | awk '{print $1}')"
+mihomo_go_mod_sha="$(sha256sum core/third_party/mihomo/go.mod | awk '{print $1}')"
+mihomo_go_sum_sha="$(sha256sum core/third_party/mihomo/go.sum | awk '{print $1}')"
 git -C "$source_dir" diff -- core/go.mod core/go.sum lib/common/file.dart test/common/file_test.dart lib/providers/actions/clash_providers.dart > "$out_dir/source-patches.patch"
 test -s "$out_dir/source-patches.patch"
 source_patch_sha="$(sha256sum "$out_dir/source-patches.patch" | awk '{print $1}')"
 cp core/go.mod "$out_dir/core-go.mod"
 cp core/go.sum "$out_dir/core-go.sum"
+cp core/third_party/mihomo/go.mod "$out_dir/mihomo-go.mod"
+cp core/third_party/mihomo/go.sum "$out_dir/mihomo-go.sum"
 
 # The pinned upstream tag has no Cargo.lock. Generate it once, use it for the
 # build, and ship that exact lockfile with the corresponding source bundle.
@@ -185,13 +256,19 @@ test -x "$core_binary" || {
 }
 go version -m "$core_binary" > "$out_dir/FlClashCore-buildinfo.txt"
 go_lzo_module="github.com/rasky/go-lzo"
-go_lzo_version="v0.0.0-20200203143853-96a758eda86e"
+go_lzo_replacement_module="github.com/go-compressions/lzo"
+go_lzo_replacement_version="v0.4.1"
+if grep -Fq "$go_lzo_module" "$out_dir/FlClashCore-buildinfo.txt"; then
+  echo "GPL-2.0-only go-lzo remains linked into FlClashCore" >&2
+  cat "$out_dir/FlClashCore-buildinfo.txt" >&2
+  exit 1
+fi
 # `go version -m` emits tab-separated columns, not space-separated text.
-# Parse the module and version fields so the check works across Go toolchains.
-awk -v module="$go_lzo_module" -v version="$go_lzo_version" \
+# Require the exact permissive decoder module/version in the actual binary.
+awk -v module="$go_lzo_replacement_module" -v version="$go_lzo_replacement_version" \
   '$1 == "dep" && $2 == module && $3 == version { found=1 } END { exit !found }' \
   "$out_dir/FlClashCore-buildinfo.txt" || {
-  echo "Expected GPL-2.0-only go-lzo dependency is not present in FlClashCore build info; review the license manifest" >&2
+  echo "The BSD-3-Clause LZO replacement is not present in FlClashCore build info" >&2
   cat "$out_dir/FlClashCore-buildinfo.txt" >&2
   exit 1
 }
@@ -209,8 +286,12 @@ cp "$out_dir/cargo-metadata.json" "$doc_dir/third-party/cargo-metadata.json"
 cp "$out_dir/flutter-deps.json" "$doc_dir/third-party/flutter-deps.json"
 cp "$out_dir/core-go.mod" "$doc_dir/third-party/core-go.mod"
 cp "$out_dir/core-go.sum" "$doc_dir/third-party/core-go.sum"
+cp "$out_dir/mihomo-go.mod" "$doc_dir/third-party/mihomo-go.mod"
+cp "$out_dir/mihomo-go.sum" "$doc_dir/third-party/mihomo-go.sum"
+cp "$out_dir/mihomo-source-manifest.json" "$doc_dir/third-party/mihomo-source-manifest.json"
 cp "$out_dir/source-patches.patch" "$doc_dir/third-party/source-patches.patch"
 cp "$localzet_patch_file" "$doc_dir/third-party/0001-localzet-runtime-race-fixes.patch"
+cp "$mihomo_patch_file" "$doc_dir/third-party/0002-mihomo-permissive-lzo-decoder.patch"
 cp -a "$out_dir/licenses/go/." "$doc_dir/third-party/go/"
 cp -a "$out_dir/licenses/rust/." "$doc_dir/third-party/rust/"
 
@@ -263,10 +344,10 @@ cargo_lock_sha_after="$(sha256sum "$source_dir/services/helper/Cargo.lock" | awk
 }
 
 flutter_license_review_sha="$(sha256sum "$out_dir/flutter-license-review.json" | awk '{print $1}')"
-python3 - "$doc_dir/source-build.json" "$source_dir" "$USERNET_SOURCE_COMMIT" "$USERNET_DEB_VERSION" "$cargo_lock_sha_after" "$USERNET_UPSTREAM_DEB_VERSION" "$go_mod_sha" "$go_sum_sha" "$source_patch_sha" "$flutter_license_review_sha" "$localzet_patch_sha" <<'PY'
+python3 - "$doc_dir/source-build.json" "$source_dir" "$USERNET_SOURCE_COMMIT" "$USERNET_DEB_VERSION" "$cargo_lock_sha_after" "$USERNET_UPSTREAM_DEB_VERSION" "$go_mod_sha" "$go_sum_sha" "$source_patch_sha" "$flutter_license_review_sha" "$localzet_patch_sha" "$mihomo_go_mod_sha" "$mihomo_go_sum_sha" "$mihomo_source_manifest" <<'PY'
 import hashlib, json, subprocess, sys
 from pathlib import Path
-target, source, commit, version, cargo_sha, upstream_version, go_mod_sha, go_sum_sha, patch_sha, flutter_license_review_sha, localzet_patch_sha = sys.argv[1:]
+target, source, commit, version, cargo_sha, upstream_version, go_mod_sha, go_sum_sha, patch_sha, flutter_license_review_sha, localzet_patch_sha, mihomo_go_mod_sha, mihomo_go_sum_sha, mihomo_manifest_path = sys.argv[1:]
 def sha(path):
     h=hashlib.sha256()
     with open(path,'rb') as f:
@@ -275,6 +356,7 @@ def sha(path):
     return h.hexdigest()
 def run(*args):
     return subprocess.check_output(args, text=True).strip()
+mihomo_manifest = json.loads(Path(mihomo_manifest_path).read_text(encoding="utf-8"))
 data = {
   "repository": "https://github.com/localzet/UserNet",
   "source_commit": commit,
@@ -293,9 +375,12 @@ data = {
       "purpose": "Make cache deletion idempotent and discard a remote rule-set download when its source URL changes while the download is in flight; includes upstream regression coverage."
     }
   ],
+  "dependency_patches": [mihomo_manifest],
   "patched_manifests": {
     "core/go.mod_sha256": go_mod_sha,
     "core/go.sum_sha256": go_sum_sha,
+    "core/third_party/mihomo/go.mod_sha256": mihomo_go_mod_sha,
+    "core/third_party/mihomo/go.sum_sha256": mihomo_go_sum_sha,
     "source-patches.patch_sha256": patch_sha
   },
   "flutter_license_review_sha256": flutter_license_review_sha,
@@ -310,13 +395,15 @@ data = {
     "pubspec.lock_sha256": sha(str(Path(source)/"pubspec.lock")),
     "core/go.mod_sha256": go_mod_sha,
     "core/go.sum_sha256": go_sum_sha,
+    "core/third_party/mihomo/go.mod_sha256": mihomo_go_mod_sha,
+    "core/third_party/mihomo/go.sum_sha256": mihomo_go_sum_sha,
     "services/helper/Cargo.lock_sha256": cargo_sha,
     "source-patches.patch_sha256": patch_sha,
     "localzet-patch.sha256": localzet_patch_sha
   },
   "go_licenses": "github.com/google/go-licenses@v1.6.0",
-  "license_review": "blocked-license-compatibility",
-  "redistribution": "not-approved-license-incompatibility",
+  "license_review": "pending-manual-license-review",
+  "redistribution": "not-approved-manual-license-review",
   "linked_go_module_evidence": "FlClashCore-buildinfo.txt"
 }
 Path(target).write_text(json.dumps(data,indent=2)+"\n",encoding="utf-8")
@@ -364,6 +451,8 @@ git -C "$source_dir" archive --format=tar HEAD | tar -xf - -C "$stage"
 # the exact security-patched manifests used by the tested binary.
 cp "$source_dir/core/go.mod" "$stage/core/go.mod"
 cp "$source_dir/core/go.sum" "$stage/core/go.sum"
+mkdir -p "$stage/core/third_party"
+cp -a "$source_dir/core/third_party/mihomo" "$stage/core/third_party/mihomo"
 mkdir -p "$stage/services/helper"
 cp "$source_dir/services/helper/Cargo.lock" "$stage/services/helper/Cargo.lock"
 mkdir -p "$stage/lib/common" "$stage/test/common"
@@ -372,8 +461,14 @@ cp "$source_dir/test/common/file_test.dart" "$stage/test/common/file_test.dart"
 mkdir -p "$stage/localzet-os-build"
 cp "$repo_root/scripts/ci/build-usernet-source-package.sh" "$stage/localzet-os-build/"
 cp "$repo_root/scripts/ci/audit-usernet-licenses.py" "$stage/localzet-os-build/"
+cp "$repo_root/scripts/ci/prepare-usernet-mihomo-lzo.sh" "$stage/localzet-os-build/"
 mkdir -p "$stage/localzet-os-build/patches/usernet"
 cp "$localzet_patch_file" "$stage/localzet-os-build/patches/usernet/"
+cp "$mihomo_patch_file" "$stage/localzet-os-build/patches/usernet/"
+cp "$out_dir/mihomo-source-manifest.json" "$stage/localzet-os-build/"
+cp "$out_dir/mihomo-go.mod" "$stage/localzet-os-build/"
+cp "$out_dir/mihomo-go.sum" "$stage/localzet-os-build/"
+cp "$out_dir/mihomo-LICENSE" "$stage/localzet-os-build/"
 cp "$repo_root/scripts/ci/flutter-license-report.py" "$stage/localzet-os-build/"
 cp "$out_dir/source-patches.patch" "$stage/localzet-os-build/"
 cp "$doc_dir/source-build.json" "$stage/localzet-os-build/"
@@ -413,11 +508,11 @@ cat > "$out_dir/usernet-build-manifest.json" <<EOF
   "source_bundle": "UserNet-source-$USERNET_SOURCE_COMMIT.tar.zst",
   "source_bundle_sha256": "$source_sha",
   "cargo_lock_sha256": "$cargo_lock_sha_after",
-  "redistribution_status": "blocked-license-compatibility"
+  "redistribution_status": "not-approved-manual-license-review"
 }
 EOF
 (
   cd "$out_dir"
-  sha256sum UserNet-linux-amd64.deb "UserNet-source-$USERNET_SOURCE_COMMIT.tar.zst" usernet-build-manifest.json source-patches.patch 0001-localzet-runtime-race-fixes.patch > SHA256SUMS
+  sha256sum UserNet-linux-amd64.deb "UserNet-source-$USERNET_SOURCE_COMMIT.tar.zst" usernet-build-manifest.json source-patches.patch 0001-localzet-runtime-race-fixes.patch 0002-mihomo-permissive-lzo-decoder.patch mihomo-source-manifest.json mihomo-go.mod mihomo-go.sum mihomo-LICENSE > SHA256SUMS
 )
 echo "UserNet source package built and audited: $out_dir/UserNet-linux-amd64.deb"
