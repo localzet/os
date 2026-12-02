@@ -127,6 +127,8 @@ class AssetsTests(unittest.TestCase):
         self.assertIn("update-alternatives", builder)
         self.assertIn('"/usr/bin/dpkg-query", "-S"', builder)
         self.assertIn("Upstream copyright:", builder)
+        self.assertIn('f"Upstream package: {owner}\\n"', builder)
+        self.assertNotIn('f"Upstream package: {owner}\\\\n"', builder)
         self.assertIn("interest-noawait /usr/share/gnome-shell", package)
         self.assertIn("GDM theme resource is generated at install time", package)
         self.assertIn('    triggered)', package)
