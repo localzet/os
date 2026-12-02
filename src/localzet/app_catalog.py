@@ -54,7 +54,7 @@ APPS = {
         native="/usr/bin/onlyoffice-desktopeditors",
         flatpak_id="org.onlyoffice.desktopeditors",
         website="https://www.onlyoffice.com/download-desktop",
-        license="AGPL-3.0",
+        license="AGPL-3.0-only",
         permissions=("host filesystem", "network", "X11/Wayland display", "PulseAudio audio", "GPU/DRI", "IPC"),
     ),
     "microsoft365": App("Microsoft 365", "Офис", "Веб-версия; настольная версия требует лицензии и Windows", "com.localzet.Microsoft365Web", website="https://www.microsoft365.com/"),
