@@ -107,7 +107,7 @@ def install_disclosure(key: str) -> str:
         "Продолжение откроет Flatpak: отдельно проверьте источник, разрешения и размер. "
         "До второго подтверждения загрузка не начнётся.",
     ))
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def flatpak_installed() -> frozenset[str]:
