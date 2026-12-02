@@ -95,12 +95,12 @@ jobs:
         with:
           name: control-center-build-evidence
           path: out/control-center/
-      - name: Assemble Complete candidate with consent-based upstream offers
+      - name: Prepare Complete rootfs and capture signed Ubuntu indexes
         id: assemble
         run: |
           sudo apt-get update
-          # OCR validates actual installed Nautilus/Containers drawables; it is host-only evidence tooling.
-          sudo apt-get install -y curl mmdebstrap ubuntu-keyring squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools gdisk dosfstools e2fsprogs qemu-system-x86 ovmf acl gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 wixl python3-pil tesseract-ocr
+          # OCR validates actual installed Nautilus/Containers drawables; this is host-only evidence tooling.
+          sudo apt-get install -y curl mmdebstrap ubuntu-keyring gpgv squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools gdisk dosfstools e2fsprogs qemu-system-x86 ovmf acl gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 wixl python3-pil tesseract-ocr
           if test -c /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
           mkdir -p dist
           preload=()
@@ -108,12 +108,13 @@ jobs:
             preload=(LOCALZET_EXPERIMENTAL_TELEGRAM=1)
           fi
           sudo env "${preload[@]}" LOCALZET_DISPOSABLE_VM=1 LOCALZET_INSTALLER=1 LOCALZET_CI_GUI_TEST=1 LOCALZET_WINDOWS=1 LOCALZET_ARCHIVE_PROFILE=complete LOCALZET_EXPERIMENTAL_CONTAINERS=1 LOCALZET_NAUTILUS_BUNDLE="$PWD/out/nautilus" LOCALZET_CONTROL_CENTER_BUNDLE="$PWD/out/control-center" LOCALZET_EXPERIMENTAL_HARDWARE_AUTO=1 bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/candidate-root"
-          sudo env LOCALZET_INSTALLER=1 bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/candidate-root" "$PWD/dist/localzet-aurora-complete-rc.iso"
-          (cd dist && sha256sum -c localzet-aurora-complete-rc.iso.sha256)
-      - name: Collect exact-image binary and source package inventory
+          # Re-fetch the exact official Ubuntu indexes into the disposable rootfs after mmdebstrap cleanup.
+          # APT verifies each InRelease against the installed Ubuntu archive keyring; no insecure flags or extra sources.
+          sudo chroot "$RUNNER_TEMP/candidate-root" apt-get -o Acquire::Retries=8 -o Acquire::Languages=none -o Acquire::http::Pipeline-Depth=0 -o Acquire::https::Pipeline-Depth=0 update
+          sudo dpkg-query --admindir="$RUNNER_TEMP/candidate-root/var/lib/dpkg" -W -f='${Package} ${Version}\n' > dist/filesystem.manifest
+      - name: Collect exact-rootfs binary and source package inventory
         id: inventory
         run: |
-          xorriso -osirrox on -indev dist/localzet-aurora-complete-rc.iso -extract /casper/filesystem.manifest dist/filesystem.manifest
           sudo python3 scripts/collect-release-inventory.py "$RUNNER_TEMP/candidate-root" --iso-manifest dist/filesystem.manifest > dist/package-inventory.json
       - name: Build machine-assisted DEP-5 license map (never an approval)
         id: license-analysis
@@ -122,6 +123,7 @@ jobs:
           python3 scripts/review-deb-copyrights.py "$RUNNER_TEMP/candidate-root" \
             --inventory dist/package-inventory.json --output dist/license-analysis.json
       - name: Export a reproducible package redistribution review packet
+        id: review-packet
         if: ${{ !cancelled() && steps.inventory.outcome == 'success' && steps['license-analysis'].outcome == 'success' }}
         run: |
           python3 scripts/ci/export-redistribution-review.py \
@@ -130,13 +132,47 @@ jobs:
             --license-analysis dist/license-analysis.json \
             --output dist/redistribution-review-packet.zip \
             --summary dist/redistribution-review-summary.json
+      - name: Require complete signed Ubuntu archive evidence
+        id: archive-evidence
+        if: ${{ !cancelled() && steps['review-packet'].outcome == 'success' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("dist/redistribution-review-summary.json").read_text(encoding="utf-8"))
+          if report.get("archive_evidence_status") != "verified-signatures-present":
+              raise SystemExit(f"Ubuntu archive evidence is incomplete: {report.get('archive_evidence_status')}")
+          if type(report.get("valid_inrelease_signatures")) is not int or report["valid_inrelease_signatures"] < 1:
+              raise SystemExit("No verified Ubuntu InRelease signature was recorded")
+          if report.get("package_index_evidence_complete") is not True:
+              raise SystemExit("The signed Ubuntu package index inventory is incomplete")
+          PY
+      - name: Remove build-time APT metadata from the installed image
+        if: ${{ !cancelled() && steps['archive-evidence'].outcome == 'success' }}
+        run: |
+          root="$RUNNER_TEMP/candidate-root"
+          sudo find "$root/var/lib/apt/lists" -maxdepth 1 -type f -delete
+          if [[ -d "$root/var/lib/apt/lists/partial" ]]; then
+            sudo find "$root/var/lib/apt/lists/partial" -mindepth 1 -delete
+          fi
+          sudo rm -f "$root/var/cache/apt/pkgcache.bin" "$root/var/cache/apt/srcpkgcache.bin"
+          sudo find "$root/var/cache/apt/archives" -maxdepth 1 -type f -name '*.deb' -delete
+      - name: Assemble exact candidate ISO after evidence capture
+        id: iso
+        if: ${{ !cancelled() && steps['archive-evidence'].outcome == 'success' }}
+        run: |
+          sudo env LOCALZET_INSTALLER=1 bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/candidate-root" "$PWD/dist/localzet-aurora-complete-rc.iso"
+          xorriso -osirrox on -indev dist/localzet-aurora-complete-rc.iso -extract /casper/filesystem.manifest dist/iso-filesystem.manifest
+          cmp dist/filesystem.manifest dist/iso-filesystem.manifest
+          (cd dist && sha256sum -c localzet-aurora-complete-rc.iso.sha256)
       - name: Boot the exact candidate in BIOS
+        if: ${{ !cancelled() && steps.iso.outcome == 'success' }}
         run: python3 scripts/qemu-iso-smoke.py dist/localzet-aurora-complete-rc.iso --firmware bios --timeout 480 --marker LOCALZET_LIVE_READY --log dist/bios.log --grub-screenshot dist/grub-bios.ppm --grub-capture-delay 1.0 --plymouth-screenshot dist/plymouth-bios.ppm
       - name: Boot the exact candidate in UEFI (TCG)
-        if: ${{ !cancelled() && steps.assemble.outcome == 'success' && steps.inventory.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.iso.outcome == 'success' && steps.inventory.outcome == 'success' }}
         run: python3 scripts/qemu-iso-smoke.py dist/localzet-aurora-complete-rc.iso --firmware uefi --accel tcg --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd --timeout 600 --marker LOCALZET_LIVE_READY --log dist/uefi.log --grub-screenshot dist/grub-uefi.ppm --grub-capture-delay 2.0 --plymouth-screenshot dist/plymouth-uefi.ppm
       - name: Verify foreign-disk refusal, then install from USB and validate desktop
-        if: ${{ !cancelled() && steps.assemble.outcome == 'success' && steps.inventory.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.iso.outcome == 'success' && steps.inventory.outcome == 'success' }}
         run: |
           printf 'int main(void) { return 42; }\n' > "$RUNNER_TEMP/smoke.c"
           x86_64-w64-mingw32-gcc "$RUNNER_TEMP/smoke.c" -o "$RUNNER_TEMP/smoke.exe"
@@ -169,6 +205,7 @@ jobs:
             dist/plymouth-bios.ppm
             dist/plymouth-uefi.ppm
             dist/filesystem.manifest
+            dist/iso-filesystem.manifest
             dist/package-inventory.json
             dist/license-analysis.json
           if-no-files-found: warn

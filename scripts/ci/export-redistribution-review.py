@@ -14,7 +14,7 @@ import zipfile
 
 
 MAX_NOTICE = 16 * 1024 * 1024
-MAX_EVIDENCE_FILE = 32 * 1024 * 1024
+MAX_EVIDENCE_FILE = 256 * 1024 * 1024
 
 
 def digest(data: bytes) -> str:
@@ -108,7 +108,7 @@ def archive_evidence(root: Path) -> tuple[dict, dict[str, bytes]]:
                     data = read_root_file(root, candidate.relative_to(root).as_posix(), MAX_EVIDENCE_FILE)
                     index_records.append({
                         "path": candidate.relative_to(root).as_posix(),
-                        "size": len(data), "sha256": digest(data),
+                        "size": len(data), "sha256": digest(data), "status": "captured",
                     })
                 except (OSError, ValueError):
                     index_records.append({"path": candidate.relative_to(root).as_posix(), "status": "unavailable"})
@@ -149,7 +149,10 @@ def archive_evidence(root: Path) -> tuple[dict, dict[str, bytes]]:
             })
 
     valid_signatures = sum(row.get("signature_status") == "valid" for row in inrelease_records)
-    if not inrelease_records:
+    index_evidence_complete = bool(index_records) and all(
+        row.get("status") == "captured" for row in index_records
+    )
+    if not inrelease_records or not index_evidence_complete:
         evidence_status = "signature-evidence-incomplete"
     elif valid_signatures == len(inrelease_records):
         evidence_status = "verified-signatures-present"
@@ -162,6 +165,7 @@ def archive_evidence(root: Path) -> tuple[dict, dict[str, bytes]]:
         "apt_source_files": source_records,
         "inrelease": inrelease_records,
         "package_indexes": index_records,
+        "package_index_evidence_complete": index_evidence_complete,
         "valid_inrelease_signatures": valid_signatures,
         "package_deb_payload_hashes_verified": False,
         "package_to_signed_index_mapping_verified": False,
@@ -362,6 +366,7 @@ def build_packet(rootfs: Path, inventory_path: Path, analysis_path: Path,
         "source_inventory_sha256": digest(canonical_inventory),
         "archive_evidence_status": archive_report["status"],
         "valid_inrelease_signatures": archive_report["valid_inrelease_signatures"],
+        "package_index_evidence_complete": archive_report["package_index_evidence_complete"],
         "package_deb_payload_hashes_verified": False,
         "package_to_signed_index_mapping_verified": False,
     }
