@@ -218,6 +218,9 @@ def main() -> int:
                 f"Установить {app.name}?",
                 app_catalog.install_disclosure(key),
             )
+            # Keep the complete permission and update disclosure visible without
+            # forcing a tall, narrow modal that clips its final paragraphs.
+            dialog.set_content_width(520)
             dialog.add_response("cancel", "Отмена")
             dialog.add_response("install", "Продолжить")
             dialog.set_response_appearance("install", Adw.ResponseAppearance.SUGGESTED)
