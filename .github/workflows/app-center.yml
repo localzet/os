@@ -1,5 +1,7 @@
 name: Applications and gaming foundation
 on:
+  push:
+    branches: [integration/aurora-professional-candidate]
   pull_request:
     paths:
       - 'src/localzet/app_*.py'
@@ -72,6 +74,18 @@ jobs:
             xdotool type ONLYOFFICE
             sleep 1
             import -window "$window" out/app-center/office.png
+            # Open the actual install action. The consent dialog must disclose
+            # broad host access before Ptyxis/Flatpak is launched.
+            xdotool mousemove --window "$window" 850 185 click 1
+            sleep 1
+            import -window root out/app-center/office-consent.png
+            xdotool key Escape
+            sleep 1
+            if pgrep -x ptyxis >/dev/null; then
+              echo "Cancel unexpectedly launched the Flatpak installer" >&2
+              exit 1
+            fi
+            xdotool key ctrl+f
             xdotool key ctrl+a
             xdotool type Steam
             sleep 1
@@ -111,7 +125,15 @@ jobs:
               check=True, capture_output=True, text=True, timeout=30,
           ).stdout.casefold()
           assert "onlyoffice" in office_ocr, office_ocr
-          print("PASS: App Center search exposes the ONLYOFFICE offer")
+          consent_ocr = subprocess.run(
+              ["tesseract", "out/app-center/office-consent.png", "stdout", "-l", "eng", "--psm", "6"],
+              check=True, capture_output=True, text=True, timeout=30,
+          ).stdout.casefold()
+          required_consent = ("flathub", "agpl-3.0", "host filesystem", "network",
+                              "download size", "installed size")
+          missing_consent = [token for token in required_consent if token not in consent_ocr]
+          assert not missing_consent, (missing_consent, consent_ocr)
+          print("PASS: ONLYOFFICE install consent discloses Flathub, AGPL-3.0, host/network access and size")
           for path in Path('out/app-center').glob('*.png'):
               with Image.open(path) as image:
                   assert image.width >= 500 and image.height >= 400, image.size
