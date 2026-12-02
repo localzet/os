@@ -41,8 +41,8 @@ class LockAppearanceTests(unittest.TestCase):
         self.assertIn("assert_gsettings user org.gnome.desktop.screensaver picture-uri", rootfs)
         self.assertIn("assert_gsettings gdm org.gnome.desktop.screensaver picture-uri", rootfs)
         self.assertGreaterEqual(rootfs.count(f"picture-uri='{wallpaper}'"), 4)
-        self.assertIn("DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get org.gnome.desktop.background picture-uri", rootfs)
-        self.assertIn("DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get org.gnome.desktop.screensaver picture-uri", rootfs)
+        self.assertIn("assert_gsettings gdm org.gnome.desktop.background picture-uri", rootfs)
+        self.assertIn("assert_gsettings gdm org.gnome.desktop.screensaver picture-uri", rootfs)
 
     def test_packaged_and_enabled(self):
         for path in ("scripts/build-desktop-deb.sh", "packaging/live/customize-rootfs.sh"):
