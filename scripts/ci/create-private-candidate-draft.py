@@ -366,6 +366,7 @@ def prepare_candidate(
     }
     plan_path = output_dir / "private-candidate-release-plan.json"
     plan_path.write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    assets.append(plan_path)
     return {"plan": plan, "tag": tag, "title": title, "assets": assets, "notes": notes}
 
 
