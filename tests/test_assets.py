@@ -146,7 +146,7 @@ class AssetsTests(unittest.TestCase):
         self.assertIn("assert_gsettings gdm com.ubuntu.login-screen background-size", rootfs)
         self.assertIn('if ! dconf_update_output="$(chroot "$root" dconf update 2>&1)"; then', rootfs)
         self.assertIn("FAIL: dconf update failed for the GDM/user system databases", rootfs)
-        self.assertIn('test -s "$root/etc/dconf/db/localzet-gdm"', rootfs)
+        self.assertIn('[[ ! -s "$root/etc/dconf/db/localzet-gdm" ]]', rootfs)
         self.assertIn("PASS: GDM resource has a Localzet-owned lock-screen override", rootfs)
         self.assertIn("ImageFilter.FIND_EDGES", smoke)
         self.assertIn("photographic_regions", smoke)
