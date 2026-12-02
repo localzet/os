@@ -49,7 +49,7 @@ APPS = {
     "edge": App("Microsoft Edge", "Разработка и браузеры", "Официальный пакет Microsoft", "localzet-catalog-edge", native="/usr/bin/microsoft-edge-stable", website="https://www.microsoft.com/edge"),
     "office": App(
         "ONLYOFFICE", "Офис",
-        "Flathub · AGPL-3.0 · host filesystem, network, display, audio and GPU access",
+        "Flathub · AGPL-3.0-only · host filesystem, network, display, audio and GPU access",
         "localzet-catalog-office",
         native="/usr/bin/onlyoffice-desktopeditors",
         flatpak_id="org.onlyoffice.desktopeditors",
