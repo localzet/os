@@ -107,6 +107,7 @@ class CandidateScriptTests(unittest.TestCase):
         self.assertIn(capture, installed)
         self.assertLess(installed.index(capture), installed.index('installed.key("ret")'))
         self.assertIn("gdm_screen.read_bytes() == desktop_screen.read_bytes()", installed)
+        self.assertLess(installed.index('installed.key("esc")'), installed.index('installed.capture("desktop-before-console")'))
 
     def test_installed_control_center_about_and_appearance_are_captured(self):
         script = module.installed_script("complete", True, True, True, True, branded_control_center=True)
