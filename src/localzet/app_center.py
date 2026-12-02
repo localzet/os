@@ -220,6 +220,7 @@ def main() -> int:
             )
             # Keep the complete permission and update disclosure visible without
             # forcing a tall, narrow modal that clips its final paragraphs.
+            dialog.set_follows_content_size(False)
             dialog.set_content_width(520)
             dialog.add_response("cancel", "Отмена")
             dialog.add_response("install", "Продолжить")
