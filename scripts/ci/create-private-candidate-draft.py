@@ -365,7 +365,7 @@ def prepare_candidate(
         "notice": notice.name,
     }
     plan_path = output_dir / "private-candidate-release-plan.json"
-    plan_path.write_text(json.dumps(plan, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
+    plan_path.write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return {"plan": plan, "tag": tag, "title": title, "assets": assets, "notes": notes}
 
 
@@ -407,16 +407,16 @@ def main_from_args(argv: list[str] | None = None) -> int:
         output = os.environ.get("GITHUB_OUTPUT")
         if output:
             with open(output, "a", encoding="utf-8") as stream:
-                stream.write(f"draft_url={url}\\n")
-                stream.write(f"draft_tag={prepared['tag']}\\n")
-                stream.write(f"iso_sha256={prepared['plan']['iso_sha256']}\\n")
+                stream.write(f"draft_url={url}\n")
+                stream.write(f"draft_tag={prepared['tag']}\n")
+                stream.write(f"iso_sha256={prepared['plan']['iso_sha256']}\n")
         summary = os.environ.get("GITHUB_STEP_SUMMARY")
         if summary:
             with open(summary, "a", encoding="utf-8") as stream:
-                stream.write("## Private engineering draft created\\n\\n")
-                stream.write(f"[Open the unpublished draft release]({url})\\n\\n")
-                stream.write(f"ISO SHA-256: `{prepared['plan']['iso_sha256']}`\\n\\n")
-                stream.write("The draft is not a public release. Do not publish or redistribute it.\\n")
+                stream.write("## Private engineering draft created\n\n")
+                stream.write(f"[Open the unpublished draft release]({url})\n\n")
+                stream.write(f"ISO SHA-256: `{prepared['plan']['iso_sha256']}`\n\n")
+                stream.write("The draft is not a public release. Do not publish or redistribute it.\n")
         print(f"PRIVATE_DRAFT_URL={url}")
         print(f"ISO_SHA256={prepared['plan']['iso_sha256']}")
         return 0
