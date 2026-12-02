@@ -121,6 +121,26 @@ class RedistributionReviewPacketTests(unittest.TestCase):
             output or self.output, summary or self.summary,
         )
 
+    def test_signed_inrelease_without_package_indexes_is_incomplete(self):
+        source = self.root / "etc/apt/sources.list.d/ubuntu.sources"
+        source.parent.mkdir(parents=True)
+        source.write_text("Types: deb\\nURIs: https://archive.ubuntu.com/ubuntu\\nSuites: resolute\\nComponents: main universe\\n")
+        keyring = self.root / "usr/share/keyrings/ubuntu-archive-keyring.gpg"
+        keyring.parent.mkdir(parents=True)
+        keyring.write_bytes(b"test keyring")
+        release_dir = self.root / "var/lib/apt/lists"
+        release_dir.mkdir(parents=True)
+        (release_dir / "archive_ubuntu_dists_resolute_InRelease").write_bytes(b"signed metadata")
+        fake = subprocess.CompletedProcess(
+            ["gpgv"], 0, "[GNUPG:] VALIDSIG AABBCCDDEEFF00112233445566778899AABBCCDD\\n", ""
+        )
+        with patch.object(module, "shutil_which", return_value="/usr/bin/gpgv"), \\
+             patch.object(module.subprocess, "run", return_value=fake):
+            report, _ = module.archive_evidence(self.root)
+        self.assertEqual(report["valid_inrelease_signatures"], 1)
+        self.assertFalse(report["package_index_evidence_complete"])
+        self.assertEqual(report["status"], "signature-evidence-incomplete")
+
     def test_packet_is_deterministic_and_never_approves(self):
         first = self.build()
         second_path = self.base / "review-second.zip"
@@ -189,6 +209,8 @@ class RedistributionReviewPacketTests(unittest.TestCase):
         release_dir = self.root / "var/lib/apt/lists"
         release_dir.mkdir(parents=True)
         (release_dir / "archive_ubuntu_dists_resolute_InRelease").write_bytes(b"signed metadata")
+        package_index = release_dir / "archive_ubuntu_dists_resolute_main_binary-amd64_Packages.lz4"
+        package_index.write_bytes(b"fixture package index")
         fake = subprocess.CompletedProcess(
             ["gpgv"], 0, "[GNUPG:] VALIDSIG AABBCCDDEEFF00112233445566778899AABBCCDD\n", ""
         )
@@ -197,6 +219,9 @@ class RedistributionReviewPacketTests(unittest.TestCase):
             report, files = module.archive_evidence(self.root)
         self.assertEqual(report["status"], "verified-signatures-present")
         self.assertEqual(report["valid_inrelease_signatures"], 1)
+        self.assertTrue(report["package_index_evidence_complete"])
+        self.assertEqual(report["package_indexes"][0]["status"], "captured")
+        self.assertEqual(report["package_indexes"][0]["sha256"], hashlib.sha256(b"fixture package index").hexdigest())
         self.assertEqual(report["inrelease"][0]["signer_fingerprints"], ["AABBCCDDEEFF00112233445566778899AABBCCDD"])
         self.assertIn("apt-sources/sources.list.d/ubuntu.sources", files)
         self.assertIn("apt-inrelease/archive_ubuntu_dists_resolute_InRelease", files)
