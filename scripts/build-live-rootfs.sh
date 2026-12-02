@@ -15,11 +15,12 @@ for tool in mmdebstrap dpkg-deb chroot systemctl; do
 done
 keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
 [[ -r "$keyring" ]] || { echo "Missing Ubuntu archive keyring" >&2; exit 2; }
-# The hosted runner's Azure mirror is reachable from its build network; APT
-# still verifies every signed Release/InRelease with the Ubuntu archive key.
-ubuntu_mirror="${LOCALZET_UBUNTU_MIRROR:-http://azure.archive.ubuntu.com/ubuntu}"
+# Prefer the official HTTPS archive: hosted build networks may reject
+# plaintext HTTP. APT still verifies every signed Release/InRelease with the
+# Ubuntu archive key, independently of the transport.
+ubuntu_mirror="${LOCALZET_UBUNTU_MIRROR:-https://archive.ubuntu.com/ubuntu}"
 case "$ubuntu_mirror" in
-    http://archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|http://azure.archive.ubuntu.com/ubuntu|https://azure.archive.ubuntu.com/ubuntu) ;;
+    https://archive.ubuntu.com/ubuntu|https://azure.archive.ubuntu.com/ubuntu) ;;
     *) echo "Unsupported Ubuntu archive mirror: $ubuntu_mirror" >&2; exit 2 ;;
 esac
 build="$(mktemp -d)"
