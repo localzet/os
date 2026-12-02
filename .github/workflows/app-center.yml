@@ -325,8 +325,8 @@ jobs:
           # rendered document has normal spacing. Preserve the word sequence
           # check while tolerating that segmentation-only variation.
           import re
-          normalized_ocr = re.sub(r"\\s+", " ", ocr)
-          assert re.search(r"съешь\\s+ещё\\s+этих\\s*мягких\\s+французских\\s+булок", normalized_ocr), ocr
+          normalized_ocr = re.sub(r"\s+", " ", ocr)
+          assert re.search(r"съешь\s+ещё\s+этих\s*мягких\s+французских\s+булок", normalized_ocr), ocr
           print("PASS: OCR confirms the edited ONLYOFFICE window and Cyrillic rendering")
           PY
           if grep -E 'Traceback|Segmentation fault|FATAL' out/office/office.log; then
