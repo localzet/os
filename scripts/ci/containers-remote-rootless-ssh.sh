@@ -7,6 +7,8 @@ uid="$(id -u)"
 port="${LOCALZET_REMOTE_TEST_PORT:-2222}"
 runtime="${XDG_RUNTIME_DIR:-/run/user/$uid}"
 socket="$runtime/docker.sock"
+fixture_name="localzet-rootless-ci"
+fixture_id=""
 [[ "$uid" -gt 0 && "$port" =~ ^[0-9]+$ && "$port" -ge 1 && "$port" -le 65535 ]]
 
 real_home="$HOME"
@@ -16,6 +18,7 @@ identity="$ssh_dir/id_ed25519"
 known_hosts="$ssh_dir/known_hosts"
 work="$(mktemp -d)"
 client_line=""
+docker=(/usr/bin/docker --host "unix://$socket")
 
 mkdir -p "$ssh_dir"
 chmod 0700 "$ssh_dir"
@@ -27,6 +30,9 @@ touch "$authorized_keys"
 chmod 0600 "$authorized_keys"
 
 cleanup() {
+    if [[ -n "$fixture_id" && -S "$socket" ]]; then
+        "${docker[@]}" container rm --force "$fixture_id" >/dev/null 2>&1 || true
+    fi
     if [[ -s "$work/sshd.pid" ]]; then
         sudo kill "$(cat "$work/sshd.pid")" 2>/dev/null || true
     fi
@@ -50,6 +56,26 @@ for attempt in $(seq 1 30); do
     sleep 1
 done
 [[ -S "$socket" ]] || { echo "Rootless Docker socket did not appear: $socket" >&2; exit 2; }
+
+# The preceding lifecycle job deliberately leaves only the immutable local
+# fixture image and stops the daemon. Create a test-owned named container here
+# so the remote adapter can exercise a real exited -> running -> exited cycle.
+# Never replace a pre-existing container with the reserved test name.
+if "${docker[@]}" container inspect "$fixture_name" >/dev/null 2>&1; then
+    echo "Refusing to replace an existing $fixture_name container" >&2
+    exit 2
+fi
+fixture_id="$("${docker[@]}" container run --detach --name "$fixture_name" --network none localzet-rootless-compose:fixture)"
+[[ "$fixture_id" =~ ^[0-9a-f]{64}$ ]] || {
+    echo "Docker did not return a full container ID for the remote SSH fixture" >&2
+    exit 2
+}
+"${docker[@]}" container stop "$fixture_id" >/dev/null
+fixture_state="$("${docker[@]}" container inspect --format '{{.State.Status}}' "$fixture_id")"
+[[ "$fixture_state" == "exited" ]] || {
+    echo "Remote SSH fixture did not enter the expected exited state" >&2
+    exit 2
+}
 
 ssh-keygen -q -t ed25519 -N '' -C "localzet-rootless-ssh-client" -f "$identity"
 client_line="$(cat "$identity.pub")"
