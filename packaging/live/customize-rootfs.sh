@@ -120,10 +120,12 @@ cat > "$root/etc/dconf/db/localzet-gdm.d/00-brand" <<'EOF'
 logo='/usr/share/localzet/brand/localzet-greeter.png'
 
 # Ubuntu 26.04's pre-authentication greeter uses this vendor schema.
+# Its background-size enum is default/auto/cover/contain; GNOME's desktop
+# picture-options value 'zoom' is not valid for this GDM key.
 # org.gnome.desktop.background is not the GDM login-wallpaper control.
 [com/ubuntu/login-screen]
 background-picture-uri='file:///usr/share/backgrounds/localzet/executive-dusk.jpg'
-background-size='zoom'
+background-size='cover'
 
 # The authenticated lock-screen BackgroundManager reads the screensaver URI.
 [org/gnome/desktop/screensaver]
@@ -204,7 +206,7 @@ assert_gsettings() {
 }
 assert_gsettings gdm org.gnome.login-screen logo "'/usr/share/localzet/brand/localzet-greeter.png'"
 assert_gsettings gdm com.ubuntu.login-screen background-picture-uri "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
-assert_gsettings gdm com.ubuntu.login-screen background-size "'zoom'"
+assert_gsettings gdm com.ubuntu.login-screen background-size "'cover'"
 assert_gsettings user org.gnome.desktop.screensaver picture-uri "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
 assert_gsettings gdm org.gnome.desktop.background picture-uri "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
 assert_gsettings gdm org.gnome.desktop.screensaver picture-uri "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
