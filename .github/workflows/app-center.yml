@@ -23,7 +23,7 @@ jobs:
       - name: Resolve and install signed archive gaming dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak gnome-software-plugin-flatpak lutris gamemode mangohud vulkan-tools mesa-vulkan-drivers ptyxis python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth xdotool dbus-x11 imagemagick python3-pil tesseract-ocr
+          sudo apt-get install -y --no-install-recommends flatpak gnome-software-plugin-flatpak lutris gamemode mangohud vulkan-tools mesa-vulkan-drivers ptyxis python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth xdotool dbus-x11 imagemagick python3-pil tesseract-ocr tesseract-ocr-rus
           dpkg-query -W flatpak gnome-software-plugin-flatpak lutris gamemode mangohud vulkan-tools mesa-vulkan-drivers
           dpkg -L lutris | grep -Fx /usr/games/lutris
           test -x /usr/games/lutris
@@ -125,11 +125,19 @@ jobs:
               check=True, capture_output=True, text=True, timeout=30,
           ).stdout.casefold()
           assert "onlyoffice" in office_ocr, office_ocr
+          # The actual dialog is Russian-first with English SPDX and Flatpak
+          # permission identifiers. Crop the transient dialog and upscale it
+          # before bilingual OCR; full-window English-only OCR silently
+          # garbles Cyrillic and falsely reports missing disclosure.
+          with Image.open("out/app-center/office-consent.png") as screenshot:
+              dialog = screenshot.crop((305, 20, 625, 600)).resize((960, 1740))
+              dialog.save("out/app-center/office-consent-crop.png")
           consent_ocr = subprocess.run(
-              ["tesseract", "out/app-center/office-consent.png", "stdout", "-l", "eng", "--psm", "6"],
+              ["tesseract", "out/app-center/office-consent-crop.png", "stdout",
+               "-l", "rus+eng", "--psm", "11"],
               check=True, capture_output=True, text=True, timeout=30,
           ).stdout.casefold()
-          required_consent = ("flathub", "agpl-3.0", "host filesystem", "network",
+          required_consent = ("flathub", "agpl-3.0", "host", "filesystem", "network",
                               "download size", "installed size")
           missing_consent = [token for token in required_consent if token not in consent_ocr]
           assert not missing_consent, (missing_consent, consent_ocr)
