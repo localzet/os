@@ -1999,9 +1999,11 @@ stop_control_center() {
 launch_app_args() {
     local unit="$1"
     shift
-    runuser -u localzet-test -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+    runuser -u localzet-test -- env XDG_CURRENT_DESKTOP=GNOME \
+        XDG_RUNTIME_DIR="/run/user/$uid" \
         DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
-        systemd-run --user --collect --unit="localzet-candidate-$unit" "$@"
+        systemd-run --user --collect --unit="localzet-candidate-$unit" \
+        --setenv=XDG_CURRENT_DESKTOP=GNOME "$@"
     for attempt in $(seq 1 30); do
         control_center_running && return 0
         sleep 1
