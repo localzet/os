@@ -1,8 +1,7 @@
-"""Localzet installer front-end policy, shared by GUI and root entrypoint.
+"""QEMU-only engineering installer policy, shared by GUI and root entrypoint.
 
-The first physical-device candidate supports only a blank internal SSD and
-UEFI without Secure Boot. Other internal disks must be disconnected. No
-automatic selection, repartitioning, dual boot, or firmware NVRAM writes.
+Physical installation is intentionally disabled. The only writable target
+is the disposable QEMU NVMe test device with serial LZ_TEST_NVME.
 """
 from __future__ import annotations
 
@@ -19,8 +18,29 @@ from localzet.installer.target import identity, read_only_target_plan, revalidat
 
 ENABLED = Path("/usr/lib/localzet/installer-enabled")
 ENGINE = Path("/usr/lib/localzet/install-engine.sh")
+DMI_ROOT = Path("/sys/class/dmi/id")
 USER = re.compile(r"[a-z][a-z0-9_-]{0,30}")
 MAX_REQUEST = 16384
+
+
+def qemu_installer_enabled(*, enabled_marker: Path = ENABLED,
+                           dmi_root: Path = DMI_ROOT) -> bool:
+    """Permit destructive installer tests only inside an explicitly enabled QEMU/KVM guest."""
+    if not enabled_marker.is_file():
+        return False
+    try:
+        vendor = (dmi_root / "sys_vendor").read_text().strip().lower()
+        product = (dmi_root / "product_name").read_text().strip().lower()
+        virtualization = subprocess.check_output(
+            ["systemd-detect-virt", "--vm"], text=True,
+            stderr=subprocess.DEVNULL, timeout=5,
+        ).strip().lower()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    dmi = f"{vendor} {product}"
+    return virtualization in {"qemu", "kvm"} and any(
+        marker in dmi for marker in ("qemu", "kvm")
+    )
 
 
 def command(*args: str) -> str:
@@ -54,6 +74,9 @@ def eligible_plan(payload: dict, selected: str, live_disk: str | None) -> dict:
     target = matches[0]
     if target.get("path") == live_disk:
         raise ValueError("Нельзя установить систему на загрузочный носитель.")
+    if (str(target.get("serial") or "").strip() != "LZ_TEST_NVME"
+            or target.get("tran") != "nvme"):
+        raise ValueError("Инженерный установщик принимает только виртуальный QEMU NVMe LZ_TEST_NVME.")
     if target.get("children") or target.get("pttype") or target.get("fstype"):
         raise ValueError("Первый выпуск поддерживает только пустой SSD без разделов и сигнатур.")
     if target.get("tran") not in ("nvme", "sata", "ata"):
@@ -91,20 +114,32 @@ def validate_request(request: dict) -> None:
     validate_account(request["username"], request["password"])
 
 
-def stable_device(path: str) -> Path:
+def stable_device(path: str, *, by_id_dir: Path = Path("/dev/disk/by-id")) -> Path:
+    """Wait for udev, then bind the reviewed device to a persistent NVMe alias."""
+    try:
+        subprocess.run(
+            ["udevadm", "settle", "--timeout=10"],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError("udev не завершил создание стабильного идентификатора SSD.") from error
+
     target = Path(path).resolve(strict=True)
     candidates = []
-    for candidate in Path("/dev/disk/by-id").iterdir():
-        if (candidate.is_symlink() and not re.search(r"-part[0-9]+$", candidate.name)
-                and candidate.name.startswith(("wwn-", "nvme-eui.", "nvme-", "ata-", "scsi-"))):
-            try:
-                if candidate.resolve(strict=True) == target:
-                    candidates.append(candidate)
-            except OSError:
-                continue
+    for candidate in by_id_dir.glob("nvme-*LZ_TEST_NVME*"):
+        if re.search(r"-part[0-9]+$", candidate.name):
+            continue
+        try:
+            if candidate.is_symlink() and candidate.resolve(strict=True) == target:
+                candidates.append(candidate)
+        except OSError:
+            continue
     if not candidates:
-        raise ValueError("У накопителя нет стабильного идентификатора /dev/disk/by-id.")
-    return sorted(candidates, key=lambda p: (not p.name.startswith(("wwn-", "nvme-eui.")), p.name))[0]
+        raise ValueError(f"Не найден by-id путь виртуального диска LZ_TEST_NVME для {target}.")
+    # Several persistent aliases may legitimately identify the same NVMe
+    # namespace. Every accepted alias above resolves to the already reviewed
+    # block device; choose deterministically instead of failing on aliases.
+    return sorted(candidates, key=lambda candidate: candidate.name)[0]
 
 
 EFI_GUID = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
@@ -136,6 +171,8 @@ def secure_boot_disabled(directory: Path) -> bool:
 
 
 def check_environment() -> None:
+    if not qemu_installer_enabled():
+        raise ValueError("В этом инженерном образе запись разрешена только на виртуальный диск QEMU/KVM; установка на физические накопители отключена.")
     if not ENABLED.is_file() or not ENGINE.is_file():
         raise ValueError("Установщик не включён в этот образ.")
     cmdline = Path("/proc/cmdline").read_text().split()

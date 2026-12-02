@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from localzet.installer.interactive import (
-    confirmation_for, eligible_plan, live_source_disk, validate_request
+    confirmation_for, eligible_plan, live_source_disk, qemu_installer_enabled, validate_request
 )
 from localzet.installer.preflight import read_lsblk
 from localzet.installer.target import identity
@@ -34,6 +34,7 @@ def create_application():
                              flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
             self.plan = None
             self.plans = []
+            self.qemu_engineering = qemu_installer_enabled()
             self._setting_disk_model = False
             self.running = False
             self.window = None
@@ -43,7 +44,9 @@ def create_application():
             if self.window:
                 self.window.present()
                 return
-            self.window = Adw.ApplicationWindow(application=self, title="Установка Localzet OS")
+            window_title = ("Установка Localzet OS — QEMU" if self.qemu_engineering
+                            else "Диагностика накопителей — Localzet OS")
+            self.window = Adw.ApplicationWindow(application=self, title=window_title)
             self.appearance = apply_midnight(self.window)
             self.window.set_default_size(740, 660)
             self.window.connect("close-request", lambda *_: self.running)
@@ -60,13 +63,18 @@ def create_application():
             page.set_margin_end(32)
             scroll.set_child(page)
 
-            title = Gtk.Label(label="Установите Localzet OS")
+            title = Gtk.Label(label=("Установка Localzet OS — тест только для QEMU"
+                                     if self.qemu_engineering
+                                     else "Диагностика накопителей"))
             title.add_css_class("title-1")
             title.set_xalign(0)
             page.append(title)
             introduction = Gtk.Label(
-                label="Первоначальная установка на отдельный пустой внутренний SSD. "
-                      "Требуется UEFI без Secure Boot. Остальные накопители должны быть отключены.",
+                label=("Тестовая установка на пустой виртуальный диск QEMU/KVM. "
+                       "Физические накопители этим инженерным образом изменять нельзя."
+                       if self.qemu_engineering else
+                       "Только чтение: проверка видимых накопителей и контроллеров. "
+                       "Физическая установка в этом инженерном образе отключена."),
                 wrap=True, xalign=0)
             introduction.add_css_class("dim-label")
             page.append(introduction)
@@ -84,10 +92,12 @@ def create_application():
                 label="Выберите целевой SSD вручную. По умолчанию накопитель не выбран.",
                 wrap=True, xalign=0)
             page.append(select_hint)
+            select_hint.set_visible(self.qemu_engineering)
             self.disk_select = Gtk.DropDown()
             self.disk_select.set_hexpand(True)
             self.disk_select.set_model(Gtk.StringList.new([]))
             self.disk_select.connect("notify::selected", self.select_target)
+            self.disk_select.set_visible(self.qemu_engineering)
             page.append(self.disk_select)
             self.diagnostics = Gtk.Label(wrap=True, selectable=True, xalign=0)
             self.diagnostics.add_css_class("dim-label")
@@ -101,9 +111,10 @@ def create_application():
             for row in (self.username, self.password, self.repeat):
                 account.add(row)
             page.append(account)
+            account.set_visible(self.qemu_engineering)
 
             self.automatic_hardware = Gtk.CheckButton(label="Автоматически настроить оборудование, драйверы и CUDA (экспериментально)")
-            self.automatic_hardware.set_visible(Path("/usr/lib/localzet/hardware-auto-enabled").is_file())
+            self.automatic_hardware.set_visible(self.qemu_engineering and Path("/usr/lib/localzet/hardware-auto-enabled").is_file())
             self.automatic_hardware.set_tooltip_text("Загружает firmware, микрокод, графические драйверы и CUDA из подписанных репозиториев после первого запуска. Может потребоваться перезагрузка; при ошибке настройка останавливается.")
             page.append(self.automatic_hardware)
             confirmation = Adw.PreferencesGroup(title="3. Подтверждение установки",
@@ -113,7 +124,9 @@ def create_application():
             self.phrase = Gtk.Label(wrap=True, selectable=True, xalign=0)
             confirmation.add(self.phrase)
             page.append(confirmation)
+            confirmation.set_visible(self.qemu_engineering)
             self.backup = Gtk.CheckButton(label="Я проверил накопитель и сохранил важные данные")
+            self.backup.set_visible(self.qemu_engineering)
             page.append(self.backup)
 
             buttons = Gtk.Box(spacing=12)
@@ -125,6 +138,8 @@ def create_application():
             buttons.append(self.install)
             buttons.append(self.spinner)
             page.append(buttons)
+            buttons.set_visible(self.qemu_engineering)
+            self.install.set_visible(self.qemu_engineering)
             self.status = Gtk.Label(wrap=True, xalign=0, selectable=True)
             page.append(self.status)
             for row in (self.username, self.password, self.repeat, self.confirm):
@@ -177,6 +192,27 @@ def create_application():
 
         def refresh(self, *_):
             if self.running:
+                return
+            if not self.qemu_engineering:
+                self.set_disk_options([])
+                self.confirm.set_text("")
+                self.backup.set_active(False)
+                self.diagnostics.set_label("")
+                try:
+                    payload = read_lsblk()
+                    try:
+                        boot_disk = live_source_disk()
+                    except Exception:
+                        self.diagnostics.set_label(describe(report(
+                            payload, None, storage_controllers(), source_known=False)))
+                        raise
+                    self.diagnostics.set_label(describe(report(
+                        payload, boot_disk, storage_controllers())))
+                    self.status.set_label(
+                        "Только read-only диагностика. Запись на физические накопители отключена.")
+                except Exception as error:
+                    self.status.set_label(f"Диагностика недоступна: {error}")
+                self.install.set_sensitive(False)
                 return
             self.set_disk_options([])
             self.confirm.set_text("")
@@ -231,6 +267,9 @@ def create_application():
             return data
 
         def update(self):
+            if not self.qemu_engineering:
+                self.install.set_sensitive(False)
+                return
             if self.running:
                 self.install.set_sensitive(False)
                 return
@@ -241,6 +280,9 @@ def create_application():
                 self.install.set_sensitive(False)
 
         def start(self, *_):
+            if not self.qemu_engineering:
+                self.status.set_label("Физическая установка отключена; доступна только read-only диагностика.")
+                return
             if self.running:
                 return
             try:

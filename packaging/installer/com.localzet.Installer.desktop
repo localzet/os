@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Install Localzet OS
-Name[ru]=Установить Localzet OS
-Comment=Install Localzet OS to a dedicated blank SSD
-Comment[ru]=Установка Localzet OS на отдельный пустой SSD
+Name=Localzet OS installer (QEMU only)
+Name[ru]=Установщик Localzet OS (только QEMU)
+Comment=Disposable QEMU test installer; read-only on physical hardware
+Comment[ru]=Инженерный тест только для QEMU; на физическом ПК доступна только диагностика
 Exec=localzet-installer
 Icon=com.localzet.Installer
 Terminal=false

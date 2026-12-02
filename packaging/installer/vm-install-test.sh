@@ -5,6 +5,8 @@ set -Eeuo pipefail
 [[ $EUID == 0 && -d /sys/firmware/efi ]] || exit 2
 grep -qw 'boot=casper' /proc/cmdline
 grep -qw 'localzet.install-test=1' /proc/cmdline
+virtualization="$(systemd-detect-virt --vm 2>/dev/null || true)"
+[[ "$virtualization" == qemu || "$virtualization" == kvm ]]
 grep -qiE 'qemu|kvm' /sys/class/dmi/id/product_name /sys/class/dmi/id/sys_vendor
 [[ "$(findmnt -n -o FSTYPE /)" == overlay ]]
 source=/cdrom/casper/filesystem.squashfs

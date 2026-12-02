@@ -119,27 +119,114 @@ cat > "$root/etc/dconf/db/localzet-gdm.d/00-brand" <<'EOF'
 [org/gnome/login-screen]
 logo='/usr/share/localzet/brand/localzet-greeter.png'
 
-# The lock-screen BackgroundManager reads the screensaver URI from the
-# GDM profile. Keep it aligned with the authenticated desktop and greeter.
+# Ubuntu 26.04's pre-authentication greeter uses this vendor schema.
+# Its background-size enum is default/auto/cover/contain; GNOME's desktop
+# picture-options value 'zoom' is not valid for this GDM key.
+# org.gnome.desktop.background is not the GDM login-wallpaper control.
+[com/ubuntu/login-screen]
+background-picture-uri='file:///usr/share/backgrounds/localzet/executive-dusk.jpg'
+background-size='cover'
+
+# The authenticated lock-screen BackgroundManager reads the screensaver URI.
 [org/gnome/desktop/screensaver]
 picture-uri='file:///usr/share/backgrounds/localzet/executive-dusk.jpg'
 picture-options='zoom'
 
-# GDM uses its own dconf profile; do not inherit Ubuntu's gradient.
+# Keep the GDM profile aligned. The dconf keys above are authoritative;
+# the resource derivative provides a branded CSS fallback for the greeter.
 [org/gnome/desktop/background]
 picture-uri='file:///usr/share/backgrounds/localzet/executive-dusk.jpg'
 picture-uri-dark='file:///usr/share/backgrounds/localzet/executive-dusk.jpg'
 picture-options='zoom'
 EOF
+# The GDM greeter has its own user database. Lock the brand-critical keys so
+# a stale per-user empty value cannot shadow the system wallpaper.
+mkdir -p "$root/etc/dconf/db/localzet-gdm.d/locks"
+cat > "$root/etc/dconf/db/localzet-gdm.d/locks/00-brand" <<'EOF'
+/org/gnome/login-screen/logo
+/com/ubuntu/login-screen/background-picture-uri
+/com/ubuntu/login-screen/background-size
+EOF
 test -s "$root/usr/share/backgrounds/budgie/mt_shuksan_by_ezspain.jpg"
 test -s "$root/usr/share/backgrounds/budgie/mont_blanc_from_arpy_lake_by_puffettacicciottella.jpg"
 test -s "$root/usr/share/backgrounds/localzet/executive-dusk.jpg"
-test -f "$root/usr/share/doc/budgie-wallpapers-resolute/copyright"
-chroot "$root" dconf update
-test "$(chroot "$root" env DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get org.gnome.login-screen logo)" = "'/usr/share/localzet/brand/localzet-greeter.png'"
-test "$(chroot "$root" env DCONF_PROFILE=user GSETTINGS_BACKEND=dconf gsettings get org.gnome.desktop.screensaver picture-uri)" = "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
-test "$(chroot "$root" env DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get org.gnome.desktop.background picture-uri)" = "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
-test "$(chroot "$root" env DCONF_PROFILE=gdm GSETTINGS_BACKEND=dconf gsettings get org.gnome.desktop.screensaver picture-uri)" = "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
+chmod 0644 "$root/usr/share/backgrounds/localzet/executive-dusk.jpg"
+python3 "$LOCALZET_REPO/scripts/build-gdm-theme.py" "$root"
+test -s "$root/usr/share/localzet/gdm/NOTICE"
+grep -q '^Upstream package:' "$root/usr/share/localzet/gdm/NOTICE"
+grep -q '^Upstream copyright:' "$root/usr/share/localzet/gdm/NOTICE"
+gdm_resource="$root/usr/share/localzet/gdm/gnome-shell-theme.gresource"
+gdm_resource_sha_before="$(sha256sum "$gdm_resource" | awk '{print $1}')"
+# This test runs outside a maintainer script, so identify the triggerer
+# explicitly. Otherwise dpkg-trigger has no DPKG_MAINTSCRIPT_PACKAGE context
+# and the path trigger can remain unprocessed in the disposable rootfs.
+gdm_trigger_log="$(chroot "$root" dpkg-trigger --by-package=localzet-desktop --no-await /usr/share/gnome-shell && chroot "$root" dpkg --triggers-only --pending 2>&1)"
+if ! grep -Fq "PASS: GDM resource has a Localzet-owned greeter background override" <<< "$gdm_trigger_log"; then
+    printf 'FAIL: GDM path trigger did not rebuild the resource. Trigger output:\n%s\n' "$gdm_trigger_log" >&2
+    exit 2
+fi
+gdm_resource_sha_after="$(sha256sum "$gdm_resource" | awk '{print $1}')"
+gdm_resource_sha_recorded=""
+if [[ -s "$root/usr/share/localzet/gdm/custom-resource.sha256" ]]; then
+    gdm_resource_sha_recorded="$(tr -d '\r\n' < "$root/usr/share/localzet/gdm/custom-resource.sha256")"
+fi
+if [[ ! "$gdm_resource_sha_after" =~ ^[0-9a-f]{64}$ || "$gdm_resource_sha_after" != "$gdm_resource_sha_recorded" ]]; then
+    printf 'FAIL: GDM resource digest mismatch: before=%s after=%s recorded=%s\n' \
+        "$gdm_resource_sha_before" "$gdm_resource_sha_after" "$gdm_resource_sha_recorded" >&2
+    exit 2
+fi
+printf 'PASS: GDM path trigger rebuilt the resource (before=%s after=%s)\n' "$gdm_resource_sha_before" "$gdm_resource_sha_after"
+if [[ ! -f "$root/usr/share/doc/budgie-wallpapers-resolute/copyright" ]]; then
+    echo "Missing upstream Budgie wallpaper copyright notice" >&2
+    exit 2
+fi
+if ! chroot "$root" sh -c 'command -v dconf >/dev/null && command -v gsettings >/dev/null'; then
+    echo "FAIL: dconf CLI or gsettings is missing from the installed rootfs" >&2
+    exit 2
+fi
+if ! dconf_update_output="$(chroot "$root" dconf update 2>&1)"; then
+    printf 'FAIL: dconf update failed for the GDM/user system databases:\n%s\n' "$dconf_update_output" >&2
+    printf 'GDM profile:\n' >&2
+    cat "$gdm_profile" >&2
+    printf 'Localzet GDM defaults:\n' >&2
+    cat "$root/etc/dconf/db/localzet-gdm.d/00-brand" >&2
+    exit 2
+fi
+if [[ -n "$dconf_update_output" ]]; then
+    printf '%s\n' "$dconf_update_output"
+fi
+if [[ ! -s "$root/etc/dconf/db/localzet-gdm" ]]; then
+    echo "FAIL: dconf update did not compile /etc/dconf/db/localzet-gdm" >&2
+    exit 2
+fi
+assert_gsettings() {
+    local profile="$1" schema="$2" key="$3" expected="$4" actual
+    if ! actual="$(chroot "$root" env DCONF_PROFILE="$profile" GSETTINGS_BACKEND=dconf gsettings get "$schema" "$key")"; then
+        printf 'FAIL: unable to read GSettings value: profile=%s schema=%s key=%s\n' "$profile" "$schema" "$key" >&2
+        exit 2
+    fi
+    printf 'GSettings %s %s [%s] = %s\n' "$schema" "$key" "$profile" "$actual"
+    if [[ "$actual" != "$expected" ]]; then
+        printf 'FAIL: GSettings mismatch: profile=%s schema=%s key=%s expected=%s actual=%s\n' \
+            "$profile" "$schema" "$key" "$expected" "$actual" >&2
+        exit 2
+    fi
+}
+assert_gsettings gdm org.gnome.login-screen logo "'/usr/share/localzet/brand/localzet-greeter.png'"
+assert_gsettings gdm com.ubuntu.login-screen background-picture-uri "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
+assert_gsettings gdm com.ubuntu.login-screen background-size "'cover'"
+assert_gsettings user org.gnome.desktop.screensaver picture-uri "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
+assert_gsettings gdm org.gnome.desktop.background picture-uri "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
+assert_gsettings gdm org.gnome.desktop.screensaver picture-uri "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'"
+gdm_wallpaper="$(chroot "$root" /usr/sbin/runuser -u gdm -- /usr/bin/env DCONF_PROFILE=gdm /usr/bin/dconf read /com/ubuntu/login-screen/background-picture-uri)"
+if [[ "$gdm_wallpaper" != "'file:///usr/share/backgrounds/localzet/executive-dusk.jpg'" ]]; then
+    printf 'FAIL: effective GDM-user wallpaper was shadowed: %s\n' "$gdm_wallpaper" >&2
+    exit 2
+fi
+if ! chroot "$root" /usr/sbin/runuser -u gdm -- /usr/bin/test -r /usr/share/backgrounds/localzet/executive-dusk.jpg; then
+    echo "FAIL: GDM user cannot read the Aurora wallpaper" >&2
+    exit 2
+fi
 test -f "$root/usr/share/icons/hicolor/scalable/apps/localzet-logo.svg"
 install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-live-ready.py" "$root/usr/lib/localzet/localzet-live-ready.py"
 install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-live-ready.service" "$root/usr/lib/systemd/system/localzet-live-ready.service"

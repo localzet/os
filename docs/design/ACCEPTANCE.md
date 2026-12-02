@@ -7,16 +7,16 @@ readiness. See [physical-test rework](../PHYSICAL-TEST-REWORK.md).
 | Area | Acceptance evidence |
 | --- | --- |
 | Storage | VMD/RST/NVMe and AHCI detection on real hardware; distinguish controller absence from safety-policy rejection; no unsafe RST toggles. |
-| Installer | Review Calamares/Ubuntu installer backend. Explicit stable disk ID, separate SSD or explicitly selected unallocated space, before/after plan; preserve existing partition contents and EFI/GRUB/Windows Boot Manager. Existing ESP never formatted; unique EFI loader path, no overwrite of shared fallback or foreign GRUB. Boot both OSes, hash non-target data, fail safely on interruption/encryption/RAID/ambiguity. |
+| Installer | Review Calamares/Ubuntu installer backend. Explicit stable disk ID, separate SSD or explicitly selected unallocated space, before/after plan; preserve existing partition contents and EFI/GRUB/Windows Boot Manager. Existing ESP never formatted; unique EFI loader path, no overwrite of shared fallback or foreign GRUB. Boot both OSes, hash non-target data, fail safely on interruption/encryption/RAID/ambiguity. The current engineering ISO is read-only on physical hosts: the UI exposes diagnostics only, the privileged backend and final shell writer reject non-QEMU execution, and the QEMU harness accepts only the disposable NVMe target with serial LZ_TEST_NVME. No physical-disk passthrough is permitted. |
 | Desktop | Actual fresh ISO screenshots matching the approved Professional reference, multiple DPI/screens, keyboard, mouse, no clipped icons/labels, no duplicated UI, normal/fullscreen dock behavior, contrast and performance. |
-| Boot branding | Capture the real GRUB menu and Aurora Plymouth splash from the same BIOS and UEFI ISO; the Plymouth probe delays handoff only in QEMU and never changes a normal boot. Capture GDM before authentication separately from the installed desktop. |
+| Boot branding | Capture the real GRUB menu and Aurora Plymouth splash from the same BIOS and UEFI ISO; the Plymouth probe delays handoff only in QEMU and never changes a normal boot. Capture GDM before authentication separately from the installed desktop. The installed greeter must show the packaged Aurora photograph and original Localzet logo; Ubuntu's GDM `background-size` uses the supported `cover` value (desktop `zoom` is a different enum); the QEMU smoke rejects a flat-color GDM fallback. The image build must fire the registered dpkg path trigger and verify the Localzet resource is rebuilt; a real signed GNOME package upgrade remains a separate stable-release update test. |
 | Lock screen | Fresh installed-ISO `native-lock` screenshot shows the actual bundled wallpaper and native clock/notifications; the stylesheet targets GNOME's real `#lockDialogGroup` parent actor, unloads on unlock, and leaves GDM login and high-contrast styling unchanged. |
 | Glass | Installed QEMU run [46631566976](https://github.com/localzet/os/actions/runs/46631566976) on SHA `09c649f5d577ee69d26dcee7200e0001e8ed40c9` passed the current optical gate: high-frequency ratio 0.073, low-frequency retention 0.247, broad-field retention 0.234; high-contrast fallback measured 0.154 / 0.034 / 0.000 and restored glass returned to 0.073 / 0.247 / 0.234. The integrated candidate must repeat this exact installed-image test. Physical GPU/CPU rendering, real backgrounds, HiDPI/multi-monitor, reduced-motion/performance and owner visual review remain required. |
 | Settings | One Control Center entry, all upstream panels intact, working Localzet integrations and About branding; capture the actual installed About and Appearance pages and verify OS identity, version and dark-style controls. |
 | Office/apps | Standard/Complete App Center offers ONLYOFFICE Desktop Editors from the signed Flathub remote after explicit user consent; no LibreOffice fallback. Capture the actual editor window and verify DOCX/XLSX/PPTX open/edit/save/reopen, PDF, printing, Cyrillic, file associations and offline use. Record the upstream permission set. Telegram is mandatory in Standard/Complete; test launch and proxy-failure behavior. |
-| Third-party redistribution | Every bundled third-party binary or Flatpak must have pinned identity, license, corresponding-source/build evidence and redistribution review. The Complete candidate workflow exports a deterministic notice/source review packet with APT source files and signed InRelease evidence; it deliberately does not approve packages or claim package-to-index/.deb hash verification. The ONLYOFFICE Flathub payload is external and is not bundled by Localzet OS; its broad filesystem/network permissions must be disclosed. Native ONLYOFFICE DEB and UserNet Linux DEB remain engineering-only until their source/build, license and update gates pass. |
-| Containers | Rootful/rootless backend lifecycle, Compose and volume archives pass disposable CI; rootless GTK lifecycle is covered. PR190 adds actual rootless Compose Studio validate/save/reopen/confirm/action UI coverage and must pass before this row is considered closed. Remote rootless contexts, physical hosts, remaining resource administration, accessibility and parity review remain open. |
-| Windows | Installed candidate QEMU smoke verifies EXE/MSI, 32/64-bit, private per-user profile directories, explicit launch consent, menu integration, and Wine-prefix backup/restore into a new profile with per-file SHA-256 checks and no-overwrite behavior. Host serial and optical-drive mappings are omitted from portable archives. Backup archives are not encrypted/signed. Uninstall/purge, DXVK/VKD3D, Steam/Proton/GOG and legal Witcher 3 hardware testing remain open. |
+| Third-party redistribution | Every bundled third-party binary or Flatpak must have pinned identity, license, corresponding-source/build evidence and redistribution review. The Complete candidate workflow exports a deterministic notice/source review packet with APT source files and signed InRelease evidence; the generated GDM theme derivative also records its owning Ubuntu package, version, hashes and upstream copyright path in `/usr/share/localzet/gdm/NOTICE`. This remains provenance evidence, not redistribution approval; the workflow deliberately does not claim package-to-index/.deb hash verification. The ONLYOFFICE Flathub payload is external and is not bundled by Localzet OS; its broad filesystem/network permissions must be disclosed. Native ONLYOFFICE DEB and UserNet Linux DEB remain engineering-only until their source/build, license and update gates pass. |
+| Containers | Rootful/rootless backend lifecycle, Compose and volume archives pass disposable CI. On every exact candidate push, `containers-rootless.yml` must pass the real unprivileged engine and Compose Studio validate/save/open/up/inspect/stop/start/restart/down lifecycle; `containers-gtk.yml` must capture and pixel-check the Aurora dark palette, native light fallback and system high-contrast fallback. Remote rootless contexts, physical hosts, remaining resource administration, accessibility and parity review remain open. |
+| Windows | Installed candidate QEMU smoke verifies EXE/MSI, 32/64-bit, private per-user profile directories, explicit launch consent, menu integration, and Wine-prefix backup/restore into a new profile with per-file SHA-256 checks and no-overwrite behavior. Host serial, parallel-port and optical-drive mappings are omitted from portable archives. Backup archives are not encrypted/signed. Uninstall/purge, DXVK/VKD3D, Steam/Proton/GOG and legal Witcher 3 hardware testing remain open. |
 | Gaming | Legally acquired Witcher 3: installation, launch, in-game operation, save/load, GPU performance, relaunch; Steam/Proton/GOG sources and constraints. |
 | Network | NetBird + UserNet route/DNS coexistence; Telegram/Discord proxy-only no direct bypass including IPv6/UDP/DNS and reconnect; fail closed when proxy is unavailable; no credentials in logs. |
 | NectarLink | Actual upstream tray menu, Android pairing, revoke/reconnect, real status and permission-aware actions. |
@@ -27,11 +27,29 @@ readiness. See [physical-test rework](../PHYSICAL-TEST-REWORK.md).
 The unified `aurora-complete-rc.yml` workflow is the only automatic ISO
 builder. Its installed-image job runs on a push or explicit dispatch of
 `integration/aurora-professional-candidate`; pull requests run source, GTK and
-package checks without launching duplicate ISO/QEMU builds. Specialized Live,
-UEFI, Office, Telegram, Containers, profile and network image diagnostics are
-manual and restricted to that same candidate branch. The final candidate run
+package checks without launching duplicate ISO/QEMU builds. The rootless Compose
+Studio and Containers palette workflows also run on each exact candidate push;
+other specialized Live, UEFI, Office, Telegram, profile and network image
+diagnostics remain manual and restricted to that same candidate branch. The final candidate run
 therefore builds and boots one exact integrated SHA rather than a succession
 of partial PR images.
+
+## Private engineering candidate delivery
+
+When the exact installed-image QEMU workflow succeeds but the redistribution
+gate remains blocked, the candidate workflow may create an **unpublished
+GitHub draft release** for owner-only engineering evaluation. The ISO is split
+into parts below the per-asset size limit; the draft carries the part hashes,
+reassembly instructions, exact whole-ISO SHA-256, installed screenshots and
+test evidence. The public Actions evidence artifact contains no ISO parts.
+
+This is not a workaround for redistribution approval: the draft must remain
+unpublished and must not be mirrored, shared publicly or used as a stable
+release. Its notice records the exact candidate commit, unreviewed package
+count, missing visual-reference limitation and all uncompleted physical and
+feature gates. The workflow fails closed if the package inventory claims to be
+reviewed or approved, if the tag points at another commit, or if GitHub does
+not confirm that the release remains a draft.
 
 ## ONLYOFFICE Flathub runtime verification — 2026-11-30
 

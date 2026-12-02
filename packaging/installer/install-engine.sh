@@ -20,14 +20,25 @@ grep -qw 'boot=casper' /proc/cmdline
 [[ "$username" =~ ^[a-z][a-z0-9_-]{0,30}$ && "$username" != localzet && "$username" != root ]]
 [[ ${#password} -ge 10 && ${#password} -le 128 && "$password" != *:* && "$password" != *$'\r'* ]]
 [[ "$byid" =~ ^/dev/disk/by-id/[^/]+$ && ! "$byid" =~ -part[0-9]+$ ]]
+qemu_guest() {
+    local virtualization
+    virtualization="$(systemd-detect-virt --vm 2>/dev/null || true)"
+    [[ "$virtualization" == qemu || "$virtualization" == kvm ]] &&
+        grep -qiE 'qemu|kvm' /sys/class/dmi/id/product_name /sys/class/dmi/id/sys_vendor
+}
 case "$mode" in
     vm)
         grep -qw 'localzet.install-test=1' /proc/cmdline
-        grep -qiE 'qemu|kvm' /sys/class/dmi/id/product_name /sys/class/dmi/id/sys_vendor
+        qemu_guest || { echo "VM installation is restricted to a confirmed QEMU/KVM guest" >&2; exit 2; }
         [[ "$byid" == /dev/disk/by-id/virtio-LZ_INSTALL_TARGET ]]
+        [[ "$(lsblk -dn -o SERIAL "$byid")" == LZ_INSTALL_TARGET ]]
         ;;
     interactive)
         [[ -f /usr/lib/localzet/installer-enabled ]]
+        qemu_guest || { echo "Physical installation is disabled in this engineering image" >&2; exit 2; }
+        [[ "$byid" == /dev/disk/by-id/nvme-*LZ_TEST_NVME* ]]
+        [[ "$(lsblk -dn -o TRAN "$byid")" == nvme ]]
+        [[ "$(lsblk -dn -o SERIAL "$byid")" == LZ_TEST_NVME ]]
         if grep -qw 'localzet.install-test=1' /proc/cmdline; then exit 2; fi
         ;;
     *) exit 2 ;;

@@ -42,6 +42,28 @@ class ControlCenterBrandTests(unittest.TestCase):
             module.patch_about("upstream changed")
 
 
+class ControlCenterWorkflowTests(unittest.TestCase):
+    def test_installed_image_installs_host_only_ocr_tool(self):
+        root = PATH.parents[1]
+        workflow = (root / ".github/workflows/control-center-package.yml").read_text()
+        installed_image = workflow.split("  installed-image:", 1)[1]
+        self.assertTrue(any(
+            "apt-get install -y" in line and "tesseract-ocr" in line
+            for line in installed_image.splitlines()
+        ))
+
+    def test_installed_image_exercises_registered_gdm_path_trigger(self):
+        root = PATH.parents[1]
+        customize = (root / "packaging/live/customize-rootfs.sh").read_text()
+        self.assertIn(
+            "dpkg-trigger --by-package=localzet-desktop --no-await /usr/share/gnome-shell",
+            customize,
+        )
+        self.assertIn("custom-resource.sha256", customize)
+        self.assertIn("GDM path trigger did not rebuild the resource", customize)
+        self.assertIn("GDM resource digest mismatch", customize)
+
+
 class AboutLogoTests(unittest.TestCase):
     def test_only_background_removed(self):
         root = PATH.parents[1]

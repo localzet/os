@@ -16,6 +16,17 @@ class InstallerStagingTests(unittest.TestCase):
         self.assertTrue(policy["safety"]["require_explicit_disk_selection"])
         self.assertTrue(policy["safety"]["require_destructive_confirmation"])
 
+    def test_interactive_engine_is_qemu_only_and_staging_remains_disabled(self):
+        engine = (ROOT / "packaging/installer/install-engine.sh").read_text()
+        interactive = engine.split("    interactive)", 1)[1].split(";;", 1)[0]
+        self.assertIn("qemu_guest", interactive)
+        self.assertIn("systemd-detect-virt --vm", engine)
+        desktop = (ROOT / "packaging/installer/com.localzet.Installer.desktop").read_text()
+        self.assertIn("только QEMU", desktop)
+        policy = tomllib.loads((ROOT / "config/installer/staging.toml").read_text())
+        self.assertFalse(policy["release"]["enabled"])
+        self.assertFalse(policy["release"]["ready_for_physical_disks"])
+
     def test_only_example_configs_exist(self):
         for name in ("settings", "partition", "users", "unpackfs"):
             self.assertTrue((BASE / f"{name}.conf.example").is_file())

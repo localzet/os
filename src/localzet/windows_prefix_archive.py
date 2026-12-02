@@ -128,6 +128,10 @@ def _is_wine_host_device_mapping(relative: str, target: str) -> bool:
     if match:
         port = int(match.group(1)) - 1
         return port <= 255 and target == f"/dev/ttyS{port}"
+    match = re.fullmatch(r"dosdevices/lpt([1-9][0-9]{0,2})", relative)
+    if match:
+        port = int(match.group(1)) - 1
+        return port <= 255 and target == f"/dev/lp{port}"
     if relative != "dosdevices/d::":
         return False
     # Wine's D: optical-drive mapping is host-specific. Never copy it into a

@@ -30,7 +30,7 @@ class FakeProcess:
 def main():
     payload = {"blockdevices": [
         {"name": "nvme0n1", "path": "/dev/nvme0n1", "type": "disk",
-         "model": "Fixture SSD", "serial": "FIXTURE-SSD", "size": 64 * 1024**3,
+         "model": "Fixture SSD", "serial": "LZ_TEST_NVME", "size": 64 * 1024**3,
          "ro": False, "rm": False, "rota": False, "tran": "nvme",
          "children": []},
         {"name": "sdb", "path": "/dev/sdb", "type": "disk",
@@ -39,7 +39,8 @@ def main():
          "children": []},
     ]}
     fake = FakeProcess()
-    with patch.object(app, "read_lsblk", return_value=payload), \
+    with patch.object(app, "qemu_installer_enabled", return_value=True), \
+         patch.object(app, "read_lsblk", return_value=payload), \
          patch.object(app, "live_source_disk", return_value="/dev/sdb"), \
          patch.object(app, "spawn_backend", return_value=fake) as spawn:
         wizard = app.create_application()
@@ -51,18 +52,18 @@ def main():
         wizard.start()
         spawn.assert_not_called()
         wizard.disk_select.set_selected(1)
-        assert wizard.plan["selected_identity"] == "serial:FIXTURE-SSD"
+        assert wizard.plan["selected_identity"] == "serial:LZ_TEST_NVME"
         assert not wizard.install.get_sensitive()
         wizard.username.set_text("tester")
         wizard.password.set_text("fixture-password")
         wizard.repeat.set_text("wrong-password")
-        wizard.confirm.set_text("INSTALL serial:FIXTURE-SSD")
+        wizard.confirm.set_text("INSTALL serial:LZ_TEST_NVME")
         wizard.backup.set_active(True)
         assert not wizard.install.get_sensitive()
         wizard.repeat.set_text("fixture-password")
         wizard.confirm.set_text("INSTALL serial:WRONG")
         assert not wizard.install.get_sensitive()
-        wizard.confirm.set_text("INSTALL serial:FIXTURE-SSD")
+        wizard.confirm.set_text("INSTALL serial:LZ_TEST_NVME")
         wizard.backup.set_active(False)
         assert not wizard.install.get_sensitive()
         wizard.backup.set_active(True)
@@ -74,8 +75,8 @@ def main():
         assert wizard.password.get_text() == wizard.repeat.get_text() == ""
         assert len(fake.requests) == 1
         request = fake.requests[0]
-        assert request["plan"]["selected_identity"] == "serial:FIXTURE-SSD"
-        assert request["confirmation"] == "INSTALL serial:FIXTURE-SSD"
+        assert request["plan"]["selected_identity"] == "serial:LZ_TEST_NVME"
+        assert request["confirmation"] == "INSTALL serial:LZ_TEST_NVME"
         assert request["backup_acknowledged"] is True
         assert request["username"] == "tester"
         assert request["password"] == "fixture-password"
@@ -97,7 +98,7 @@ def main():
         wizard.disk_select.set_selected(1)
         wizard.password.set_text("fixture-password")
         wizard.repeat.set_text("fixture-password")
-        wizard.confirm.set_text("INSTALL serial:FIXTURE-SSD")
+        wizard.confirm.set_text("INSTALL serial:LZ_TEST_NVME")
         wizard.backup.set_active(True)
         spawn.side_effect = OSError("fixture launch failure")
         wizard.install.emit("clicked")
