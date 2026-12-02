@@ -9,3 +9,10 @@ UserNet upstream installs its privileged TUN helper on demand, with invoking-use
 Experimental installed-system provisioning: a separate fixed polkit action installs the pinned UserNet DEB after size, hash and identity checks. It does not activate the privileged helper or TUN. CI exercises package installation without an account and checks the helper remains inactive and default routes unchanged. Proxy lifecycle and account-based routing still require acceptance.
 
 Complete engineering preload optionally installs the exact original UserNet package and reviewed Ubuntu EGL/runtime dependencies into a disposable target root. The image must not enable the privileged TUN helper; no account, configuration, autoconnection or shared identity is provisioned. Offline installed-image validation launches the original process as the authenticated desktop user and verifies unchanged default routes. Graphical acceptance and actual proxy/VPN configuration still require testing.
+
+
+## Permissive LZO decoder candidate
+
+The pinned UserNet source-build branch now carries a candidate patch against the exact MetaCubeX/mihomo v1.19.33 source. It replaces the sole identified GPL-2.0-only OpenVPN LZO decoder with the pinned `github.com/go-compressions/lzo` v0.4.1 BSD-3-Clause decoder. The replacement tag resolves to commit `7078fdbdeade92b3e620d793e9f4a999ac9bbccf`; the patch keeps the OpenVPN 0x66/0xFA framing, bounds compressed output to 1 MiB, and adds literal, back-reference, malformed-input and expansion-limit tests. The build recipe runs the replacement's native and pure-Go test suites, OpenVPN protocol tests, the complete Mihomo/UserNet Go tests and vulnerability checks.
+
+This is a candidate source-build change, not a legal approval. The source package remains blocked from redistribution until the Flutter `proxy` and `rust_api` license placeholders and the supplemental MetaCubeX/chacha license evidence receive manual review. The current Aurora Complete ISO does not preload UserNet or NetBird; both remain explicit on-demand integrations, and no account, subscription, route, DNS or TUN configuration is provisioned automatically.
