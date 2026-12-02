@@ -182,6 +182,7 @@ class UserNetTests(unittest.TestCase):
     def test_lzo_replacement_patch_is_pinned_and_bounded(self):
         manifest = json.loads((ROOT / "config/upstream/usernet-go-license-compatibility.json").read_text())
         record = manifest["patched_upstream"]
+        replacement = manifest["replacement"]
         patch_path = ROOT / record["patch_file"]
         self.assertTrue(patch_path.is_file())
         self.assertEqual(hashlib.sha256(patch_path.read_bytes()).hexdigest(), record["patch_sha256"])
@@ -189,8 +190,8 @@ class UserNetTests(unittest.TestCase):
         self.assertIn("github.com/go-compressions/lzo", patch)
         self.assertIn("maxOpenVPNDecompressedPacketSize", patch)
         self.assertIn("TestLzo1xDecompressSafeBoundsExpansion", patch)
-        self.assertEqual(record["replacement_license"], "BSD-3-Clause")
-        self.assertEqual(record["replacement_commit"], "7078fdbdeade92b3e620d793e9f4a999ac9bbccf")
+        self.assertEqual(replacement["license"], "BSD-3-Clause")
+        self.assertEqual(replacement["source_commit"], "7078fdbdeade92b3e620d793e9f4a999ac9bbccf")
 
     def test_build_script_records_actual_flclashcore_linked_modules(self):
         script = (ROOT / "scripts/ci/build-usernet-source-package.sh").read_text()
