@@ -49,13 +49,13 @@ APPS = {
     "edge": App("Microsoft Edge", "Разработка и браузеры", "Официальный пакет Microsoft", "localzet-catalog-edge", native="/usr/bin/microsoft-edge-stable", website="https://www.microsoft.com/edge"),
     "office": App(
         "ONLYOFFICE", "Офис",
-        "Flathub · AGPL-3.0 · host filesystem + network access",
+        "Flathub · AGPL-3.0 · host filesystem, network, display, audio and GPU access",
         "localzet-catalog-office",
         native="/usr/bin/onlyoffice-desktopeditors",
         flatpak_id="org.onlyoffice.desktopeditors",
         website="https://www.onlyoffice.com/download-desktop",
         license="AGPL-3.0",
-        permissions=("host filesystem", "network"),
+        permissions=("host filesystem", "network", "X11/Wayland display", "PulseAudio audio", "GPU/DRI", "IPC"),
     ),
     "microsoft365": App("Microsoft 365", "Офис", "Веб-версия; настольная версия требует лицензии и Windows", "com.localzet.Microsoft365Web", website="https://www.microsoft365.com/"),
 }
@@ -94,11 +94,11 @@ def install_disclosure(key: str) -> str:
     if app.license:
         lines.append(f"Лицензия: {app.license}.")
     if app.permissions:
-        lines.append("Разрешения upstream: " + " + ".join(app.permissions) + ".")
+        lines.append("Разрешения upstream: " + ", ".join(app.permissions) + ".")
     if key == "office" and "host filesystem" in app.permissions:
         lines.append(
-            "Редактор может читать и изменять доступные вашему пользователю файлы "
-            "и обращаться к сети. Не считайте его изолированным от документов."
+            "Доступ host filesystem позволяет читать и изменять файлы, доступные "
+            "вашему пользователю. Не считайте редактор изолированным от документов."
         )
     lines.extend((
         "Точный размер загрузки и размер после установки (download size / installed size) "
