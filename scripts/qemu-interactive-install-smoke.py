@@ -450,9 +450,13 @@ class Guest:
                 print("PASS: OCR confirms the actual populated GNOME Files drawable", flush=True)
                 self._files_drawable_captured = True
             if b"LOCALZET_CANDIDATE_ABOUT_CAPTURE_READY" in lines and not getattr(self, "_about_qmp_captured", False):
-                # Dismiss a first-session Shell/Command Hub overlay so the
-                # capture proves the actual Control Center page underneath.
+                # The first-session Localzet Components window is a separate
+                # GTK application, not the gnome-control-center process. It can
+                # remain above the freshly launched About window even after the
+                # Control Center process was restarted. Dismiss Shell overlays,
+                # then close that foreground Components window before capture.
                 self.key("esc")
+                self.key("alt-f4")
                 self.wake_display()
                 time.sleep(2)
                 self.capture("about")
