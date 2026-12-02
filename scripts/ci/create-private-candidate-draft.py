@@ -301,7 +301,75 @@ def upload_private_draft(repo: str, tag: str, commit: str, title: str, notes: Pa
     return final["html_url"]
 
 
-def main() -> int:
+def validate_context(repo: str, commit: str, ref_name: str) -> None:
+    if repo != "localzet/os" or ref_name != "integration/aurora-professional-candidate":
+        raise ValueError("Private draft upload is restricted to localzet/os on the exact candidate branch")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("GITHUB_SHA must be a full 40-character commit SHA")
+
+
+def prepare_candidate(
+    *,
+    iso: Path,
+    checksum_file: Path,
+    inventory_path: Path,
+    blocked_report: Path,
+    evidence_root: Path,
+    output_dir: Path,
+    chunk_bytes: int,
+    commit: str,
+) -> dict:
+    if not iso.is_file() or iso.is_symlink() or iso.name != ISO_NAME:
+        raise ValueError(f"Expected a regular {ISO_NAME}")
+    if not checksum_file.is_file() or checksum_file.is_symlink():
+        raise ValueError("Missing regular ISO checksum file")
+    if not evidence_root.is_dir() or evidence_root.is_symlink():
+        raise ValueError("Missing candidate evidence directory")
+    if output_dir.is_symlink():
+        raise ValueError("Output directory must not be a symlink")
+    inventory = require_blocked_inventory(inventory_path, blocked_report)
+    build_commit = (evidence_root / "BUILD-COMMIT").read_text(encoding="utf-8").strip()
+    if build_commit != commit:
+        raise ValueError("ISO provenance commit does not match the workflow SHA")
+    iso_digest = read_iso_digest(checksum_file, iso)
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    parts = write_parts(iso, output_dir, chunk_bytes)
+    parts_file, iso_file, reassemble = write_checksums(parts, iso_digest, output_dir)
+    notice = write_notice(output_dir, commit, iso_digest, inventory, parts)
+    notes = write_release_notes(output_dir, commit, iso_digest, inventory, parts)
+    evidence = write_evidence_zip(
+        evidence_root, output_dir,
+        [parts_file, iso_file, reassemble, notice, notes],
+    )
+    assets = [*parts, parts_file, iso_file, reassemble, notice, evidence]
+    for asset in assets:
+        if asset.stat().st_size > MAX_RELEASE_ASSET_BYTES:
+            raise ValueError(f"Release asset exceeds 2 GiB: {asset.name}")
+
+    short = commit[:12]
+    tag = f"private-aurora-professional-rc-{short}"
+    title = f"Private Aurora Professional engineering candidate {short}"
+    plan = {
+        "schema": 1,
+        "visibility": "unpublished-draft",
+        "public_release": False,
+        "tag": tag,
+        "commit": commit,
+        "iso": ISO_NAME,
+        "iso_sha256": iso_digest,
+        "package_count": inventory["package_count"],
+        "license_review_required": len(inventory["license_review_required"]),
+        "assets": [{"name": p.name, "size": p.stat().st_size, "sha256": sha256_file(p)} for p in assets],
+        "reassembly": reassemble.name,
+        "notice": notice.name,
+    }
+    plan_path = output_dir / "private-candidate-release-plan.json"
+    plan_path.write_text(json.dumps(plan, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
+    return {"plan": plan, "tag": tag, "title": title, "assets": assets, "notes": notes}
+
+
+def main_from_args(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--iso", required=True, type=Path)
     parser.add_argument("--sha256-file", required=True, type=Path)
@@ -311,87 +379,54 @@ def main() -> int:
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--chunk-bytes", type=int, default=DEFAULT_CHUNK_BYTES)
     parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     try:
         repo = os.environ.get("GITHUB_REPOSITORY", "")
         commit = os.environ.get("GITHUB_SHA", "")
         ref_name = os.environ.get("GITHUB_REF_NAME", "")
-        if repo != "localzet/os" or ref_name != "integration/aurora-professional-candidate":
-            raise ValueError("Private draft upload is restricted to localzet/os on the exact candidate branch")
-        if not re.fullmatch(r"[0-9a-f]{40}", commit):
-            raise ValueError("GITHUB_SHA must be a full 40-character commit SHA")
-        if not args.iso.is_file() or args.iso.is_symlink() or args.iso.name != ISO_NAME:
-            raise ValueError(f"Expected a regular {ISO_NAME}")
-        if not args.sha256_file.is_file() or args.sha256_file.is_symlink():
-            raise ValueError("Missing regular ISO checksum file")
-        if not args.evidence_root.is_dir() or args.evidence_root.is_symlink():
-            raise ValueError("Missing candidate evidence directory")
-        inventory = require_blocked_inventory(args.inventory, args.blocked_report)
-        build_commit = (args.evidence_root / "BUILD-COMMIT").read_text(encoding="utf-8").strip()
-        if build_commit != commit:
-            raise ValueError("ISO provenance commit does not match the workflow SHA")
-        iso_digest = read_iso_digest(args.sha256_file, args.iso)
-
-        args.output_dir.mkdir(parents=True, exist_ok=True)
-        parts = write_parts(args.iso, args.output_dir, args.chunk_bytes)
-        parts_file, iso_file, reassemble = write_checksums(parts, iso_digest, args.output_dir)
-        notice = write_notice(args.output_dir, commit, iso_digest, inventory, parts)
-        notes = write_release_notes(args.output_dir, commit, iso_digest, inventory, parts)
-        evidence = write_evidence_zip(
-            args.evidence_root, args.output_dir,
-            [parts_file, iso_file, reassemble, notice, notes],
+        validate_context(repo, commit, ref_name)
+        prepared = prepare_candidate(
+            iso=args.iso,
+            checksum_file=args.sha256_file,
+            inventory_path=args.inventory,
+            blocked_report=args.blocked_report,
+            evidence_root=args.evidence_root,
+            output_dir=args.output_dir,
+            chunk_bytes=args.chunk_bytes,
+            commit=commit,
         )
-        assets = [*parts, parts_file, iso_file, reassemble, notice, evidence]
-        for asset in assets:
-            if asset.stat().st_size > MAX_RELEASE_ASSET_BYTES:
-                raise ValueError(f"Release asset exceeds 2 GiB: {asset.name}")
-
-        short = commit[:12]
-        tag = f"private-aurora-professional-rc-{short}"
-        title = f"Private Aurora Professional engineering candidate {short}"
-        plan = {
-            "schema": 1,
-            "visibility": "unpublished-draft",
-            "public_release": False,
-            "tag": tag,
-            "commit": commit,
-            "iso": ISO_NAME,
-            "iso_sha256": iso_digest,
-            "package_count": inventory["package_count"],
-            "license_review_required": len(inventory["license_review_required"]),
-            "assets": [{"name": p.name, "size": p.stat().st_size, "sha256": sha256_file(p)} for p in assets],
-            "reassembly": reassemble.name,
-            "notice": notice.name,
-        }
-        plan_path = args.output_dir / "private-candidate-release-plan.json"
-        plan_path.write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
         if args.dry_run:
-            print(json.dumps(plan, indent=2, sort_keys=True))
+            print(json.dumps(prepared["plan"], indent=2, sort_keys=True))
             return 0
         if not os.environ.get("GH_TOKEN"):
             raise ValueError("GH_TOKEN is required for the private draft upload")
-        url = upload_private_draft(repo, tag, commit, title, notes, assets)
+        url = upload_private_draft(
+            repo, prepared["tag"], commit, prepared["title"], prepared["notes"], prepared["assets"]
+        )
         output = os.environ.get("GITHUB_OUTPUT")
         if output:
             with open(output, "a", encoding="utf-8") as stream:
-                stream.write(f"draft_url={url}\n")
-                stream.write(f"draft_tag={tag}\n")
-                stream.write(f"iso_sha256={iso_digest}\n")
+                stream.write(f"draft_url={url}\\n")
+                stream.write(f"draft_tag={prepared['tag']}\\n")
+                stream.write(f"iso_sha256={prepared['plan']['iso_sha256']}\\n")
         summary = os.environ.get("GITHUB_STEP_SUMMARY")
         if summary:
             with open(summary, "a", encoding="utf-8") as stream:
-                stream.write("## Private engineering draft created\n\n")
-                stream.write(f"[Open the unpublished draft release]({url})\n\n")
-                stream.write(f"ISO SHA-256: `{iso_digest}`\n\n")
-                stream.write("The draft is not a public release. Do not publish or redistribute it.\n")
+                stream.write("## Private engineering draft created\\n\\n")
+                stream.write(f"[Open the unpublished draft release]({url})\\n\\n")
+                stream.write(f"ISO SHA-256: `{prepared['plan']['iso_sha256']}`\\n\\n")
+                stream.write("The draft is not a public release. Do not publish or redistribute it.\\n")
         print(f"PRIVATE_DRAFT_URL={url}")
-        print(f"ISO_SHA256={iso_digest}")
+        print(f"ISO_SHA256={prepared['plan']['iso_sha256']}")
         return 0
     except (OSError, ValueError, RuntimeError, KeyError, json.JSONDecodeError) as exc:
         print(f"Private candidate draft failed closed: {exc}", file=sys.stderr)
         return 1
+
+
+def main() -> int:
+    return main_from_args()
 
 
 if __name__ == "__main__":
