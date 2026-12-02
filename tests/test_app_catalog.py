@@ -78,12 +78,12 @@ class AppCatalogTests(unittest.TestCase):
             "pulseaudio audio",
             "gpu/dri",
             "ipc",
-            "доступ host filesystem позволяет",
+            "host filesystem даёт доступ",
             "не считайте редактор изолированным",
             "download size",
             "installed size",
             "до загрузки",
-            "обновления поступают через flathub",
+            "обновления: flathub",
             "до второго подтверждения",
         ):
             with self.subTest(phrase=phrase):
