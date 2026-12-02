@@ -170,7 +170,25 @@ if [[ ! -f "$root/usr/share/doc/budgie-wallpapers-resolute/copyright" ]]; then
     echo "Missing upstream Budgie wallpaper copyright notice" >&2
     exit 2
 fi
-chroot "$root" dconf update
+if ! chroot "$root" sh -c 'command -v dconf >/dev/null && command -v gsettings >/dev/null'; then
+    echo "FAIL: dconf CLI or gsettings is missing from the installed rootfs" >&2
+    exit 2
+fi
+if ! dconf_update_output="$(chroot "$root" dconf update 2>&1)"; then
+    printf 'FAIL: dconf update failed for the GDM/user system databases:\\n%s\\n' "$dconf_update_output" >&2
+    printf 'GDM profile:\\n' >&2
+    cat "$gdm_profile" >&2
+    printf 'Localzet GDM defaults:\\n' >&2
+    cat "$root/etc/dconf/db/localzet-gdm.d/00-brand" >&2
+    exit 2
+fi
+if [[ -n "$dconf_update_output" ]]; then
+    printf '%s\\n' "$dconf_update_output"
+fi
+if [[ ! -s "$root/etc/dconf/db/localzet-gdm" ]]; then
+    echo "FAIL: dconf update did not compile /etc/dconf/db/localzet-gdm" >&2
+    exit 2
+fi
 assert_gsettings() {
     local profile="$1" schema="$2" key="$3" expected="$4" actual
     if ! actual="$(chroot "$root" env DCONF_PROFILE="$profile" GSETTINGS_BACKEND=dconf gsettings get "$schema" "$key")"; then
