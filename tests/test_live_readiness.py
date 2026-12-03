@@ -1,15 +1,28 @@
 import importlib.util
 from pathlib import Path
+import sys
 import unittest
 from unittest.mock import patch
 
 SOURCE = Path(__file__).resolve().parents[1] / "packaging/live/localzet-live-ready.py"
+sys.path.insert(0, str(SOURCE.parents[2] / "scripts"))
+from qemu_serial import has_serial_marker, normalized_serial_lines, serial_integer
+
 spec = importlib.util.spec_from_file_location("live_readiness", SOURCE)
 probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)
 
 
 class LiveReadinessTests(unittest.TestCase):
+    def test_ready_serial_messages_terminate_an_existing_console_prompt(self):
+        vt_marker, ready_marker = probe.serial_ready_messages(2)
+        serial = b"Ubuntu ttyS0 login: " + vt_marker + ready_marker
+
+        lines = normalized_serial_lines(serial)
+        self.assertIn(b"Ubuntu ttyS0 login: ", lines)
+        self.assertEqual(serial_integer(serial, b"LOCALZET_LIVE_GRAPHICAL_VT"), 2)
+        self.assertTrue(has_serial_marker(serial, b"LOCALZET_LIVE_READY"))
+
     def check_session(self, properties, shell=True, active_vt=None):
         current_vt = [active_vt or f"tty{properties.get('VTNr', '2')}"]
 

@@ -41,13 +41,21 @@ gtk-theme='Localzet-Aurora-Blue'
 sources=[('xkb', 'us'), ('xkb', 'ru')]
 EOF
 chroot "$root" dconf update
+mkdir -p "$root/var/lib/AccountsService/users"
+cat > "$root/var/lib/AccountsService/users/localzet" <<'EOF'
+[User]
+XSession=localzet
+SystemAccount=false
+EOF
+chmod 0600 "$root/var/lib/AccountsService/users/localzet"
 blue_theme_css="$root/usr/share/themes/Localzet-Aurora-Blue/gtk-4.0/gtk.css"
-gtk_skel_css="$root/etc/skel/.config/gtk-4.0/gtk.css"
 [[ -f "$blue_theme_css" ]] || {
     echo "Aurora Blue GTK4 stylesheet missing from the desktop package" >&2; exit 2;
 }
+gtk_skel_css="$root/etc/skel/.config/gtk-4.0/gtk.css"
 mkdir -p "$(dirname "$gtk_skel_css")"
 {
+    printf '%s\n' '@import url("resource:///com/ubuntu/themes/Yaru-dark/4.0/gtk.css");'
     printf '%s\n' '/* Localzet Aurora override start */'
     sed '/^[[:space:]]*@import[[:space:]]/d' "$blue_theme_css"
     printf '%s\n' '/* Localzet Aurora override end */'
@@ -91,6 +99,8 @@ if [[ "${LOCALZET_LIVE_VISUAL_TEST:-0}" == 1 ]]; then
     install -D -m 0644 /dev/null "$root/usr/lib/localzet/localzet-visual-test-mode"
     install -D -m 0644 "$LOCALZET_REPO/scripts/gnome-visual-test-agent.py" \
         "$root/usr/lib/localzet/gnome-visual-test-agent.py"
+    install -D -m 0644 "$LOCALZET_REPO/scripts/gnome-test-mpris.py" \
+        "$root/usr/lib/localzet/gnome-test-mpris.py"
     install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-visual-test-agent.service" \
         "$root/usr/lib/systemd/system/localzet-visual-test-agent.service"
     install -D -m 0644 "$LOCALZET_REPO/packaging/live/90-localzet-visual-test-uaccess.rules" \

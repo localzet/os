@@ -15,6 +15,18 @@ class QemuSerialTests(unittest.TestCase):
     def test_normalizes_systemd_ansi_clear_and_crlf(self):
         self.assertTrue(has_serial_marker(b"\x1b[KLOCALZET_LIVE_READY\r\n", self.marker))
 
+    def test_completed_osc_sequences_do_not_consume_following_markers(self):
+        serial = (
+            b"\x1b]104\x1b\\\x1b[0m\x1b[?7h"
+            b"\r\nLOCALZET_LIVE_GRAPHICAL_VT=2\r\n"
+            b"\x1b]104;reset\x07LOCALZET_LIVE_READY\r\n"
+        )
+
+        self.assertEqual(
+            serial_integer(serial, b"LOCALZET_LIVE_GRAPHICAL_VT"), 2
+        )
+        self.assertTrue(has_serial_marker(serial, self.marker))
+
     def test_accepts_plain_exact_line(self):
         self.assertTrue(has_serial_marker(b"booting\nLOCALZET_LIVE_READY\n", self.marker))
 

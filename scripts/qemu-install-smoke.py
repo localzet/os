@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from qemu_accel import choose_acceleration
 from qemu_serial import has_serial_marker, normalized_serial_lines
 
 SIZE = 32 * 1024**3
@@ -27,20 +28,35 @@ def drive(path: Path, name: str, serial: str) -> list[str]:
             "-device", f"virtio-blk-pci,drive={name},serial={serial}"]
 
 
+def firmware_args(firmware: str, ovmf_code: Path | None,
+                  ovmf_vars: Path | None) -> list[str]:
+    if firmware == "bios":
+        if ovmf_code is not None or ovmf_vars is not None:
+            raise ValueError("BIOS mode must not attach UEFI firmware images")
+        return []
+    if firmware != "uefi" or ovmf_code is None or ovmf_vars is None:
+        raise ValueError("UEFI mode requires OVMF code and variable images")
+    return ["-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
+            "-drive", f"if=pflash,format=raw,file={ovmf_vars}"]
+
+
 def boot(args, scratch: Path, target: Path, sentinel: Path | None,
          marker: str, label: str, timeout: int) -> None:
-    vars_file = scratch / f"{label}.fd"
-    shutil.copyfile(args.ovmf_vars, vars_file)
     serial = args.logs / f"{label}.serial.log"
     errors = args.logs / f"{label}.qemu.log"
-    accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
+    accel = args.accel
     cpu = "host" if accel == "kvm" else "max"
     cmd = ["qemu-system-x86_64", "-machine", "q35", "-accel", accel,
            "-cpu", cpu, "-m", "5120", "-smp", "2", "-nic", "none",
            "-vga", "virtio", "-display", "none", "-monitor", "none",
-           "-no-reboot", "-serial", f"file:{serial}",
-           "-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf_code}",
-           "-drive", f"if=pflash,format=raw,file={vars_file}"]
+           "-no-reboot", "-serial", f"file:{serial}"]
+    vars_path = None
+    if args.firmware == "uefi":
+        vars_file = scratch / f"{label}.fd"
+        shutil.copyfile(args.ovmf_vars, vars_file)
+        vars_path = vars_file
+    cmd += firmware_args(args.firmware, args.ovmf_code,
+                         vars_path if args.firmware == "uefi" else None)
     cmd += drive(target, "target", "LZ_INSTALL_TARGET")
     if sentinel is not None:
         cmd += drive(sentinel, "sentinel", "LZ_KEEP_DISK")
@@ -84,15 +100,31 @@ def boot(args, scratch: Path, target: Path, sentinel: Path | None,
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("iso", type=Path)
-    p.add_argument("--ovmf-code", type=Path, required=True)
-    p.add_argument("--ovmf-vars", type=Path, required=True)
+    p.add_argument("--firmware", choices=("uefi", "bios"), default="uefi")
+    p.add_argument("--accel", choices=("auto", "kvm", "tcg"), default="auto")
+    p.add_argument("--ovmf-code", type=Path)
+    p.add_argument("--ovmf-vars", type=Path)
     p.add_argument("--logs", type=Path, required=True)
     args = p.parse_args()
-    for attr in ("iso", "ovmf_code", "ovmf_vars"):
+    for attr in ("iso",):
         path = getattr(args, attr).resolve(strict=True)
         if not path.is_file():
             p.error(f"{attr} must be a regular file")
         setattr(args, attr, path)
+    if args.firmware == "uefi":
+        if not args.ovmf_code or not args.ovmf_vars:
+            p.error("UEFI requires --ovmf-code and --ovmf-vars")
+        for attr in ("ovmf_code", "ovmf_vars"):
+            path = getattr(args, attr).resolve(strict=True)
+            if not path.is_file():
+                p.error(f"{attr} must be a regular file")
+            setattr(args, attr, path)
+    elif args.ovmf_code or args.ovmf_vars:
+        p.error("BIOS mode does not accept OVMF firmware files")
+    try:
+        args.accel = choose_acceleration(args.accel)
+    except ValueError as error:
+        p.error(str(error))
     args.logs = args.logs.resolve()
     args.logs.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="lz-install-") as name:

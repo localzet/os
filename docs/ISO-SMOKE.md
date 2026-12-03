@@ -1,6 +1,6 @@
 # ISO boot smoke testing
 
-The harness tests a supplied x86-64 ISO, not a source checkout. It uses QEMU KVM when accessible, otherwise TCG, no network, no host disk passthrough, and a temporary copy of UEFI NVRAM. It fails if the guest does not emit the exact expected serial line before the timeout.
+The harness tests a supplied x86-64 ISO, not a source checkout. It uses KVM when accessible and refuses to silently fall back to CPU-heavy TCG. To opt into TCG, pass `--accel tcg` explicitly; avoid this on a loaded laptop. The guest has no network or host disk passthrough, and UEFI uses a temporary copy of NVRAM. The harness fails if the guest does not emit the exact expected serial line before the timeout.
 
 ## Guest contract
 
@@ -8,7 +8,7 @@ A future Live image must enable serial output on ttyS0 and emit a unique line su
 
 ## Run
 
-On a Linux host with qemu-system-x86 and ovmf installed, use the matching OVMF CODE and VARS pair from your distribution (paths below are examples).
+On a Linux host with qemu-system-x86 and ovmf installed, use the matching OVMF CODE and VARS pair from your distribution (paths below are examples). Automatic mode requires accessible `/dev/kvm`; pass `--accel tcg` to explicitly accept slower, CPU-intensive emulation.
 
 ```sh
 python3 scripts/qemu-iso-smoke.py dist/localzet.iso \

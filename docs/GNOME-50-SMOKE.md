@@ -1,66 +1,85 @@
 # GNOME 50 live-session visual review
 
-The visual gate uses a freshly built Ubuntu 26.04 Live ISO booted as a regular
-GNOME 50 Wayland session in QEMU. `scripts/qemu-live-visual.py` drives the UI
-through QMP and saves the virtual display framebuffer; it does not call the
-GNOME Shell screenshot D-Bus API. The capture artifact records QEMU version,
-guest resolution, scene, theme and SHA-256 for each PNG.
+The visual gate boots a freshly assembled Ubuntu 26.04 Live ISO into a regular
+GNOME 50 Wayland session in QEMU. `scripts/qemu-live-visual.py` controls the
+isolated guest through its test-only virtio-serial helper and saves the real
+virtual display framebuffer through QMP. It does not use GNOME Shell's
+screenshot D-Bus API. Each manifest record contains the scene, theme, window
+readiness, resolution and image SHA-256.
 
-Earlier DevKit/Xvfb captures are rejected as visual evidence. The previous
-Blue/Purple/Black captures differed only around a small panel glyph and did not
-establish that the full interface follows the selected theme. A successful
-capture run means only that frames were obtained; it is not a visual quality or
-design-acceptance result.
+The recorded local evidence includes three earlier Live ISO QMP sessions:
 
-## Required capture matrix
+- `dist/gnome-visual-6ba-local-session12/`: 32 frames at 1536×1024.
+- `dist/gnome-visual-6ba-local-session13-1920x1080/`: 32 frames at 1920×1080.
+- `dist/gnome-visual-6ba-local-session14-2560x1440/`: 32 frames at 2560×1440.
+- Each run discovered the active graphical VT from guest state; all screenshots
+  came from the Live ISO's GNOME 50 Wayland session through QMP.
+- Blue, Purple and Black were applied through Localzet Settings; the test then
+  restored a deliberately distinct user-scoped GNOME source state.
+- The first-login Blue desktop and Nautilus were captured before changing the
+  theme. The remaining matrix includes desktop, Nautilus, Launcher, Quick
+  Settings, Appearance, Settings, Ptyxis and a notification for each theme.
+- The Shell log report has zero JS errors. The installed `Localzet` icon theme
+  resolves its two bundled Localzet marks; five checked upstream application
+  icons resolve to their installed Yaru PNGs.
 
-At 1536×1024, capture each theme after applying it in Localzet Settings:
+A later disposable test-only ISO run on 2026-12-02 captured 32 scenes at
+1920×1080. It verified nearly opaque matte surfaces in Appearance for Blue,
+Purple and Black, applied each theme through the UI, and restored a distinct
+user-scoped GNOME state. The final manifest also records each captured Settings
+surface color check. Its local artifacts are under
+`/home/zorin/.localzet-scale-rebuild-20261202-2/aurora-matte-1/visual-v4-regression-1920x1080/`;
+this is not the verified distribution ISO in `dist/`.
 
-- Desktop with the approved mountain wallpaper and the complete Localzet Dock.
-- Nautilus, Localzet launcher, GNOME Quick Settings, Appearance, Settings home,
-  Ptyxis with the selected Aurora palette, and a visible notification.
-- The original pre-change Appearance and desktop after restore.
+All three runs used the default 100% GNOME scale. High-DPI/fractional scaling,
+multi-monitor behavior and accessibility are separate open checks.
 
-The first-login Blue desktop must also be captured before changing the session.
-The scenario then sets a distinct user-scoped restore source, applies all three
-themes through the Appearance UI, and restores the source. This makes restore
-observable while preserving evidence of the installed first-login defaults.
-The test-only guest helper starts Ptyxis as a separate instance for each
-capture and requests the current profile UUID explicitly. Readiness includes
-the selected profile and palette; QMP then checks the rendered framebuffer
-background against that Aurora palette before accepting the capture.
+To repeat the two additional framebuffer geometries:
 
-## Inspecting the result
+```sh
+python3 scripts/qemu-live-visual.py dist/localzet-live-verified.iso \
+  --out dist/gnome-visual-review-1920x1080 --resolution 1920x1080
+python3 scripts/qemu-live-visual.py dist/localzet-live-verified.iso \
+  --out dist/gnome-visual-review-2560x1440 --resolution 2560x1440
+```
 
-1. Download the `localzet-gnome-50-qemu-screens` artifact from the pull request
-   workflow and read `manifest.json` for capture provenance.
-2. Inspect every Blue, Purple and Black scene at native resolution. Confirm
-   that the mountain wallpaper and all installed Dock entries are visible on
-   the desktop; compare shell colors, GTK surfaces, spacing, icon geometry and
-   glass treatment against the matching approved PNG.
-3. Check that Appearance visibly marks the active theme, applying each choice
-   changes the full interface, and Restore returns the distinct saved source.
-4. Inspect `installed-icon-resolution-page-1.png` through `-page-4.png`. The GTK
-   check resolves all 120 names against the active installed theme; the frames
-   show the resolved file paths for each name and upstream Nautilus/Ptyxis.
-   Confirm Localzet artwork resolves inside `Localzet`, while application icons
-   resolve outside that directory. Inspect Nautilus at rendered size too.
-5. Inspect `shell-log-check.png` after the theme changes and restore; it must
-   show `LOCALZET_SHELL_LOG_RESULT PASS js_errors=0`.
-6. Record concrete mismatches and fix them before asking the owner to accept the
-   design. Do not infer visual quality from filenames, hashes, or pixel-change
-   percentages alone.
+Automatic acceleration requires accessible `/dev/kvm`. The harness refuses
+to start CPU-heavy TCG implicitly; use `--accel tcg` only when the host can
+handle software emulation. CI selects and passes its acceleration mode.
 
-## Acceptance criteria
+## Review the artifact
 
-- The full GNOME 50 Wayland Live session reaches the QEMU readiness marker.
-- All required scenes for Blue/Purple/Black and restore have recorded provenance.
-- Human review confirms distinct styling across the full interface and compares
-  it with the approved references.
-- Nautilus shows resolved installed icon names and upstream third-party icons.
-- No `JS ERROR` appears during the captured session.
-- The owner accepts the visual result before the PR gate is marked complete.
+1. Read `manifest.json` and confirm `guest_image`, `capture_method`, resolution,
+   active graphical VT, scene readiness and SHA-256 values.
+2. Inspect `blue-desktop.png`, `purple-desktop.png` and `black-desktop.png`.
+   Confirm the mountain wallpaper, complete Dock, compact top panel and the
+   intended theme palette.
+3. Inspect the corresponding `*-nautilus.png`, `*-launcher.png`,
+   `*-quick-settings.png`, `*-appearance.png`, `*-settings.png`,
+   `*-terminal.png` and `*-notifications.png` frames. Confirm that windows and
+   popovers are visible and that Appearance marks the active choice.
+4. Compare the scenes with the approved concept boards. For this worktree the
+   originals were found in the user's Downloads folder and copied unmodified to
+   `.les/aurora-media-20261202/references/`; their SHA-256 values and dimensions
+   are recorded in `reference-comparison-manifest.json`. The contact sheet
+   `approved-vs-historical-v22.png` compares those boards with a historical ISO
+   capture. Concept boards are presentation layouts, not pixel-aligned native
+   GNOME screenshots, and that historical ISO has no source commit ID, so the
+   sheet is not current-diff acceptance. Record concrete mismatches in surface
+   treatment, spacing, wallpaper crop, radius, icon size or icon geometry;
+   hashes and changed-pixel percentages are not visual quality scores.
+5. Inspect `restored-appearance.png` and `restored-desktop.png`; compare their
+   GSettings values with `restored_state` in the manifest.
+6. Review `icon-resolution.json` for the installed icon theme and resolved
+   upstream application icons, and `shell-log-report.json` for Shell errors.
 
-The capture VM is disposable and has no network interface. If a run fails,
-inspect its uploaded serial log and keep the PR draft. Never weaken GNOME
-screenshot or D-Bus protections to obtain a frame.
+The latest locally reviewed set is not owner acceptance. Keep the PR visual
+gate open until the owner records a decision. The disposable VM has no network
+interface, so network tiles, Wi-Fi behavior and connected hardware are outside
+this evidence. Display scaling, accessibility, multiple displays, Secure Boot,
+and physical installation also require separate checks.
+
+Earlier DevKit/Xvfb captures are rejected as visual evidence. A successful QMP
+run establishes that real frames were obtained; it does not by itself establish
+design quality or release readiness. Never weaken GNOME screenshot or D-Bus
+protections to obtain a frame.

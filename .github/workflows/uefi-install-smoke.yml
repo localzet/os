@@ -1,10 +1,13 @@
-name: UEFI installation smoke
+name: Installation smoke (BIOS and UEFI)
 on:
   workflow_dispatch:
   pull_request:
     paths:
       - 'packaging/installer/**'
       - 'scripts/qemu-install-smoke.py'
+      - 'scripts/qemu_accel.py'
+      - 'tests/test_qemu_install_smoke.py'
+      - 'tests/test_installer_staging.py'
       - '.github/workflows/uefi-install-smoke.yml'
       - 'scripts/build-live-rootfs.sh'
       - 'scripts/assemble-live-iso.sh'
@@ -26,28 +29,41 @@ jobs:
           for script in scripts/build-live-rootfs.sh scripts/assemble-live-iso.sh packaging/live/customize-rootfs.sh packaging/installer/*.sh; do
             bash -n "$script"
           done
-          python3 -m py_compile scripts/qemu-install-smoke.py
+          python3 -m py_compile scripts/qemu-install-smoke.py scripts/qemu_accel.py
       - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y mmdebstrap ubuntu-keyring squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf acl
           if test -c /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          qemu_accel=tcg
+          if test -r /dev/kvm && test -w /dev/kvm; then qemu_accel=kvm; fi
+          echo "LOCALZET_QEMU_ACCEL=$qemu_accel" >> "$GITHUB_ENV"
       - name: Build private test ISO
         run: |
           mkdir -p dist
           sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_INSTALL_TEST=1 bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/install-root"
           sudo env LOCALZET_INSTALL_TEST=1 bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/install-root" "$PWD/dist/install-test-only.iso"
-      - name: Install and reboot from dedicated virtual SSD
+      - name: Install and reboot from dedicated virtual SSD (UEFI)
         run: |
           python3 scripts/qemu-install-smoke.py dist/install-test-only.iso \
+            --firmware uefi \
+            --accel "$LOCALZET_QEMU_ACCEL" \
             --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd \
             --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd \
-            --logs dist/install-logs
+            --logs dist/install-logs-uefi
+      - name: Install and reboot from dedicated virtual SSD (BIOS)
+        run: |
+          python3 scripts/qemu-install-smoke.py dist/install-test-only.iso \
+            --firmware bios \
+            --accel "$LOCALZET_QEMU_ACCEL" \
+            --logs dist/install-logs-bios
       - name: Upload diagnostic logs (never test ISO or disks)
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: localzet-install-test-logs
-          path: dist/install-logs/
+          path: |
+            dist/install-logs-uefi/
+            dist/install-logs-bios/
           if-no-files-found: warn
           retention-days: 7

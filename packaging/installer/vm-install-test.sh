@@ -2,7 +2,8 @@
 # Test-only installer. Never distributed in the ordinary Live ISO.
 # Invoked in a private mount namespace of a disposable QEMU guest.
 set -Eeuo pipefail
-[[ $EUID == 0 && -d /sys/firmware/efi ]] || exit 2
+[[ $EUID == 0 ]] || exit 2
+if [[ -d /sys/firmware/efi ]]; then firmware=uefi; else firmware=bios; fi
 grep -qw 'boot=casper' /proc/cmdline
 grep -qw 'localzet.install-test=1' /proc/cmdline
 grep -qiE 'qemu|kvm' /sys/class/dmi/id/product_name /sys/class/dmi/id/sys_vendor
@@ -35,9 +36,15 @@ trap 'printf "\nLOCALZET_INSTALL_FAILED line=%s\n" "$LINENO" > /dev/ttyS0' ERR
 # The only destructive device is the exact, previously validated QEMU target.
 [[ "$(readlink -e "$byid")" == "$disk" ]]
 parted -s "$disk" mklabel gpt
-parted -s "$disk" mkpart ESP fat32 1MiB 513MiB
-parted -s "$disk" set 1 esp on
-parted -s "$disk" mkpart root ext4 513MiB 100%
+if [[ "$firmware" == uefi ]]; then
+    parted -s "$disk" mkpart ESP fat32 1MiB 513MiB
+    parted -s "$disk" set 1 esp on
+    parted -s "$disk" mkpart root ext4 513MiB 100%
+else
+    parted -s "$disk" mkpart BIOSBOOT 1MiB 3MiB
+    parted -s "$disk" set 1 bios_grub on
+    parted -s "$disk" mkpart root ext4 3MiB 100%
+fi
 udevadm settle
 for i in 1 2; do
     for attempt in $(seq 1 20); do
@@ -49,16 +56,21 @@ for i in 1 2; do
 done
 esp="$(readlink -e "${byid}-part1")"
 part="$(readlink -e "${byid}-part2")"
-mkfs.vfat -F 32 -n LOCALZETEFI "$esp"
+if [[ "$firmware" == uefi ]]; then mkfs.vfat -F 32 -n LOCALZETEFI "$esp"; fi
 mkfs.ext4 -F -L LOCALZETROOT "$part"
 mount "$part" "$root"
 unsquashfs -f -d "$root" "$source"
-mkdir -p "$root/boot/efi"
-mount "$esp" "$root/boot/efi"
 root_uuid="$(blkid -s UUID -o value "$part")"
-esp_uuid="$(blkid -s UUID -o value "$esp")"
-[[ -n "$root_uuid" && -n "$esp_uuid" ]]
-printf 'UUID=%s / ext4 defaults 0 1\nUUID=%s /boot/efi vfat umask=0077 0 2\n' "$root_uuid" "$esp_uuid" > "$root/etc/fstab"
+[[ -n "$root_uuid" ]]
+if [[ "$firmware" == uefi ]]; then
+    mkdir -p "$root/boot/efi"
+    mount "$esp" "$root/boot/efi"
+    esp_uuid="$(blkid -s UUID -o value "$esp")"
+    [[ -n "$esp_uuid" ]]
+    printf 'UUID=%s / ext4 defaults 0 1\nUUID=%s /boot/efi vfat umask=0077 0 2\n' "$root_uuid" "$esp_uuid" > "$root/etc/fstab"
+else
+    printf 'UUID=%s / ext4 defaults 0 1\n' "$root_uuid" > "$root/etc/fstab"
+fi
 # The SquashFS is the pristine build root, not the running Live overlay.
 # Remove all test/Live hooks and generate an authenticated installed account.
 systemctl --root="$root" disable localzet-live-ready.service localzet-install-test.service
@@ -83,16 +95,24 @@ unset password
 chroot "$root" passwd -l root
 chroot "$root" dpkg --purge casper
 chroot "$root" update-initramfs -u -k all
-# Use only the selected disk's mounted ESP; never write firmware NVRAM.
-chroot "$root" grub-install --target=x86_64-efi --efi-directory=/boot/efi \
-    --bootloader-id=Localzet --removable --no-nvram
+# Write boot code only to the identity-checked QEMU target.
+if [[ "$firmware" == uefi ]]; then
+    chroot "$root" grub-install --target=x86_64-efi --efi-directory=/boot/efi \
+        --bootloader-id=Localzet --removable --no-nvram
+else
+    chroot "$root" grub-install --target=i386-pc --recheck "$disk"
+fi
 mkdir -p "$root/etc/default/grub.d"
 cat > "$root/etc/default/grub.d/99-localzet-test.cfg" <<'EOF'
 GRUB_DISABLE_OS_PROBER=true
 GRUB_CMDLINE_LINUX="console=tty0 console=ttyS0,115200n8 systemd.show_status=1 systemd.mask=serial-getty@ttyS0.service"
 EOF
 chroot "$root" update-grub
-[[ -f "$root/boot/efi/EFI/BOOT/BOOTX64.EFI" ]]
+if [[ "$firmware" == uefi ]]; then
+    [[ -f "$root/boot/efi/EFI/BOOT/BOOTX64.EFI" ]]
+else
+    [[ -f "$root/boot/grub/i386-pc/core.img" ]]
+fi
 # Installed boot verification exists only in the VM test image.
 install -m 0644 /usr/lib/localzet/vm-installed-ready.sh "$root/usr/lib/localzet/vm-installed-ready.sh"
 install -m 0644 /usr/lib/systemd/system/localzet-installed-test.service "$root/usr/lib/systemd/system/localzet-installed-test.service"

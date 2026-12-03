@@ -10,7 +10,10 @@ import stat
 import zipfile
 
 UUID = "localzet-shell@localzet.com"
-REQUIRED = {"metadata.json", "extension.js", "dock.js", "stylesheet.css"}
+REQUIRED = {
+    "metadata.json", "extension.js", "dock.js", "media-capsule.js",
+    "stylesheet.css",
+}
 SCHEMA_FILES = {"schemas/com.localzet.shell.gschema.xml"}
 MAX_ARCHIVE_BYTES = 10 * 1024 * 1024
 
@@ -50,6 +53,8 @@ def validate(path: Path) -> str:
             raise ValueError("GNOME Shell 50 is not declared")
         if not bundle.read("extension.js").strip():
             raise ValueError("extension.js is empty")
+        if not bundle.read("media-capsule.js").strip():
+            raise ValueError("media-capsule.js is empty")
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 def main() -> None:

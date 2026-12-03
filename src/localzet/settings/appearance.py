@@ -21,7 +21,9 @@ import uuid
 ROOT = Path(__file__).resolve().parents[3]
 STATE_NAME = "appearance.json"
 THEMES = {"blue", "purple", "black"}
+DESKTOP_LAYOUTS = {"localzet", "windows", "macos"}
 EXTENSION_SCHEMA = "com.localzet.shell"
+DESKTOP_LAYOUT_KEY = "desktop-layout"
 INTERFACE_SCHEMA = "org.gnome.desktop.interface"
 BACKGROUND_SCHEMA = "org.gnome.desktop.background"
 LOCAL_SCHEMA = "com.localzet.settings"
@@ -37,6 +39,7 @@ P = ParamSpec("P")
 R = TypeVar("R")
 SAFE_KEYS = {
     (EXTENSION_SCHEMA, "appearance"),
+    (EXTENSION_SCHEMA, DESKTOP_LAYOUT_KEY),
     (INTERFACE_SCHEMA, "accent-color"),
     (INTERFACE_SCHEMA, "icon-theme"),
     (INTERFACE_SCHEMA, "gtk-theme"),
@@ -168,6 +171,25 @@ def state_path() -> Path:
     if not base.is_absolute():
         raise AppearanceError("XDG_STATE_HOME должен быть абсолютным путём")
     return base / "localzet" / STATE_NAME
+
+
+def restore_point_available(snapshot: Path | None = None) -> bool:
+    try:
+        target = snapshot or state_path()
+        return not target.is_symlink() and target.is_file()
+    except (AppearanceError, OSError):
+        return False
+
+
+def current_layout(store: SettingsStore | None = None) -> str:
+    settings = store or GSettingsStore()
+    if not settings.supports(EXTENSION_SCHEMA, DESKTOP_LAYOUT_KEY):
+        return "localzet"
+    try:
+        value = settings.get(EXTENSION_SCHEMA, DESKTOP_LAYOUT_KEY)
+    except AppearanceError:
+        return "localzet"
+    return value if value in DESKTOP_LAYOUTS else "localzet"
 
 
 def _local_appearance_path() -> Path:
@@ -509,6 +531,20 @@ def _write_snapshot(path: Path, values: list[SettingValue]) -> None:
         raise AppearanceError("Не удалось сохранить файл восстановления") from error
 
 
+def _preserve_restore_point(target: Path, original: list[SettingValue]) -> None:
+    if not target.exists():
+        _write_snapshot(target, original)
+        return
+    saved = _read_snapshot(target)
+    saved_keys = {(item.schema, item.key) for item in saved}
+    newly_available = [
+        item for item in original
+        if (item.schema, item.key) not in saved_keys
+    ]
+    if newly_available:
+        _write_snapshot(target, saved + newly_available)
+
+
 def _read_snapshot(path: Path) -> list[SettingValue]:
     if path.is_symlink() or not path.is_file():
         raise AppearanceError("Файл восстановления отсутствует или имеет неверный тип")
@@ -553,6 +589,12 @@ def apply_appearance(
     settings = store or GSettingsStore()
     target = snapshot or state_path()
     changes = _changes(theme)
+    if settings.supports(EXTENSION_SCHEMA, DESKTOP_LAYOUT_KEY):
+        changes.append(SettingValue(
+            EXTENSION_SCHEMA,
+            DESKTOP_LAYOUT_KEY,
+            settings.get(EXTENSION_SCHEMA, DESKTOP_LAYOUT_KEY),
+        ))
     if (settings.supports(INTERFACE_SCHEMA, "gtk-theme")
             and _gtk_theme_available(theme)):
         changes.append(SettingValue(
@@ -580,16 +622,7 @@ def apply_appearance(
     ))
     if any((item.schema, item.key) == (INTERFACE_SCHEMA, "gtk-theme") for item in changes):
         original.append(SettingValue(LOCAL_SCHEMA, GTK_CSS_KEY, _gtk_css_state()))
-    if not target.exists():
-        _write_snapshot(target, original)
-    else:
-        saved = _read_snapshot(target)
-        saved_keys = {(item.schema, item.key) for item in saved}
-        newly_available = [
-            item for item in original if (item.schema, item.key) not in saved_keys
-        ]
-        if newly_available:
-            _write_snapshot(target, saved + newly_available)
+    _preserve_restore_point(target, original)
 
     applied: list[SettingValue] = []
     gtk_css_applied = False
@@ -617,6 +650,36 @@ def apply_appearance(
         detail = f"; восстановление: {'; '.join(rollback_errors)}" if rollback_errors else ""
         raise AppearanceError(f"Не удалось применить тему: {error}{detail}") from error
     return tuple(f"{item.schema} {item.key}" for item in changes)
+
+
+@_serialize_appearance
+def apply_layout(
+    layout: str,
+    *,
+    store: SettingsStore | None = None,
+    snapshot: Path | None = None,
+) -> tuple[str, ...]:
+    if layout not in DESKTOP_LAYOUTS:
+        raise AppearanceError("Неизвестная раскладка рабочего стола")
+    settings = store or GSettingsStore()
+    if not settings.supports(EXTENSION_SCHEMA, DESKTOP_LAYOUT_KEY):
+        raise AppearanceError("Раскладки доступны при включённом Localzet Shell")
+
+    target = snapshot or state_path()
+    original = [
+        SettingValue(
+            EXTENSION_SCHEMA,
+            DESKTOP_LAYOUT_KEY,
+            settings.get(EXTENSION_SCHEMA, DESKTOP_LAYOUT_KEY),
+        ),
+        SettingValue(LOCAL_SCHEMA, LOCAL_APPEARANCE_KEY, current_appearance(settings)),
+    ]
+    _preserve_restore_point(target, original)
+    try:
+        settings.set(EXTENSION_SCHEMA, DESKTOP_LAYOUT_KEY, layout)
+    except Exception as error:
+        raise AppearanceError(f"Не удалось применить раскладку: {error}") from error
+    return (f"{EXTENSION_SCHEMA} {DESKTOP_LAYOUT_KEY}",)
 
 
 @_serialize_appearance
@@ -655,9 +718,13 @@ def restore_appearance(
         }
         and not settings.supports(item.schema, item.key)
     ]
+    pending_shell_keys = {
+        (EXTENSION_SCHEMA, "appearance"),
+        (EXTENSION_SCHEMA, DESKTOP_LAYOUT_KEY),
+    }
     pending = [
         item for item in unavailable
-        if (item.schema, item.key) == (EXTENSION_SCHEMA, "appearance")
+        if (item.schema, item.key) in pending_shell_keys
     ]
     missing = [item for item in unavailable if item not in pending]
     if missing:

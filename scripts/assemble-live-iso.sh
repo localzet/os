@@ -12,18 +12,19 @@ out="$(realpath -m -- "$2")"
 [[ "$root" != / && -d "$root" && "$out" == *.iso && "$out" != "$root/"* && ! -e "$out" ]] || {
     echo "Unsafe rootfs or output path; use a new ISO outside rootfs" >&2; exit 2;
 }
-for cmd in mksquashfs grub-mkrescue xorriso dpkg-query findmnt; do
+for cmd in mksquashfs grub-mkrescue xorriso mformat dpkg-query findmnt; do
     command -v "$cmd" >/dev/null || { echo "Missing $cmd" >&2; exit 2; }
 done
 for platform in i386-pc x86_64-efi; do
     [[ -d "/usr/lib/grub/$platform" ]] || { echo "Missing GRUB $platform modules" >&2; exit 2; }
 done
 # Refuse nested mounts, including proc/dev/sys and bind mounts.
+mount_targets="$(findmnt --noheadings --raw --output TARGET)"
 while IFS= read -r target; do
     [[ "$target" != "$root" && "$target" != "$root/"* ]] || {
         echo "Rootfs contains a mounted filesystem: $target" >&2; exit 2;
     }
-done < <(findmnt --list --noheadings --raw --output TARGET)
+done <<< "$mount_targets"
 for path in etc/passwd etc/shadow usr/lib/os-release usr/lib/localzet/localzet-live-ready.py; do
     [[ -f "$root/$path" && ! -L "$root/$path" ]] || { echo "Missing or symlinked $path" >&2; exit 2; }
 done

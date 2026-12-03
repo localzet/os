@@ -9,14 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 THEME = ROOT / "theme/icons/Localzet"
 NAMESPACE = "{http://www.w3.org/2000/svg}"
 EXPECTED_CONTEXTS = {
-    "scalable/actions": "Actions",
     "scalable/apps": "Applications",
-    "scalable/categories": "Categories",
-    "scalable/devices": "Devices",
-    "scalable/emblems": "Emblems",
-    "scalable/mimetypes": "MimeTypes",
-    "scalable/places": "Places",
-    "scalable/status": "Status",
 }
 
 
@@ -26,7 +19,10 @@ class IconThemeTests(unittest.TestCase):
         config.read(THEME / "index.theme", encoding="utf-8")
         declared = set(config["Icon Theme"]["Directories"].split(","))
         self.assertEqual(declared, set(EXPECTED_CONTEXTS))
-        self.assertEqual(config["Icon Theme"]["Inherits"], "Adwaita,hicolor")
+        self.assertEqual(
+            config["Icon Theme"]["Inherits"],
+            "Yaru-blue,Yaru,Adwaita,hicolor",
+        )
         for directory, context in EXPECTED_CONTEXTS.items():
             with self.subTest(directory=directory):
                 section = config[directory]
@@ -38,7 +34,9 @@ class IconThemeTests(unittest.TestCase):
 
     def test_svg_artwork_is_nonempty_and_local(self):
         files = sorted(THEME.rglob("*.svg"))
-        self.assertGreaterEqual(len(files), 100)
+        self.assertEqual({path.name for path in files}, {
+            "localzet-brand.svg", "localzet-symbol.svg",
+        })
         for path in files:
             with self.subTest(icon=path.relative_to(THEME)):
                 root = ET.parse(path).getroot()
@@ -48,6 +46,42 @@ class IconThemeTests(unittest.TestCase):
                 self.assertTrue(any(element.tag.removeprefix(NAMESPACE) in drawable for element in root.iter()))
                 self.assertFalse(any(element.tag.removeprefix(NAMESPACE) in {"script", "foreignObject", "image"}
                                      for element in root.iter()))
+
+    def test_standard_icons_are_delegated_to_upstream_themes(self):
+        config = ConfigParser()
+        config.read(THEME / "index.theme", encoding="utf-8")
+        for context in (
+            "actions", "categories", "devices", "emblems", "mimetypes",
+            "places", "status",
+        ):
+            with self.subTest(context=context):
+                self.assertNotIn(f"scalable/{context}", config["Icon Theme"]["Directories"].split(","))
+                icons = list((THEME / "scalable" / context).glob("*.svg"))
+                self.assertEqual(icons, [])
+
+    def test_installed_resolution_smoke_covers_upstream_roles(self):
+        smoke = (ROOT / "scripts/gnome-icon-resolution-smoke.py").read_text()
+        self.assertIn('"--staged-theme-root"', smoke)
+        self.assertIn('theme = Gtk.IconTheme.new()', smoke)
+        self.assertIn('theme.set_search_path([str(theme_root.parent), "/usr/share/icons"])', smoke)
+        self.assertIn('theme.set_theme_name("Localzet")', smoke)
+        self.assertIn('Resolution mode: staged checkout; GNOME settings unchanged', smoke)
+        for icon_name in (
+            "applications-system", "applications-games",
+            "preferences-system-symbolic", "view-app-grid-symbolic",
+            "system-search-symbolic", "go-home-symbolic",
+            "battery-symbolic", "network-wireless-symbolic",
+            "audio-volume-high-symbolic", "application-pdf",
+            "application-x-msi", "application-x-ms-dos-executable",
+            "x-office-document",
+        ):
+            with self.subTest(icon=icon_name):
+                self.assertIn(f'"{icon_name}"', smoke)
+        self.assertIn('"categories"', smoke)
+        self.assertIn('"symbolic"', smoke)
+        self.assertIn('"status"', smoke)
+        self.assertIn('"mimetypes"', smoke)
+        self.assertIn('resolved.is_relative_to(root)', smoke)
 
     def test_generated_icons_are_valid_svg(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -59,33 +93,16 @@ class IconThemeTests(unittest.TestCase):
                 text=True,
             )
             generated = sorted(destination.rglob("*.svg"))
-            self.assertEqual(len(generated), 109)
+            self.assertEqual({path.name for path in generated}, {
+                "localzet-brand.svg", "localzet-symbol.svg",
+            })
             for path in generated:
                 with self.subTest(icon=path.name):
                     ET.parse(path)
-
-            for relative in (
-                "scalable/actions/window-close-symbolic.svg",
-                "scalable/status/network-wireless-symbolic.svg",
-                "scalable/status/audio-volume-high-symbolic.svg",
-                "scalable/status/system-shutdown-symbolic.svg",
-            ):
-                icon = ET.parse(destination / relative).getroot()
-                with self.subTest(icon=relative):
-                    self.assertEqual(icon.attrib["stroke"], "#eff6ff")
-
-            close = ET.parse(
-                destination / "scalable/actions/window-close-symbolic.svg"
-            ).getroot()
-            self.assertEqual(
-                close.find(f"{NAMESPACE}path").attrib["d"],
-                "M5 5l14 14M19 5 5 19",
-            )
-
-            app_grid = ET.parse(
-                destination / "scalable/actions/view-app-grid-symbolic.svg"
-            ).getroot()
-            self.assertEqual(len(app_grid.findall(f"{NAMESPACE}circle")), 9)
+                self.assertEqual(
+                    path.read_bytes(),
+                    (ROOT / "assets/icons/aurora" / path.name).read_bytes(),
+                )
 
     def test_shell_brand_mark_matches_approved_asset_source(self):
         asset = ROOT / "assets/icons/aurora/localzet-symbol.svg"
@@ -115,27 +132,34 @@ class IconThemeTests(unittest.TestCase):
         self.assertEqual(len(svg.findall(f"{NAMESPACE}ellipse")), 0)
         self.assertEqual(len(svg.findall(f"{NAMESPACE}g/{NAMESPACE}ellipse")), 3)
 
-    def test_own_desktop_entries_have_packaged_icon_and_metainfo(self):
+    def test_own_desktop_entries_use_upstream_icons_and_metainfo(self):
         applications = ROOT / "packaging"
         icon_names = {
             path.stem
             for path in (THEME / "scalable/apps").glob("*.svg")
         }
-        for app in ("Settings", "Connect", "WindowsRuntime"):
+        upstream_icons = {
+            "Settings": "org.gnome.Settings",
+            "Connect": "phone",
+            "WindowsRuntime": "application-x-ms-dos-executable",
+        }
+        for app, expected_icon in upstream_icons.items():
             desktop = ConfigParser(interpolation=None)
             desktop.read(applications / f"com.localzet.{app}.desktop", encoding="utf-8")
             icon = desktop["Desktop Entry"]["Icon"]
             with self.subTest(app=app):
-                self.assertIn(icon, icon_names)
+                self.assertEqual(icon, expected_icon)
+                self.assertNotIn(icon, icon_names)
                 metainfo = applications / f"com.localzet.{app}.metainfo.xml"
-                self.assertEqual(ET.parse(metainfo).getroot().findtext("id"), f"com.localzet.{app}")
+                root = ET.parse(metainfo).getroot()
+                self.assertEqual(root.findtext("id"), f"com.localzet.{app}")
+                self.assertEqual(root.findtext("icon"), icon)
 
     def test_package_builder_installs_and_refreshes_theme(self):
         builder = (ROOT / "scripts/build-desktop-deb.sh").read_text(encoding="utf-8")
         self.assertIn('"$pkg/usr/share/icons/"', builder)
-        self.assertIn('"$pkg/usr/share/icons/hicolor/scalable/apps"', builder)
-        self.assertIn("for icon in localzet-settings localzet-connect localzet-windows; do", builder)
-        self.assertIn("/scalable/apps/$icon.svg", builder)
+        self.assertNotIn('"$pkg/usr/share/icons/hicolor/scalable/apps"', builder)
+        self.assertIn("yaru-theme-icon", builder)
         self.assertIn("gtk-update-icon-cache, libglib2.0-bin", builder)
         self.assertIn('gtk-update-icon-cache --force --quiet /usr/share/icons/Localzet', builder)
         self.assertIn('gtk-update-icon-cache --force --quiet /usr/share/icons/hicolor', builder)
@@ -150,7 +174,7 @@ class IconThemeTests(unittest.TestCase):
             self.skipTest("python3-gi with GdkPixbuf is not installed")
 
         icons = sorted((THEME / "scalable").rglob("*.svg"))
-        self.assertEqual(len(icons), 122)
+        self.assertEqual(len(icons), 2)
         with tempfile.TemporaryDirectory() as directory:
             for icon in icons:
                 for size in (16, 20, 24, 32, 48, 64, 128, 256):
@@ -164,7 +188,7 @@ class IconThemeTests(unittest.TestCase):
                             self.assertTrue(any(pixels[3::pixbuf.get_n_channels()]))
                         else:
                             self.assertTrue(any(pixels))
-                        if icon.name == "localzet-settings.svg" and size == 32:
+                        if icon.name == "localzet-brand.svg" and size == 32:
                             output = Path(directory) / f"{icon.stem}-{size}.png"
                             self.assertTrue(pixbuf.savev(str(output), "png", []))
                             self.assertGreater(output.stat().st_size, 64)

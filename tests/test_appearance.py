@@ -20,7 +20,10 @@ from localzet.settings.appearance import (
     PTYXIS_PROFILE_SCHEMA,
     PTYXIS_SCHEMA,
     apply_appearance,
+    apply_layout,
     current_appearance,
+    current_layout,
+    restore_point_available,
     restore_appearance,
     state_path,
 )
@@ -38,6 +41,7 @@ class FakeSettings:
         }
         if extension:
             self.values[(EXTENSION_SCHEMA, "appearance")] = "blue"
+            self.values[(EXTENSION_SCHEMA, "desktop-layout")] = "localzet"
         self.fail_once = None
 
     def supports(self, schema, key):
@@ -66,6 +70,22 @@ class AppearanceTests(unittest.TestCase):
         })
         environment.start()
         self.addCleanup(environment.stop)
+
+    def test_restore_point_availability_tracks_regular_snapshot_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            snapshot = Path(directory) / "appearance.json"
+            self.assertFalse(restore_point_available(snapshot))
+            snapshot.write_text("[]", encoding="utf-8")
+            self.assertTrue(restore_point_available(snapshot))
+            link = Path(directory) / "linked-appearance.json"
+            link.symlink_to(snapshot)
+            self.assertFalse(restore_point_available(link))
+            snapshot.unlink()
+            self.assertFalse(restore_point_available(snapshot))
+
+    def test_restore_point_availability_fails_closed_for_invalid_state_home(self):
+        with patch.dict("os.environ", {"XDG_STATE_HOME": "relative/state"}):
+            self.assertFalse(restore_point_available())
 
     def test_ptyxis_palette_tracks_theme_and_is_restored(self):
         for profile_uuid in (
@@ -116,7 +136,10 @@ class AppearanceTests(unittest.TestCase):
         config_home = Path(os.environ["XDG_CONFIG_HOME"])
         css_path = config_home / "gtk-4.0" / "gtk.css"
         css_path.parent.mkdir()
-        original = b"/* Keep the user's GTK rules. */\nbutton { padding: 2px; }\n"
+        original = (
+            b'@import url("resource:///com/ubuntu/themes/Yaru-dark/4.0/gtk.css");\n'
+            b"/* Keep the user's GTK rules. */\nbutton { padding: 2px; }\n"
+        )
         css_path.write_bytes(original)
         with tempfile.TemporaryDirectory() as directory:
             snapshot = Path(directory) / "appearance.json"
@@ -127,9 +150,14 @@ class AppearanceTests(unittest.TestCase):
             self.assertRegex(
                 purple_css,
                 r"window\.background,\s*window\.background\.csd\s*"
-                r"\{[^}]*background-color:\s*transparent;",
+                r"\{[^}]*background-color:\s*@window_bg_color;",
             )
-            self.assertNotIn("@import", purple_css)
+            self.assertIn("@define-color window_bg_color rgba(32, 17, 46, 0.94);", purple_css)
+            self.assertNotIn("background-color: transparent;", purple_css)
+            self.assertIn(
+                '@import url("resource:///com/ubuntu/themes/Yaru-dark/4.0/gtk.css");',
+                purple_css,
+            )
             self.assertIn("Keep the user's GTK rules", purple_css)
 
             apply_appearance("black", store=settings, snapshot=snapshot)
@@ -137,6 +165,7 @@ class AppearanceTests(unittest.TestCase):
             self.assertIn("@define-color accent_bg_color #b476ed;", black_css)
             self.assertNotIn("@define-color accent_bg_color #bb84e8;", black_css)
             self.assertIn(GTK_CSS_END, black_css)
+            self.assertEqual(black_css.count("@import"), 1)
 
             result = restore_appearance(store=settings, snapshot=snapshot)
 
@@ -208,12 +237,43 @@ class AppearanceTests(unittest.TestCase):
                 apply_appearance("orange", store=settings, snapshot=Path(directory) / "appearance.json")
         self.assertEqual(settings.values, before)
 
+    def test_layout_selection_shares_restore_point_and_restores_original(self):
+        settings = FakeSettings()
+        with tempfile.TemporaryDirectory() as directory:
+            snapshot = Path(directory) / "appearance.json"
+            apply_layout("windows", store=settings, snapshot=snapshot)
+            self.assertEqual(current_layout(settings), "windows")
+            first_snapshot = json.loads(snapshot.read_text(encoding="utf-8"))
+            apply_layout("macos", store=settings, snapshot=snapshot)
+            self.assertEqual(json.loads(snapshot.read_text(encoding="utf-8")), first_snapshot)
+            result = restore_appearance(store=settings, snapshot=snapshot)
+        self.assertEqual(current_layout(settings), "localzet")
+        self.assertEqual(result.pending, 0)
+        self.assertFalse(snapshot.exists())
+
+    def test_invalid_layout_does_not_modify_settings(self):
+        settings = FakeSettings()
+        before = settings.values.copy()
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(AppearanceError, "Неизвестная раскладка"):
+                apply_layout("ubuntu", store=settings, snapshot=Path(directory) / "appearance.json")
+        self.assertEqual(settings.values, before)
+
+    def test_layout_requires_localzet_shell_extension(self):
+        settings = FakeSettings(extension=False)
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(AppearanceError, "включённом Localzet Shell"):
+                apply_layout("windows", store=settings, snapshot=Path(directory) / "appearance.json")
+        self.assertEqual(settings.values, FakeSettings(extension=False).values)
+
     def test_switch_keeps_original_snapshot_and_restore_returns_every_value(self):
         settings = FakeSettings()
         before = settings.values.copy()
         with tempfile.TemporaryDirectory() as directory:
             snapshot = Path(directory) / "appearance.json"
+            self.assertFalse(restore_point_available(snapshot))
             apply_appearance("purple", store=settings, snapshot=snapshot)
+            self.assertTrue(restore_point_available(snapshot))
             first_snapshot = json.loads(snapshot.read_text())
             self.assertEqual(settings.get(INTERFACE_SCHEMA, "accent-color"), "purple")
             apply_appearance("black", store=settings, snapshot=snapshot)
@@ -221,6 +281,7 @@ class AppearanceTests(unittest.TestCase):
             self.assertEqual(settings.get(EXTENSION_SCHEMA, "appearance"), "black")
             self.assertEqual(settings.get(INTERFACE_SCHEMA, "accent-color"), "purple")
             result = restore_appearance(store=settings, snapshot=snapshot)
+            self.assertFalse(restore_point_available(snapshot))
             self.assertEqual(result.restored, len(before))
             self.assertEqual(result.pending, 0)
             self.assertEqual(settings.values, before)

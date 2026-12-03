@@ -14,6 +14,8 @@ of wholly domestic source code, official registration or certification.
   compatibility catalog and honest limits; no promise of universal support.
 - Developer and gaming profiles: opt-in, reproducible package transactions,
   verified sources and straightforward removal.
+- Energy modes follow the profiles exposed by the device through
+  power-profiles-daemon; unavailable hardware modes are not presented as controls.
 - Offline-first basic workflows, privacy-respecting defaults, explicit network
   permissions and visible update provenance.
 

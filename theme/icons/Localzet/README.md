@@ -1,16 +1,15 @@
 # Localzet icon theme
 
-`index.theme` declares eight scalable freedesktop contexts. Application tiles
-use the shared 48 px Aurora grid; action and status symbols use a 24 px
-monochrome grid. SVG scaling covers requested sizes from 16 through 256 px.
-Unprovided names resolve through `Adwaita,hicolor`.
+`index.theme` declares one scalable application context for the approved
+Localzet brand mark and symbol. Standard folders resolve through Ubuntu's
+existing Yaru-blue theme. Other names fall back through Yaru, Adwaita, and
+hicolor. Standard artwork stays upstream and is not copied or redrawn here.
 
-The theme currently supplies Localzet app tiles, common GNOME actions,
-categories, devices, MIME types, places, emblems, and common status states. It
-is a coherent base set, not a claim that every freedesktop icon name has a
-custom drawing. Third-party applications keep their installed upstream icons.
+Folders, GNOME actions, categories, devices, MIME types, places, emblems,
+status icons, and application icons stay sourced from the installed upstream
+themes.
 
-Regenerate the static generic set with:
+Refresh the installed brand marks with:
 
 ```sh
 python3 scripts/generate-icon-theme.py

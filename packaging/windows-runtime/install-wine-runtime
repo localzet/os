@@ -1,0 +1,387 @@
+#!/usr/bin/python3
+"""Preview and install the fixed Wine package set for Localzet OS."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+from uuid import uuid4
+
+APT_GET = "/usr/bin/apt-get"
+ARCHIVE_KEYRING = Path("/usr/share/keyrings/ubuntu-archive-keyring.gpg")
+PACKAGES = ("wine", "wine64", "fonts-wine")
+LOG_DIRECTORY = Path("/var/log/localzet/windows-runtime")
+UID_PATTERN = re.compile(r"[1-9][0-9]*")
+PLAN_PATTERN = re.compile(r"[a-f0-9]{64}")
+INSTALL_PATTERN = re.compile(
+    r"^(Inst|Conf)\s+([^\s]+)(?:\s+\[([^]]+)\])?\s+"
+    r"\(([^\s]+)\s+Ubuntu:([^\s)]+)"
+)
+
+
+class InstallError(RuntimeError):
+    pass
+
+
+def _environment() -> dict[str, str]:
+    return {
+        "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+        "HOME": "/root",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "DEBIAN_FRONTEND": "noninteractive",
+    }
+
+
+def _ubuntu_sources(suite: str, architecture: str = "amd64") -> str:
+    if not re.fullmatch(r"[a-z][a-z0-9.-]*", suite) or architecture != "amd64":
+        raise InstallError("The Ubuntu package source is unsupported.")
+    return (
+        f"deb [arch={architecture} signed-by={ARCHIVE_KEYRING}] "
+        f"https://archive.ubuntu.com/ubuntu {suite} main restricted universe multiverse\n"
+        f"deb [arch={architecture} signed-by={ARCHIVE_KEYRING}] "
+        f"https://archive.ubuntu.com/ubuntu {suite}-updates main restricted universe multiverse\n"
+        f"deb [arch={architecture} signed-by={ARCHIVE_KEYRING}] "
+        f"https://security.ubuntu.com/ubuntu {suite}-security main restricted universe multiverse\n"
+    )
+
+
+def _ubuntu_release() -> tuple[str, str]:
+    values = {}
+    for line in Path("/etc/os-release").read_text(encoding="utf-8").splitlines():
+        key, separator, value = line.partition("=")
+        if separator:
+            values[key] = value.strip().strip('"')
+    if values.get("ID") != "localzet":
+        raise InstallError("Wine can only be installed on Localzet OS.")
+    suite = values.get("UBUNTU_CODENAME") or values.get("VERSION_CODENAME", "")
+    if not re.fullmatch(r"[a-z][a-z0-9.-]*", suite):
+        raise InstallError("The Ubuntu base release could not be determined.")
+    try:
+        architecture = subprocess.run(
+            ["/usr/bin/dpkg", "--print-architecture"],
+            check=True, capture_output=True, text=True, env=_environment(),
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise InstallError("The system architecture could not be determined.") from error
+    if architecture != "amd64":
+        raise InstallError("The Wine installer currently supports amd64 Localzet OS.")
+    try:
+        keyring_stat = ARCHIVE_KEYRING.lstat()
+    except OSError as error:
+        raise InstallError("The Ubuntu archive keyring is unavailable or untrusted.") from error
+    if not stat.S_ISREG(keyring_stat.st_mode) or keyring_stat.st_uid != 0:
+        raise InstallError("The Ubuntu archive keyring is unavailable or untrusted.")
+    return suite, "amd64"
+
+
+class UbuntuApt:
+    """Use isolated indexes signed by the installed Ubuntu archive keyring."""
+
+    def __enter__(self):
+        suite, architecture = _ubuntu_release()
+        self.directory = Path(tempfile.mkdtemp(prefix="localzet-wine-", dir="/var/lib/apt"))
+        try:
+            os.chmod(self.directory, 0o755)
+            self.lists = self.directory / "lists"
+            self.archives = self.directory / "archives"
+            self.lists.mkdir(mode=0o755)
+            self.archives.mkdir(mode=0o755)
+            self._prepare_partial(self.lists)
+            self._prepare_partial(self.archives)
+            self.source_list = self.directory / "sources.list"
+            source = _ubuntu_sources(suite, architecture)
+            self.source_list.write_text(source, encoding="utf-8")
+            os.chmod(self.source_list, 0o644)
+            self.options = [
+                "-o", "Dir::Etc::main=/dev/null",
+                "-o", "Dir::Etc::parts=-",
+                "-o", f"Dir::Etc::sourcelist={self.source_list}",
+                "-o", "Dir::Etc::sourceparts=-",
+                "-o", f"Dir::State::lists={self.lists}",
+                "-o", f"Dir::Cache::pkgcache={self.directory / 'pkgcache.bin'}",
+                "-o", f"Dir::Cache::srcpkgcache={self.directory / 'srcpkgcache.bin'}",
+                "-o", f"Dir::Cache::archives={self.archives}",
+                "-o", "Acquire::AllowInsecureRepositories=false",
+                "-o", "APT::Get::AllowUnauthenticated=false",
+                "-o", "Acquire::Retries=3",
+                "-o", "Acquire::https::Verify-Peer=true",
+            ]
+        except Exception:
+            shutil.rmtree(self.directory, ignore_errors=True)
+            raise
+        return self
+
+    def _prepare_partial(self, directory: Path) -> None:
+        partial = directory / "partial"
+        partial.mkdir(mode=0o700)
+        try:
+            apt_user = pwd.getpwnam("_apt")
+        except KeyError as error:
+            raise InstallError("The APT download user is unavailable.") from error
+        os.chown(partial, apt_user.pw_uid, apt_user.pw_gid)
+
+    def run(self, arguments: list[str], *, timeout: int = 900) -> str:
+        command = [APT_GET, *self.options, *arguments]
+        try:
+            result = subprocess.run(
+                command,
+                check=False,
+                cwd="/",
+                env=_environment(),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=timeout,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise InstallError("APT could not complete the requested operation.") from error
+        if result.returncode:
+            raise InstallError("APT could not complete the requested operation.")
+        return result.stdout
+
+    def __exit__(self, _exc_type, _exc_value, _traceback):
+        shutil.rmtree(self.directory, ignore_errors=True)
+
+
+def _apt(apt: UbuntuApt, arguments: list[str], *, timeout: int = 900) -> str:
+    return apt.run(arguments, timeout=timeout)
+
+
+def _plan(simulation: str) -> dict:
+    operations = {}
+    for line in simulation.splitlines():
+        if line.startswith("Remv "):
+            raise InstallError("Wine installation would remove an existing package.")
+        if not line.startswith(("Inst ", "Conf ")):
+            continue
+        match = INSTALL_PATTERN.match(line)
+        if not match:
+            raise InstallError("APT returned an unsupported package plan.")
+        action, package, installed_version, version, origin = match.groups()
+        if installed_version:
+            raise InstallError(f"APT would upgrade the existing package {package}.")
+        operation = {
+            "package": package,
+            "version": version,
+            "origin": f"Ubuntu:{origin}",
+            "action": "install" if action == "Inst" else "configure",
+            "specification": f"{package}={version}",
+        }
+        current = operations.get(package)
+        if current is None or operation["action"] == "install":
+            operations[package] = operation
+
+    packages = list(operations.values())
+
+    canonical = json.dumps(packages, sort_keys=True, separators=(",", ":"))
+    has_interrupted_configuration = any(
+        item["action"] == "configure" for item in packages
+    )
+    return {
+        "packages": packages,
+        "plan_hash": hashlib.sha256(canonical.encode()).hexdigest(),
+        "status": (
+            "recovery_required" if has_interrupted_configuration
+            else "ready" if packages else "already_installed"
+        ),
+        "message": (
+            "APT has a previously unpacked package that needs recovery."
+            if has_interrupted_configuration else None
+        ),
+    }
+
+
+def _current_plan(apt: UbuntuApt) -> dict:
+    simulation = _apt(apt, [
+        "--simulate",
+        "--no-remove",
+        "--no-upgrade",
+        "--no-install-recommends",
+        "install",
+        *PACKAGES,
+    ])
+    return _plan(simulation)
+
+
+def _check_system() -> int:
+    if os.geteuid() != 0 or not UID_PATTERN.fullmatch(os.environ.get("PKEXEC_UID", "")):
+        raise InstallError("Use the authenticated Localzet Wine installer.")
+    os_release = Path("/etc/os-release").read_text(encoding="utf-8")
+    if not re.search(r"^ID=(?:localzet|\"localzet\")$", os_release, re.MULTILINE):
+        raise InstallError("Wine can only be installed on Localzet OS.")
+    if "boot=casper" in Path("/proc/cmdline").read_text(encoding="utf-8").split():
+        raise InstallError("Install Wine after installing Localzet OS.")
+    return int(os.environ["PKEXEC_UID"])
+
+
+def _emit(payload: dict, status: int = 0) -> int:
+    print(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), flush=True)
+    return status
+
+
+def _preview() -> int:
+    with UbuntuApt() as apt:
+        apt.run(["update"])
+        return _emit(_current_plan(apt))
+
+
+def _rollback_new_packages(apt: UbuntuApt, plan: dict) -> list[str]:
+    packages = [item["package"] for item in plan["packages"] if item["action"] == "install"]
+    if not packages:
+        return []
+
+    simulation = apt.run([
+        "--simulate",
+        "--no-auto-remove",
+        "remove",
+        "--",
+        *packages,
+    ])
+    removed = []
+    allowed = set(packages)
+    for line in simulation.splitlines():
+        if line.startswith(("Inst ", "Conf ")):
+            raise InstallError("APT rollback would add or configure another package.")
+        if line.startswith("Remv "):
+            package = line.split()[1]
+            if package not in allowed:
+                raise InstallError("APT rollback would remove a package outside this transaction.")
+            removed.append(package)
+    removed = sorted(set(removed))
+    if removed:
+        apt.run(["--yes", "--no-auto-remove", "remove", "--", *removed])
+    return removed
+
+
+def _append_log(transaction: dict, *, owner_uid: int = 0) -> None:
+    LOG_DIRECTORY.mkdir(mode=0o700, parents=True, exist_ok=True)
+    directory_stat = LOG_DIRECTORY.lstat()
+    if not stat.S_ISDIR(directory_stat.st_mode) or directory_stat.st_uid != owner_uid:
+        raise InstallError("The Wine transaction log directory is not trusted.")
+    os.chmod(LOG_DIRECTORY, 0o700)
+    log_path = LOG_DIRECTORY / f"{transaction['id']}.jsonl"
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    descriptor = os.open(log_path, flags, 0o600)
+    try:
+        file_stat = os.fstat(descriptor)
+        if (not stat.S_ISREG(file_stat.st_mode) or file_stat.st_uid != owner_uid
+                or file_stat.st_nlink != 1):
+            raise InstallError("The Wine transaction log file is not trusted.")
+        os.fchmod(descriptor, 0o600)
+        record = {
+            **transaction,
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+        }
+        payload = (json.dumps(record, sort_keys=True) + "\n").encode()
+        offset = 0
+        while offset < len(payload):
+            offset += os.write(descriptor, payload[offset:])
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _best_effort_log(transaction: dict) -> bool:
+    try:
+        _append_log(transaction)
+        return True
+    except (InstallError, OSError):
+        return False
+
+
+def _install(expected_hash: str, uid: int) -> int:
+    with UbuntuApt() as apt:
+        apt.run(["update"])
+        plan = _current_plan(apt)
+        if plan["status"] == "already_installed":
+            return _emit(plan)
+        if plan["status"] == "recovery_required":
+            return _emit(plan, status=4)
+        if plan["plan_hash"] != expected_hash:
+            return _emit({**plan, "status": "plan_changed"}, status=3)
+
+        transaction = {
+            "id": str(uuid4()),
+            "uid": uid,
+            "packages": plan["packages"],
+            "plan_hash": plan["plan_hash"],
+            "status": "started",
+        }
+        _append_log(transaction)
+        try:
+            apt.run([
+                "--yes",
+                "--no-remove",
+                "--no-upgrade",
+                "--no-install-recommends",
+                "install",
+                *(item["specification"] for item in plan["packages"]),
+            ])
+        except InstallError as error:
+            transaction["error"] = str(error)
+            transaction["rollback_status"] = "started"
+            _best_effort_log(transaction)
+            try:
+                removed = _rollback_new_packages(apt, plan)
+            except (InstallError, OSError) as rollback_error:
+                transaction["status"] = "recovery_required"
+                transaction["rollback_status"] = "blocked"
+                transaction["recovery_error"] = str(rollback_error)
+                final_logged = _best_effort_log(transaction)
+                return _emit({
+                    "status": "recovery_required",
+                    "message": "APT installation failed and automatic rollback was blocked.",
+                    "transaction_log": str(LOG_DIRECTORY / f"{transaction['id']}.jsonl"),
+                    "transaction_log_recorded": final_logged,
+                }, status=1)
+            transaction["status"] = "rolled_back" if removed else "failed_no_changes"
+            transaction["rollback_status"] = "complete"
+            transaction["rollback_packages"] = removed
+            final_logged = _best_effort_log(transaction)
+            return _emit({
+                "status": transaction["status"],
+                "message": (
+                    "Wine installation failed; newly added packages were removed."
+                    if removed else
+                    "Wine installation failed; no newly added package needed removal."
+                ),
+                "transaction_log": str(LOG_DIRECTORY / f"{transaction['id']}.jsonl"),
+                "transaction_log_recorded": final_logged,
+            }, status=1)
+
+        transaction["status"] = "complete"
+        final_logged = _best_effort_log(transaction)
+        return _emit({
+            "status": "complete",
+            "packages": plan["packages"],
+            "transaction_log": str(LOG_DIRECTORY / f"{transaction['id']}.jsonl"),
+            "transaction_log_recorded": final_logged,
+        })
+
+
+def main(argv: list[str]) -> int:
+    try:
+        uid = _check_system()
+        if argv == ["preview"]:
+            return _preview()
+        if len(argv) == 2 and argv[0] == "install" and PLAN_PATTERN.fullmatch(argv[1]):
+            return _install(argv[1], uid)
+        raise InstallError("Unsupported Wine package operation.")
+    except (InstallError, OSError, ValueError) as error:
+        return _emit({"status": "failed", "message": str(error)}, status=1)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

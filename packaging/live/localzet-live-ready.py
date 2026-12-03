@@ -90,14 +90,22 @@ def serial_write(message: bytes) -> bool:
         return False
 
 
+def serial_ready_messages(vt_number: int) -> tuple[bytes, bytes]:
+    # A serial getty may leave its login prompt unterminated on the console.
+    return (
+        b"\n" + f"LOCALZET_LIVE_GRAPHICAL_VT={vt_number}\n".encode(),
+        MARKER,
+    )
+
+
 def main():
     deadline = time.monotonic() + 240
     previous = None
     while time.monotonic() < deadline:
         reason = readiness()
         if isinstance(reason, int):
-            vt_marker = f"LOCALZET_LIVE_GRAPHICAL_VT={reason}\n".encode()
-            return 0 if serial_write(vt_marker) and serial_write(MARKER) else 1
+            vt_marker, ready_marker = serial_ready_messages(reason)
+            return 0 if serial_write(vt_marker) and serial_write(ready_marker) else 1
         if reason != previous:
             print(f"Live readiness: {reason}", flush=True)
             serial_write(f"LOCALZET_LIVE_WAIT {reason}\n".encode())

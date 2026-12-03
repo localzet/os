@@ -1,83 +1,81 @@
 # Приёмка Aurora: нативный интерфейс
 
-## Цель и контракт
+**Статус: открыта до runtime-проверки текущего checkout и решения владельца.**
+Палитра, сборка, unit-тесты и отдельные снимки Settings не заменяют полный
+просмотр GNOME Shell и системных приложений.
 
-Целевая тема по умолчанию — Aurora Blue. Aurora Purple и Aurora Black —
-равноправные альтернативы. Цветовые значения закреплены в
-`assets/design-tokens.json`; выбор доступен только в Settings → Appearance,
-переключателя в верхней панели нет.
+## Контракт дизайна
 
-Утверждённые владельцем PNG Blue/Purple/Black просмотрены из закрытого архива;
-в публичный репозиторий они не копировались. Это концепт-board, а не снимки
-работающей GNOME. В реализацию перенесены first-party SVG и горные WebP-обои.
-Сторонние логотипы не рисуются и не включаются в пакет. PR #73 развивает
-отдельную тему `Aurora`; эта ветка использует один системный идентификатор
-темы `Localzet` с fallback Adwaita/hicolor. Согласование зафиксировано в
-комментарии к PR #73; конкурирующее слияние не является частью этой работы.
+- Aurora Blue — default; Purple и Black — равноправные альтернативы.
+- Переключение доступно в Settings → Appearance. Переключателя темы в верхней
+  панели нет.
+- Сохраняется оригинальная Localzet-компоновка; Windows-подобная панель задач
+  и macOS-подобный Dock — дополнительные presets.
+- Целевой runtime — Ubuntu 26.04, GNOME 50, Wayland. Концепты задают стиль, но
+  не являются пиксельными макетами нативных окон.
+- Сторонние логотипы не рисуются. Для них используются установленные upstream
+  иконки с Adwaita/hicolor fallback.
 
-## Изменения этой ветки
+## Реализация в текущем checkout
 
-- `Localzet` объявляет восемь scalable-контекстов freedesktop, 16–256 px и
-  fallback `Adwaita,hicolor`.
-- Desktop entries Localzet используют first-party `Icon=` и AppStream metadata.
-- Appearance применяет пользовательские обои, dark scheme, системный accent
-  color, иконки и акцент Localzet Shell. Перед первым изменением сохраняется
-  исходный снимок; ошибки отката сохраняют данные восстановления.
-  Apply/restore используют общий
-  межпроцессный lock.
-- Appearance поддерживает GTK4 приложения пользовательским Aurora stylesheet:
-  блок темы записывается в `gtk-4.0/gtk.css`, исходный файл и его права входят
-  в тот же restore point. Пользовательские правила сохраняются, symlink
-  отклоняется. Корневые поверхности GTK прозрачны, а оттенок и альфа остаются
-  на внутренних поверхностях; это предотвращает почти непрозрачное сложение
-  двух слоёв в Nautilus.
-- Первые значения Live-сессии: горные Aurora Blue wallpaper, тема значков
-  `Localzet`, dark scheme и Blue-акцент. Ручной вход в Appearance не требуется.
-- Dock обновляет pinned apps при изменении `changed::pinned-apps` и освобождает
-  подписку при уничтожении.
-- Top bar остаётся компактной, без переключателя темы. Dock glyphs — 38 px;
-  размеры и скругления Shell умеренные.
-- Quick Settings получает прозрачную Aurora-поверхность, границу и тень вместе
-  с фоновым blur; стиль снимается при выключении расширения.
-- Dock и launcher используют GNOME `Shell.BlurEffect` с radius 18, умеренной
-  прозрачностью, границами и тенями из утверждённых токенов. Если эффект
-  недоступен, остаётся прозрачная поверхность без blur. Скругления, контраст и
-  производительность нужно оценить на реальных GNOME кадрах.
+- Live defaults задают Aurora Blue, горные Blue-обои и единый theme ID
+  `Localzet`; иконная тема наследует Yaru-blue, Yaru, Adwaita и hicolor.
+- Appearance применяет палитру в пользовательской области, сохраняет
+  restore point, сериализует apply/restore и имеет читаемый fallback при
+  недоступном Localzet Shell.
+- Dock обновляет закреплённые приложения, освобождает сигналы и поддерживает
+  три раскладки; выбранный preset также задаёт оформление верхней панели.
+- GTK/Shell CSS задают умеренные скругления и ограниченную прозрачность.
+  Реальное качество blur подтверждается только кадрами работающей целевой
+  сессии.
+- Классы панели синхронизируются с `desktop-layout` при запуске и смене
+  настройки, очищаются при отключении расширения. Их внешний вид в GNOME
+  runtime ещё не просмотрен.
 
-## Доказательства и открытые gates
+## Текущее проверенное состояние
 
-| Gate | Статус | Что требуется |
-| --- | --- | --- |
-| Approved PNG источники | PASS (reviewed) | Оригиналы Blue/Purple/Black просмотрены; это концепт-board, не GNOME captures |
-| SVG, index и размеры 16/20/24/32/48/64/128/256 px | PASS (previous run) | Ветка до текущих правок: 120 SVG масштабировались через GdkPixbuf во всех восьми размерах |
-| Первая оптическая проверка иконок | PARTIAL | 23 SVG приложений и папок просмотрены на 16/24/32/48 px; обрезания не видно, но оптический баланс в реальной GNOME-панели и Dock ещё открыт |
-| DEB, icon cache и GSettings schema | PASS (`make desktop-deb`, run 46682515838) | Пакет собран; CSS-payload всех трёх тем совпал с исходниками |
-| Shell extension bundle | PASS (run 46682515838) | GNOME 50 package workflow прошёл для текущего commit |
-| Metadata desktop entries | PASS (P0 checks, run 46682516294) | Source workflow прошёл для текущего commit |
-| Apply/rollback/restore concurrency | PASS (166 local tests, run 46682516142) | QMP сценарий применил Blue/Purple/Black, проверил Settings и восстановил сохранённый исходный вид |
-| Dock pinned-app signal lifecycle | PASS (local contract tests) | Тест проверяет `changed::pinned-apps` и освобождение подписки; оценка полного Dock остаётся открытой |
-| First-login defaults | PASS (run 46682516142) | QMP state до Appearance подтвердил Blue wallpaper и `Localzet` icon theme |
-| GTK icon lookup и Shell журнал | PASS (run 46682516142) | Live QEMU workflow завершил разрешение имён и проверку Shell журнала без ошибки сценария |
-| GNOME 50 Wayland captures | PASS (run 46682516142) | 32 кадра QMP, 1536×1024: все 9 сцен каждой темы, first login, restore source и восстановленное состояние. Качество нужно оценить отдельно |
-| Nautilus GTK4 glass | PASS (QMP gate, run 46682516142) | Проверка wallpaper detail прошла для first-login Blue и Nautilus Blue/Purple/Black после прозрачного корневого окна |
-| Comparison to approved PNG | NOT ACCEPTED | Локальный архив содержит только WebP-превью; оригинальные PNG требуют входа в Google Drive, а полный QMP ZIP CI пока недоступен для этого сеанса. Нужна проверка всех кадров side-by-side и список конкретных расхождений |
-| Ранее снятые DevKit/Xvfb кадры | REJECTED | Blue/Purple/Black различались менее чем на 0,01% пикселей и не подтверждали качество всей сессии |
-| QEMU BIOS/UEFI boot-marker | PASS (run 46682516142) | BIOS и UEFI smoke прошли; загрузка не закрывает дизайн-приёмку |
-| Визуальная приёмка владельцем | OPEN | PR #137 оставить draft до явного принятия результата |
+- Checkout: `feat/aurora-native-appearance`, HEAD `6ba331f`, с локальными
+  незакоммиченными изменениями.
+- `make test`: 276 Python-тестов и 8 манифестов прошли.
+- GTK разрешил 2 фирменных и 25 upstream-иконок, включая папки, MIME,
+  категории, системные статусы и actions. Проверка не меняла тему хоста.
+- Текущий desktop DEB собран и извлечён. Permission-аудит: ноль
+  group/world-writable объектов; данные `0644`, каталоги `0755`, исполняемые
+  entrypoints `0755`.
+- На GNOME-хосте открывались три Settings Appearance preview. Localzet Shell
+  там не активен, поэтому снимки подтверждают палитры только внутри страницы и
+  не проверяют Dock, Shell blur, Nautilus или глобальное применение темы.
+- 2026-12-03 на GNOME 50.1 Wayland реальные кнопки Apply и Restore в Settings
+  были нажаты через AT-SPI. Blue, Purple и Black применены последовательно в
+  изолированном keyfile backend; значения GSettings, текст статуса и выбранная
+  строка проверены после каждого действия. Restore вернул весь seeded-профиль,
+  убрал точку восстановления и отключил кнопку. GSettings хоста остались
+  прежними. Новый opaque matte fallback не пропускает текст терминала в пустые
+  области окна. Кадры и SHA-256:
+  [`settings-ui-apply-restore-host.json`](../.les/aurora-media-20261202/settings-ui-apply-restore-host.json)
+  и [`контакт-лист`](../.les/aurora-media-20261202/settings-ui-apply-restore-contact.png).
+  Это подтверждает только Settings-поверхность при неактивном Localzet Shell.
+- Исторические QMP-кадры реальных GNOME 50 сцен сохранены в `dist/`, но их
+  manifests не содержат source commit и SHA-256 ISO. Они не доказывают текущий
+  diff.
+- Новые локальные QEMU-прогоны не запускаются из-за нагрузки на ноутбук.
+  Текущий ISO, BIOS/UEFI boot и полная трёхтематическая GNOME-сцена не проверены.
 
-Скриншоты снимаются из полноценной Ubuntu 26.04 / GNOME 50 Wayland Live-сессии
-через QEMU QMP framebuffer, а не GNOME Shell screenshot API. Происхождение и
-SHA-256 каждого кадра пишутся в `manifest.json`. Успешный CI-захват подтверждает
-только наличие кадров; он не выставляет качество UI и не закрывает визуальный
-gate. Рабочий GNOME-хост и его настройки не используются для обхода запретов
-screenshot/D-Bus.
+## Открытые gates
 
-## Локальные проверки
+| Gate | Статус |
+| --- | --- |
+| Текущие GNOME 50 кадры Blue/Purple/Black с commit и ISO provenance | NOT VERIFIED |
+| Desktop/Dock, Nautilus, Launcher, Quick Settings, Appearance, Settings и уведомления | NOT VERIFIED для текущего checkout |
+| Реальная blur-оценка, масштабирование и проверка доступности | OPEN |
+| Apply каждой темы и восстановление исходных GNOME значений в target runtime | NOT VERIFIED для текущего checkout |
+| BIOS/UEFI live и install smoke текущего ISO | NOT VERIFIED |
+| Физическое оборудование, обновление и восстановление установки | OPEN |
+| Визуальная приёмка владельцем; draft PR #137 | OPEN |
 
-```sh
-make test
-make desktop-deb
-make extension-zip
-```
-
-Подробности runtime-проверки и ручного сравнения: [`GNOME-50-SMOKE.md`](GNOME-50-SMOKE.md).
+Чтобы закрыть дизайн-gate, нужны новые кадры текущего checkout с привязкой к
+commit и SHA-256 ISO, side-by-side сравнение с утверждёнными PNG, список
+исправленных расхождений и решение владельца. Подробный runnable сценарий:
+[`GNOME-50-SMOKE.md`](GNOME-50-SMOKE.md). Следующие release gates описаны в
+[`VISUAL-RELEASE-GATE.md`](VISUAL-RELEASE-GATE.md) и
+[`UEFI-INSTALL-TEST.md`](UEFI-INSTALL-TEST.md).

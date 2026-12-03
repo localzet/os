@@ -5,8 +5,8 @@ import re
 _ANSI_CONTROL_SEQUENCE = re.compile(
     rb"\x1b(?:"
     rb"\[[0-?]*[ -/]*[@-~]"
-    rb"|\][^\x07]*(?:\x07|\x1b\\)"
-    rb"|[PX^_][^\x1b]*(?:\x1b\\)"
+    rb"|\][^\x07]*?(?:\x07|\x1b\\)"
+    rb"|[PX^_][^\x1b]*?(?:\x1b\\)"
     rb"|[@-_]"
     rb")"
 )

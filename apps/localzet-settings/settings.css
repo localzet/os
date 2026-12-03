@@ -1,26 +1,28 @@
 /* Localzet Aurora Dark, scoped to our application. GTK CSS, not web CSS. */
 @define-color accent_bg_color #5799f5;
-@define-color accent_fg_color #ffffff;
-@define-color window_bg_color #0a1120;
+@define-color accent_fg_color #091120;
+/* Near-opaque GTK surfaces let Shell blur show through without sharp text bleed. */
+@define-color window_bg_color alpha(#09162a, 0.94);
 @define-color window_fg_color #f1f5ff;
-@define-color card_bg_color #13203a;
+@define-color card_bg_color alpha(#10233d, 0.98);
 @define-color card_fg_color #f1f5ff;
 
 window.localzet-settings {
     color: #f1f5ff;
-    background-color: alpha(#0a1120, 0.76);
+    background-color: alpha(#09162a, 0.94);
     border: 1px solid alpha(#8fb0ec, 0.34);
-    border-radius: 18px;
+    border-radius: 12px;
 }
-window.localzet-settings headerbar {
-    background-color: alpha(#101a30, 0.78);
+window.localzet-settings headerbar,
+window.localzet-settings .titlebar {
+    background-color: alpha(#10233d, 0.96);
     border-bottom: 1px solid alpha(#8fb0ec, 0.22);
 }
 window.localzet-settings .card,
 window.localzet-settings list.boxed-list {
     border: 1px solid alpha(#8fb0ec, 0.20);
-    border-radius: 16px;
-    background-color: alpha(#13203a, 0.76);
+    border-radius: 12px;
+    background-color: alpha(#10233d, 0.98);
 }
 window.localzet-settings list.boxed-list > row {
     color: #f1f5ff;
@@ -30,15 +32,40 @@ window.localzet-settings row {
     min-height: 54px;
 }
 window.localzet-settings .localzet-summary {
-    border-radius: 14px;
-    background-color: alpha(#5799f5, 0.08);
+    border-radius: 12px;
+    background-color: alpha(#5799f5, 0.10);
+}
+window.localzet-settings .localzet-layout-preview-frame {
+    border: 1px solid alpha(#8fb0ec, 0.30);
+    border-radius: 9px;
+    background-color: #09162a;
+}
+window.localzet-settings .localzet-layout-preview-wallpaper {
+    border-radius: 8px;
+}
+window.localzet-settings .localzet-layout-preview-placeholder {
+    background-color: #09162a;
+}
+window.localzet-settings .localzet-layout-preview-dock {
+    border: 1px solid alpha(#dbe7ff, 0.28);
+    border-radius: 8px;
+    padding: 3px 5px;
+    background-color: alpha(#09162a, 0.96);
+}
+window.localzet-settings .localzet-layout-preview-dock-windows {
+    border-radius: 5px;
+    padding: 3px 7px;
+}
+window.localzet-settings .localzet-layout-preview-dock-macos {
+    border-radius: 11px;
+    padding: 4px 7px;
 }
 window.localzet-settings .heading {
     font-weight: 700;
 }
 window.localzet-settings button.suggested-action {
     background-color: #5799f5;
-    color: #ffffff;
+    color: #091120;
     border-radius: 10px;
 }
 window.localzet-settings button.flat {
@@ -46,64 +73,129 @@ window.localzet-settings button.flat {
 }
 window.localzet-settings toast {
     color: #f1f5ff;
-    background-color: alpha(#13203a, 0.97);
+    background-color: alpha(#10233d, 0.98);
     border: 1px solid alpha(#8fb0ec, 0.38);
-    border-radius: 14px;
+    border-radius: 12px;
     box-shadow: 0 10px 26px alpha(#020816, 0.48);
 }
-
 window.localzet-settings.aurora-purple {
     color: #f8f0ff;
-    background-color: alpha(#20112e, 0.76);
+    background-color: alpha(#20112e, 0.94);
 }
-window.localzet-settings.aurora-purple headerbar {
-    background-color: alpha(#271831, 0.80);
+window.localzet-settings.aurora-purple headerbar,
+window.localzet-settings.aurora-purple .titlebar {
+    background-color: alpha(#2f1a3e, 0.96);
     border-bottom-color: alpha(#c391df, 0.24);
 }
 window.localzet-settings.aurora-purple .card,
 window.localzet-settings.aurora-purple list.boxed-list {
-    background-color: alpha(#2f1a3e, 0.80);
+    background-color: alpha(#2f1a3e, 0.98);
     border-color: alpha(#c391df, 0.24);
 }
 window.localzet-settings.aurora-purple list.boxed-list > row {
     color: #f8f0ff;
 }
 window.localzet-settings.aurora-purple .localzet-summary {
-    background-color: alpha(#bb84e8, 0.10);
+    background-color: alpha(#bb84e8, 0.12);
+}
+window.localzet-settings.aurora-purple .localzet-layout-preview-frame {
+    border-color: alpha(#c391df, 0.36);
+    background-color: #20112e;
+}
+window.localzet-settings.aurora-purple .localzet-layout-preview-placeholder {
+    background-color: #20112e;
+}
+window.localzet-settings.aurora-purple .localzet-layout-preview-dock {
+    border-color: alpha(#ead6f5, 0.30);
+    background-color: alpha(#20112e, 0.96);
 }
 window.localzet-settings.aurora-purple button.suggested-action {
-    background-color: #9b6acb;
+    background-color: #bb84e8;
+    color: #1a1120;
 }
 window.localzet-settings.aurora-purple toast {
     color: #f8f0ff;
-    background-color: alpha(#2f1a3e, 0.97);
+    background-color: alpha(#2f1a3e, 0.98);
     border-color: alpha(#c391df, 0.40);
 }
 
 window.localzet-settings.aurora-black {
     color: #f4f4f6;
-    background-color: alpha(#0c0c0f, 0.80);
+    background-color: alpha(#0c0c0f, 0.94);
 }
-window.localzet-settings.aurora-black headerbar {
-    background-color: alpha(#131318, 0.84);
+window.localzet-settings.aurora-black headerbar,
+window.localzet-settings.aurora-black .titlebar {
+    background-color: alpha(#131318, 0.96);
     border-bottom-color: alpha(#8b8797, 0.22);
 }
 window.localzet-settings.aurora-black .card,
 window.localzet-settings.aurora-black list.boxed-list {
-    background-color: alpha(#131318, 0.84);
+    background-color: alpha(#131318, 0.98);
     border-color: alpha(#8b8797, 0.20);
 }
 window.localzet-settings.aurora-black list.boxed-list > row {
     color: #f4f4f6;
 }
 window.localzet-settings.aurora-black .localzet-summary {
-    background-color: alpha(#b476ed, 0.09);
+    background-color: alpha(#b476ed, 0.11);
+}
+window.localzet-settings.aurora-black .localzet-layout-preview-frame {
+    border-color: alpha(#8b8797, 0.32);
+    background-color: #0c0c0f;
+}
+window.localzet-settings.aurora-black .localzet-layout-preview-placeholder {
+    background-color: #0c0c0f;
+}
+window.localzet-settings.aurora-black .localzet-layout-preview-dock {
+    border-color: alpha(#d6d3dc, 0.24);
+    background-color: alpha(#0c0c0f, 0.97);
 }
 window.localzet-settings.aurora-black button.suggested-action {
-    background-color: #8256aa;
+    background-color: #b476ed;
+    color: #151019;
 }
 window.localzet-settings.aurora-black toast {
     color: #f4f4f6;
-    background-color: alpha(#131318, 0.97);
+    background-color: alpha(#131318, 0.98);
     border-color: alpha(#8b8797, 0.36);
+}
+
+window.localzet-settings.aurora-no-shell-blur {
+    background-color: #09162a;
+}
+window.localzet-settings.aurora-no-shell-blur .aurora-surface {
+    background-color: #09162a;
+}
+window.localzet-settings.aurora-no-shell-blur headerbar,
+window.localzet-settings.aurora-no-shell-blur .titlebar,
+window.localzet-settings.aurora-no-shell-blur .card,
+window.localzet-settings.aurora-no-shell-blur list.boxed-list,
+window.localzet-settings.aurora-no-shell-blur toast {
+    background-color: #10233d;
+}
+window.localzet-settings.aurora-purple.aurora-no-shell-blur {
+    background-color: #20112e;
+}
+window.localzet-settings.aurora-purple.aurora-no-shell-blur .aurora-surface {
+    background-color: #20112e;
+}
+window.localzet-settings.aurora-purple.aurora-no-shell-blur headerbar,
+window.localzet-settings.aurora-purple.aurora-no-shell-blur .titlebar,
+window.localzet-settings.aurora-purple.aurora-no-shell-blur .card,
+window.localzet-settings.aurora-purple.aurora-no-shell-blur list.boxed-list,
+window.localzet-settings.aurora-purple.aurora-no-shell-blur toast {
+    background-color: #2f1a3e;
+}
+window.localzet-settings.aurora-black.aurora-no-shell-blur {
+    background-color: #0c0c0f;
+}
+window.localzet-settings.aurora-black.aurora-no-shell-blur .aurora-surface {
+    background-color: #0c0c0f;
+}
+window.localzet-settings.aurora-black.aurora-no-shell-blur headerbar,
+window.localzet-settings.aurora-black.aurora-no-shell-blur .titlebar,
+window.localzet-settings.aurora-black.aurora-no-shell-blur .card,
+window.localzet-settings.aurora-black.aurora-no-shell-blur list.boxed-list,
+window.localzet-settings.aurora-black.aurora-no-shell-blur toast {
+    background-color: #131318;
 }

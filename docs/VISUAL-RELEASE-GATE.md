@@ -36,15 +36,26 @@
 
 Localzet Settings has an Appearance page for Aurora Blue, Purple and Black,
 with a user-scoped restore snapshot. The package ships a scalable Localzet
-icon theme with Adwaita/hicolor fallback, and the Shell extension reads the
+icon theme inheriting Yaru-blue, Yaru, Adwaita and hicolor, and the Shell extension reads the
 same appearance setting for its own dock and launcher. App indicators and
 larger Dock glyphs are included.
 
-This code does not establish full GNOME acceptance. The real-session matrix,
-approved-reference comparison, scale/accessibility review and UEFI gate remain
-open; see [`DESIGN-ACCEPTANCE.ru.md`](DESIGN-ACCEPTANCE.ru.md). The Dock and
-launcher use GNOME Shell's background blur effect with restrained opacity,
-borders and shadows from the approved glass tokens. If the effect is
-unavailable, they fall back to translucent surfaces without blur. The QEMU
-captures must confirm that rounded edges, contrast and software rendering
-remain acceptable.
+The current evidence includes prior 32-frame QMP captures at 1536×1024,
+1920×1080 and 2560×1440, plus a 32-frame test-only ISO run at 1920×1080. The
+latest run rechecked matte Settings surfaces across Blue, Purple and Black and
+restore. The approved originals are available locally in the user's Downloads
+folder and were copied unmodified to `.les/aurora-media-20261202/references/`;
+a preliminary comparison against historical frames is in
+`approved-vs-historical-v22.png`. Those frames are tied to an older ISO without
+a source commit ID, so they do not prove the current diff. Owner acceptance remains open. These runs used 100% scale and do not cover
+the full matrix above: fractional/high-DPI scaling, multiple monitors,
+accessibility, network hardware and physical devices still require separate
+evidence. See [`DESIGN_ACCEPTANCE.ru.md`](DESIGN_ACCEPTANCE.ru.md).
+
+The Dock and launcher use GNOME Shell's background blur effect with restrained
+opacity, borders and shadows from the approved glass tokens. If the effect is
+unavailable, they fall back to high-opacity surfaces without blur. Historical
+QEMU frames show the older implementation in a Live session; they do not prove
+the current checkout. Fresh target-runtime frames remain required, including
+verification that the backdrop is blurred rather than merely visible through
+the surface.

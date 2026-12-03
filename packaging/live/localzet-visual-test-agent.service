@@ -19,9 +19,8 @@ ExecStart=/usr/bin/python3 -u /usr/lib/localzet/gnome-visual-test-agent.py
 Restart=always
 RestartSec=1
 NoNewPrivileges=yes
-ProtectSystem=full
-PrivateTmp=yes
 RestrictAddressFamilies=AF_UNIX
+# The session bus must remain visible to this opt-in visual test helper.
 
 [Install]
 WantedBy=graphical.target

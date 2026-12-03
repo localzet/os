@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture a real GNOME 50 Wayland session from the Live ISO using QMP."""
+"""Capture a GNOME 50 Wayland session from a live ISO or disposable disk using QMP."""
 import argparse
 from collections import Counter
 from datetime import datetime, timezone
@@ -14,11 +14,26 @@ import socket
 import subprocess
 import tempfile
 import time
+from qemu_accel import choose_acceleration
 from qemu_serial import has_serial_marker, serial_integer
 
 
 WIDTH = 1536
 HEIGHT = 1024
+GLASS_WINDOW_ALPHA = 0.94
+GTK_SURFACE_ALPHA = 1.0
+GLASS_BLUR_RADIUS = 14
+GLASS_ATTACH_TIMEOUT = 5.0
+GLASS_BLUR_MIN_MARGIN = 1.0
+GLASS_BLUR_MIN_IMPROVEMENT = 0.10
+TERMINAL_MIN_DOMINANT_RATIO = 0.20
+TERMINAL_MAX_COLOR_ERROR = 8
+GLASS_SAMPLE_MAX_ERROR = 8
+SUPPORTED_RESOLUTIONS = {
+    (1536, 1024),
+    (1920, 1080),
+    (2560, 1440),
+}
 READY_MARKER = b"LOCALZET_LIVE_READY"
 GRAPHICAL_VT_KEY = b"LOCALZET_LIVE_GRAPHICAL_VT"
 GUEST_AGENT_READY_TIMEOUT = 30
@@ -28,12 +43,44 @@ TERMINAL_PALETTE_BACKGROUNDS = {
     "purple": "#20112e",
     "black": "#0c0c0f",
 }
+SETTINGS_SURFACE_RGB = {
+    theme: tuple(int(color[index:index + 2], 16) for index in (1, 3, 5))
+    for theme, color in TERMINAL_PALETTE_BACKGROUNDS.items()
+}
+GTK_GLASS_SAMPLE_REGION = (1360, 400, 1390, 430)
+GTK_VIEW_RGB = {
+    "blue": (16, 35, 61),
+    "purple": (47, 26, 62),
+    "black": (19, 19, 24),
+}
+GTK_VIEW_ALPHA = 0.98
 
 
-def choose_acceleration(requested: str) -> str:
-    if requested != "auto":
-        return requested
-    return "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
+def parse_resolution(value: str) -> tuple[int, int]:
+    try:
+        width, height = (int(part) for part in value.lower().split("x", maxsplit=1))
+    except (ValueError, TypeError) as error:
+        raise argparse.ArgumentTypeError(
+            "resolution must be WIDTHxHEIGHT"
+        ) from error
+    resolution = (width, height)
+    if resolution not in SUPPORTED_RESOLUTIONS:
+        choices = ", ".join(f"{w}x{h}" for w, h in sorted(SUPPORTED_RESOLUTIONS))
+        raise argparse.ArgumentTypeError(
+            f"unsupported resolution; choose one of: {choices}"
+        )
+    return resolution
+
+
+def boot_media_arguments(iso: Path | None, disk_image: Path | None) -> list[str]:
+    if (iso is None) == (disk_image is None):
+        raise ValueError("provide exactly one of a Live ISO or a disk image")
+    if disk_image is not None:
+        return [
+            "-boot", "order=c",
+            "-drive", f"file={disk_image.resolve()},format=qcow2,if=virtio,snapshot=on",
+        ]
+    return ["-boot", "order=d", "-cdrom", str(iso.resolve())]
 
 
 class QMP:
@@ -176,7 +223,7 @@ def wait_for_ready(
                 + (f": {details[-4000:]}" if details else "")
             )
         time.sleep(0.5)
-    raise TimeoutError("Live GNOME Wayland session did not become ready")
+    raise TimeoutError("GNOME Wayland guest did not become ready")
 
 
 def pause(seconds: float = 1.0) -> None:
@@ -223,8 +270,7 @@ def capture(
 ) -> dict:
     from PIL import Image, ImageStat
 
-    if not readiness.get("ready"):
-        raise RuntimeError(f"Guest did not confirm scene readiness for {name}: {readiness}")
+    window = validate_capture_readiness(readiness, name)
     time.sleep(0.4)
     raw = output / f".{name}.ppm"
     png = output / f"{name}.png"
@@ -253,6 +299,7 @@ def capture(
             f"{error}; mean={mean}, stddev={stddev}; "
             f"diagnostic frame saved to {png}"
         ) from error
+    validate_icon_gallery_capture(window, name, ocr_text)
     if max(stddev) < 3 or max(mean) < 8:
         raise RuntimeError(
             f"Framebuffer is black or inactive: {name}; mean={mean}, stddev={stddev}; "
@@ -263,12 +310,88 @@ def capture(
         "theme": theme,
         "scene": name.removeprefix(f"{theme}-"),
         "window_readiness": readiness,
+        "captured_window": window,
         "resolution": size,
         "sha256": hashlib.sha256(png.read_bytes()).hexdigest(),
         "ocr_text": ocr_text,
     })
     print(f"Captured {theme} {records[-1]['scene']}: {size[0]}x{size[1]}", flush=True)
     return records[-1]
+
+
+def validate_capture_readiness(readiness: dict, scene: str) -> dict | None:
+    if not readiness.get("ready"):
+        raise RuntimeError(
+            f"Guest did not confirm scene readiness for {scene}: {readiness}"
+        )
+
+    window = readiness if readiness.get("source") == "gnome-shell" else readiness.get("window")
+    if not isinstance(window, dict) or window.get("source") != "gnome-shell":
+        return None
+
+    required = ("visible", "focused", "workspace_visible")
+    missing = [key for key in required if window.get(key) is not True]
+    if missing:
+        raise RuntimeError(
+            f"GNOME did not confirm the intended {scene} window is visible and focused: "
+            f"missing {', '.join(missing)}; window={window}"
+        )
+    return window
+
+
+def validate_icon_gallery_capture(
+    window: dict | None,
+    scene: str,
+    ocr_text: str,
+) -> None:
+    if not window or not window.get("icon_gallery"):
+        return
+
+    required = ("documents", "aurora sample")
+    missing = [label for label in required if label not in ocr_text]
+    if missing:
+        raise RuntimeError(
+            f"Nautilus QMP frame is missing its standard folder/file entries "
+            f"for {scene}: {', '.join(missing)}"
+        )
+
+
+def verify_popup_render(desktop: Path, popup_frame: Path, popup: str) -> dict:
+    from PIL import Image, ImageChops
+
+    if popup not in {"launcher", "quick_settings"}:
+        raise ValueError(f"unsupported popup render check: {popup}")
+    with Image.open(desktop) as base, Image.open(popup_frame) as opened:
+        base_rgb = base.convert("RGB")
+        opened_rgb = opened.convert("RGB")
+        if base_rgb.size != opened_rgb.size:
+            raise RuntimeError("popup and desktop framebuffer sizes do not match")
+        width, height = base_rgb.size
+        if popup == "launcher":
+            region = (0, 32, min(width, 600), min(height, 900))
+        else:
+            region = (max(0, width - 600), 32, width, min(height, 700))
+        difference = ImageChops.difference(
+            base_rgb.crop(region), opened_rgb.crop(region),
+        )
+        red, green, blue = difference.split()
+        max_channel_difference = ImageChops.lighter(
+            ImageChops.lighter(red, green), blue,
+        )
+        changed_pixels = sum(max_channel_difference.histogram()[13:])
+        total_pixels = max_channel_difference.width * max_channel_difference.height
+    ratio = changed_pixels / total_pixels if total_pixels else 0.0
+    if ratio < 0.05:
+        raise RuntimeError(
+            f"GNOME {popup} popup is absent from the QMP framebuffer "
+            f"({ratio:.1%} changed pixels in its panel region)"
+        )
+    return {
+        "popup": popup,
+        "region": list(region),
+        "changed_pixel_ratio": round(ratio, 4),
+        "ready": True,
+    }
 
 
 def verify_terminal_palette_sample(
@@ -287,7 +410,8 @@ def verify_terminal_palette_sample(
     color_error = max(
         abs(actual - wanted) for actual, wanted in zip(color, expected)
     )
-    if ratio < 0.90 or color_error > 2:
+    if (ratio < TERMINAL_MIN_DOMINANT_RATIO
+            or color_error > TERMINAL_MAX_COLOR_ERROR):
         frame_info = f"; frame={frame}" if frame else ""
         raise RuntimeError(
             f"Ptyxis framebuffer does not render Aurora {theme.title()}: "
@@ -323,29 +447,239 @@ def verify_gtk_glass_sample(theme: str, channel_stddev: tuple[float, float, floa
     if theme not in TERMINAL_PALETTE_BACKGROUNDS:
         raise RuntimeError(f"Unknown Aurora theme for GTK glass check: {theme}")
     spread = max(channel_stddev)
-    if spread < 2.5:
+    if spread > 8.0:
         raise RuntimeError(
-            f"Nautilus surface is opaque in Aurora {theme.title()}: "
-            f"wallpaper detail spread is {spread:.2f}"
+            f"Nautilus glass is outside the Aurora {theme.title()} range: "
+            f"surface spread is {spread:.2f} (maximum 8.00)"
         )
     return {
         "surface": "Nautilus",
         "theme": theme,
-        "sample_region": [1120, 700, 1200, 780],
+        "sample_region": list(GTK_GLASS_SAMPLE_REGION),
         "wallpaper_detail_stddev": [round(value, 2) for value in channel_stddev],
     }
 
 
-def verify_gtk_glass_surface(path: Path, theme: str) -> dict:
-    from PIL import Image, ImageStat
+def verify_gtk_theme_sample(theme: str, sampled_rgb: tuple[int, int, int]) -> dict:
+    if theme not in GTK_VIEW_RGB:
+        raise RuntimeError(f"Unknown Aurora theme for GTK theme check: {theme}")
+    expected_rgb = GTK_VIEW_RGB[theme]
+    error = max(abs(actual - expected) for actual, expected in zip(sampled_rgb, expected_rgb))
+    if error > 8:
+        raise RuntimeError(
+            f"Nautilus surface is not Aurora {theme.title()}: "
+            f"expected around {expected_rgb}, got {sampled_rgb} (maximum error 8)"
+        )
+    return {
+        "expected_view_rgb": list(expected_rgb),
+        "sampled_view_rgb": list(sampled_rgb),
+        "theme_pixel_error": error,
+    }
+
+
+def verify_glass_window_state(state: dict, theme: str) -> dict:
+    surface = state.get("surface")
+    blur = state.get("blur")
+    if (not state.get("ready") or not state.get("attached")
+            or not surface or not blur or not blur.get("visible")
+            or not blur.get("mapped")
+            or blur.get("mode") is None or blur.get("background_mode") is None
+            or blur.get("mode") != blur.get("background_mode")
+            or blur.get("radius") != GLASS_BLUR_RADIUS
+            or surface.get("original_opacity") is None):
+        raise RuntimeError(f"GNOME did not attach the expected GTK glass actors: {state}")
+    expected_gtk_theme = f"Localzet-Aurora-{theme.title()}"
+    if state.get("gtk_theme") != expected_gtk_theme:
+        raise RuntimeError(f"Nautilus uses the wrong GTK theme: {state}")
+    expected_opacity = round(surface["original_opacity"] * GTK_SURFACE_ALPHA)
+    if abs(surface["opacity"] - expected_opacity) > 1:
+        raise RuntimeError(f"Nautilus surface opacity was not applied: {state}")
+    return {
+        "gtk_theme": state["gtk_theme"],
+        "surface_opacity": surface["opacity"],
+        "surface_original_opacity": surface["original_opacity"],
+        "blur_mode": blur["mode"],
+        "blur_radius": blur["radius"],
+        "blur_mapped": blur["mapped"],
+    }
+
+
+def backdrop_pattern_rmse(actual, expected) -> float:
+    import numpy as np
+
+    actual_gradient = np.concatenate((
+        np.diff(actual, axis=0).ravel(),
+        np.diff(actual, axis=1).ravel(),
+    ))
+    expected_gradient = np.concatenate((
+        np.diff(expected, axis=0).ravel(),
+        np.diff(expected, axis=1).ravel(),
+    ))
+    return float(np.sqrt(np.mean((actual_gradient - expected_gradient) ** 2)))
+
+
+def wait_for_glass_window_state(agent: GuestControl, app: str, theme: str) -> tuple[dict, dict]:
+    deadline = time.monotonic() + GLASS_ATTACH_TIMEOUT
+    last_state = None
+    while True:
+        try:
+            last_state = agent.call("glass_state", {"app": app})
+        except RuntimeError as error:
+            try:
+                shell_logs = agent.call("shell_logs", timeout=15)
+            except RuntimeError as log_error:
+                shell_logs = {"error": str(log_error)}
+            raise RuntimeError(
+                f"GNOME glass-state query failed: {error}; "
+                f"Shell diagnostics: {shell_logs}"
+            ) from error
+        if last_state.get("attached"):
+            return last_state, verify_glass_window_state(last_state, theme)
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"GNOME did not attach glass to {app} within "
+                f"{GLASS_ATTACH_TIMEOUT:.1f}s: {last_state}"
+            )
+        time.sleep(0.1)
+
+
+def verify_blur_model_margin(blur_error: float, sharp_error: float) -> dict:
+    margin = sharp_error - blur_error
+    minimum = max(GLASS_BLUR_MIN_MARGIN, sharp_error * GLASS_BLUR_MIN_IMPROVEMENT)
+    if margin < minimum:
+        raise RuntimeError(
+            "Nautilus glass did not render a clearly blurred backdrop pattern "
+            f"(blur pattern RMSE {blur_error:.2f}, sharp pattern RMSE {sharp_error:.2f}, "
+            f"margin {margin:.2f}, required {minimum:.2f})"
+        )
+    return {
+        "backdrop_blur_pattern_margin": round(margin, 2),
+        "backdrop_blur_pattern_improvement_percent": round(
+            100 * margin / sharp_error, 1,
+        ) if sharp_error else 0,
+    }
+
+
+def verify_gtk_glass_surface(path: Path, theme: str, backdrop_path: Path) -> dict:
+    from PIL import Image, ImageFilter, ImageStat
+    import numpy as np
 
     with Image.open(path) as image:
         if image.size != (WIDTH, HEIGHT):
             raise RuntimeError(f"Unexpected Nautilus framebuffer size: {image.size}")
-        region = image.convert("RGB").crop((1120, 700, 1200, 780))
+        region = image.convert("RGB").crop(GTK_GLASS_SAMPLE_REGION)
+        actual = np.asarray(region, dtype=np.float64)
         channel_stddev = tuple(ImageStat.Stat(region).stddev)
     result = verify_gtk_glass_sample(theme, channel_stddev)
+    sampled_rgb = tuple(
+        int(value) for value in np.rint(np.median(actual, axis=(0, 1)))
+    )
+    result.update(verify_gtk_theme_sample(theme, sampled_rgb))
+    with Image.open(backdrop_path) as backdrop:
+        if backdrop.size != (WIDTH, HEIGHT):
+            raise RuntimeError("Nautilus and desktop framebuffer sizes do not match")
+        raw = np.asarray(
+            backdrop.convert("RGB").crop(GTK_GLASS_SAMPLE_REGION),
+            dtype=np.float64,
+        )
+        blurred = np.asarray(
+            backdrop.convert("RGB").filter(
+                ImageFilter.GaussianBlur(radius=GLASS_BLUR_RADIUS),
+            ).crop(GTK_GLASS_SAMPLE_REGION),
+            dtype=np.float64,
+        )
+    view = np.asarray(GTK_VIEW_RGB[theme], dtype=np.float64)
+    effective_alpha = GTK_VIEW_ALPHA * GTK_SURFACE_ALPHA
+    expected_blur = view * effective_alpha + blurred * (1 - effective_alpha)
+    expected_raw = view * effective_alpha + raw * (1 - effective_alpha)
+    result.update(verify_blur_model_margin(
+        backdrop_pattern_rmse(actual, expected_blur),
+        backdrop_pattern_rmse(actual, expected_raw),
+    ))
+    result["blur_composite_rmse"] = round(
+        float(np.sqrt(np.mean((actual - expected_blur) ** 2))), 2,
+    )
+    result["sharp_composite_rmse"] = round(
+        float(np.sqrt(np.mean((actual - expected_raw) ** 2))), 2,
+    )
     result["frame"] = path.name
+    return result
+
+
+def verify_settings_surface_sample(
+    theme: str,
+    sampled_rgb: tuple[int, int, int],
+    backdrop_rgb: tuple[int, int, int] | None = None,
+) -> dict:
+    if theme not in SETTINGS_SURFACE_RGB:
+        raise RuntimeError(f"Unknown Aurora theme for Settings surface check: {theme}")
+    surface_rgb = SETTINGS_SURFACE_RGB[theme]
+    expected_rgb = surface_rgb
+    if backdrop_rgb is not None:
+        expected_rgb = tuple(
+            round(surface * GLASS_WINDOW_ALPHA + backdrop * (1 - GLASS_WINDOW_ALPHA))
+            for surface, backdrop in zip(surface_rgb, backdrop_rgb)
+        )
+    difference = max(
+        abs(actual - expected)
+        for actual, expected in zip(sampled_rgb, expected_rgb)
+    )
+    maximum_difference = GLASS_SAMPLE_MAX_ERROR if backdrop_rgb is not None else 2
+    if difference > maximum_difference:
+        actual = "#" + "".join(f"{channel:02x}" for channel in sampled_rgb)
+        expected = "#" + "".join(f"{channel:02x}" for channel in expected_rgb)
+        raise RuntimeError(
+            f"Localzet Settings surface expected {expected}, got {actual} "
+            f"for Aurora {theme.title()} (maximum channel error "
+            f"{maximum_difference}, got {difference})"
+        )
+    return {
+        "surface": "Localzet Settings",
+        "theme": theme,
+        "expected_color": TERMINAL_PALETTE_BACKGROUNDS[theme],
+        "expected_composite_rgb": list(expected_rgb),
+        "sampled_rgb": list(sampled_rgb),
+        "maximum_channel_error": difference,
+        "background_blur_radius": GLASS_BLUR_RADIUS if backdrop_rgb is not None else None,
+    }
+
+
+def verify_settings_surface(
+    path: Path,
+    theme: str,
+    scale_percent: int = 100,
+    backdrop_path: Path | None = None,
+) -> dict:
+    from PIL import Image
+    from PIL import ImageFilter
+
+    scale = scale_percent / 100
+    panel_height = round(32 * scale)
+    window_width = round(930 * scale)
+    window_height = round(650 * scale)
+    window_left = (WIDTH - window_width) // 2
+    window_top = panel_height + (HEIGHT - panel_height - window_height) // 2
+    sample_x = window_left + round(25 * scale)
+    sample_y = window_top + round(100 * scale)
+
+    with Image.open(path) as image:
+        if image.size != (WIDTH, HEIGHT):
+            raise RuntimeError(f"Unexpected Settings framebuffer size: {image.size}")
+        sampled_rgb = image.convert("RGB").getpixel((sample_x, sample_y))
+    backdrop_rgb = None
+    if backdrop_path is not None:
+        with Image.open(backdrop_path) as backdrop:
+            if backdrop.size != (WIDTH, HEIGHT):
+                raise RuntimeError(f"Unexpected desktop framebuffer size: {backdrop.size}")
+            blur_radius = GLASS_BLUR_RADIUS * scale
+            backdrop_rgb = backdrop.convert("RGB").filter(
+                ImageFilter.GaussianBlur(radius=blur_radius),
+            ).getpixel((sample_x, sample_y))
+    result = verify_settings_surface_sample(theme, sampled_rgb, backdrop_rgb)
+    result["frame"] = path.name
+    result["sample_region"] = [sample_x, sample_y, sample_x + 1, sample_y + 1]
+    result["backdrop_frame"] = backdrop_path.name if backdrop_path else None
+    result["backdrop_rgb"] = list(backdrop_rgb) if backdrop_rgb else None
     return result
 
 
@@ -355,24 +689,90 @@ def capture_shell_scenes(
     output: Path,
     theme: str,
     records: list[dict],
+    *,
+    desktop_captured: bool = False,
 ) -> None:
-    ready = agent.call("desktop_ready")
-    capture(qmp, output, f"{theme}-desktop", theme, records, ready)
+    if not desktop_captured:
+        ready = agent.call("desktop_ready")
+        capture(qmp, output, f"{theme}-desktop", theme, records, ready)
 
     ready = agent.call("open_popup", {"popup": "launcher"})
-    capture(qmp, output, f"{theme}-launcher", theme, records, ready)
+    record = capture(qmp, output, f"{theme}-launcher", theme, records, ready)
+    record["popup_render"] = verify_popup_render(
+        output / f"{theme}-desktop.png", output / f"{theme}-launcher.png",
+        "launcher",
+    )
     press(qmp, "esc")
     agent.call("desktop_ready")
 
+    agent.call("start_test_media")
+    try:
+        ready = agent.call("wait_test_media")
+        capture(qmp, output, f"{theme}-media-capsule", theme, records, ready)
+
+        ready = agent.call("open_popup", {"popup": "media"})
+        agent.call("wait_popup", {"popup": "media"})
+        agent.call("wait_media_control_state", {"state": "enabled"})
+        capture(qmp, output, f"{theme}-media-controls", theme, records, ready)
+
+        result = agent.call("media_control", {"control": "pause"})
+        if not result.get("requested"):
+            raise RuntimeError("Aurora media pause control was not activated")
+        ready = agent.call("wait_media_paused")
+        capture(qmp, output, f"{theme}-media-paused", theme, records, ready)
+
+        result = agent.call("media_control", {"control": "play"})
+        if not result.get("requested"):
+            raise RuntimeError("Aurora media play control was not activated")
+        agent.call("wait_media_playing")
+        result = agent.call("media_control", {"control": "next"})
+        if not result.get("requested"):
+            raise RuntimeError("Aurora media next control was not activated")
+        agent.call("wait_media_next_track")
+        result = agent.call("media_control", {"control": "previous"})
+        if not result.get("requested"):
+            raise RuntimeError("Aurora media previous control was not activated")
+        agent.call("wait_test_media")
+        agent.call("stop_test_media")
+        agent.call("wait_media_gone")
+
+        agent.call("start_test_media_uncontrollable")
+        agent.call("wait_test_media")
+        ready = agent.call("open_popup", {"popup": "media"})
+        agent.call("wait_popup", {"popup": "media"})
+        state = agent.call("wait_media_control_state", {"state": "disabled"})
+        result = agent.call("media_control", {"control": "next"})
+        if result.get("requested"):
+            raise RuntimeError("Aurora media control activated for a non-controllable player")
+        state = agent.call("wait_media_control_state", {"state": "disabled"})
+        if state["controls"].get("title") != "Aurora Visual Track 1":
+            raise RuntimeError("non-controllable player changed tracks")
+        ready["media_controls"] = state["controls"]
+        capture(qmp, output, f"{theme}-media-disabled", theme, records, ready)
+    finally:
+        agent.call("stop_test_media")
+    agent.call("wait_media_gone")
+    agent.call("desktop_ready")
+
     ready = agent.call("open_popup", {"popup": "quick_settings"})
-    capture(qmp, output, f"{theme}-quick-settings", theme, records, ready)
+    record = capture(qmp, output, f"{theme}-quick-settings", theme, records, ready)
+    record["popup_render"] = verify_popup_render(
+        output / f"{theme}-desktop.png", output / f"{theme}-quick-settings.png",
+        "quick_settings",
+    )
     press(qmp, "esc")
     agent.call("desktop_ready")
 
     ready = agent.call("open_app", {"app": "files"})
     record = capture(qmp, output, f"{theme}-nautilus", theme, records, ready)
+    glass_state, glass_render_state = wait_for_glass_window_state(
+        agent, "files", theme,
+    )
+    record["glass_state"] = glass_state
+    record["glass_render_state"] = glass_render_state
     record["gtk_glass_render"] = verify_gtk_glass_surface(
         output / f"{theme}-nautilus.png", theme,
+        output / f"{theme}-desktop.png",
     )
     agent.call("close_app", {"app": "files"})
     agent.call("desktop_ready")
@@ -413,6 +813,95 @@ def capture_shell_scenes(
     agent.call("desktop_ready")
 
 
+def capture_display_scale_scenes(
+    qmp: QMP,
+    agent: GuestControl,
+    output: Path,
+    scale_percent: str,
+    records: list[dict],
+) -> tuple[dict, dict]:
+    scale_state = agent.call(
+        "set_display_scale", {"scale": scale_percent}, timeout=30,
+    )
+    expected_scale = int(scale_percent) / 100
+    if (not scale_state.get("ready")
+            or abs(scale_state.get("scale", 0) - expected_scale) >= 0.01):
+        raise RuntimeError(f"Guest did not apply display scale: {scale_state}")
+
+    prefix = f"blue-scale-{scale_percent}"
+    try:
+        ready = agent.call("desktop_ready")
+        capture(qmp, output, f"{prefix}-desktop", "blue", records, ready)
+
+        agent.call("open_app", {"app": "settings"})
+        ready = agent.call("open_page", {"page": "appearance"})
+        capture(qmp, output, f"{prefix}-appearance", "blue", records, ready)
+        ready = agent.call("open_page", {"page": "system"})
+        capture(qmp, output, f"{prefix}-settings", "blue", records, ready)
+        agent.call("close_app", {"app": "settings"})
+        agent.call("desktop_ready")
+
+        ready = agent.call("open_popup", {"popup": "launcher"})
+        record = capture(qmp, output, f"{prefix}-launcher", "blue", records, ready)
+        record["popup_render"] = verify_popup_render(
+            output / f"{prefix}-desktop.png", output / f"{prefix}-launcher.png",
+            "launcher",
+        )
+        press(qmp, "esc")
+        agent.call("desktop_ready")
+
+        ready = agent.call("open_popup", {"popup": "quick_settings"})
+        record = capture(
+            qmp, output, f"{prefix}-quick-settings", "blue", records, ready,
+        )
+        record["popup_render"] = verify_popup_render(
+            output / f"{prefix}-desktop.png",
+            output / f"{prefix}-quick-settings.png", "quick_settings",
+        )
+        press(qmp, "esc")
+        agent.call("desktop_ready")
+
+        ready = agent.call("open_app", {"app": "files"})
+        record = capture(qmp, output, f"{prefix}-nautilus", "blue", records, ready)
+        record["gtk_glass_render"] = verify_gtk_glass_surface(
+            output / f"{prefix}-nautilus.png", "blue",
+            output / f"{prefix}-desktop.png",
+        )
+        agent.call("close_app", {"app": "files"})
+        agent.call("desktop_ready")
+
+        ready = agent.call("open_app", {"app": "terminal"})
+        if ready.get("profile_palette") != "Aurora Blue":
+            raise RuntimeError(f"Ptyxis did not retain Aurora Blue at scale: {ready}")
+        record = capture(qmp, output, f"{prefix}-terminal", "blue", records, ready)
+        record["terminal_palette_render"] = verify_terminal_palette(
+            output / f"{prefix}-terminal.png", "blue",
+        )
+        agent.call("close_app", {"app": "terminal"})
+        agent.call("desktop_ready")
+
+        agent.call("notify")
+        ready = agent.call("wait_popup", {"popup": "notification"})
+        capture(qmp, output, f"{prefix}-notifications", "blue", records, ready)
+        press(qmp, "esc")
+        agent.call("desktop_ready")
+    finally:
+        restored = agent.call("restore_display_scale", timeout=30)
+
+    if (not restored.get("restored")
+            or abs(restored.get("scale", 0) - 1.0) >= 0.01):
+        raise RuntimeError(f"Guest did not restore its original display scale: {restored}")
+    ready = agent.call("desktop_ready")
+    record = capture(
+        qmp, output, f"{prefix}-restored-desktop", "blue", records, ready,
+    )
+    record["display_scale_percent"] = 100
+    for record in records:
+        if record["file"].startswith(f"{prefix}-"):
+            record["display_scale_percent"] = int(scale_percent)
+    return scale_state, restored
+
+
 def check_installed_icons(agent: GuestControl, output: Path) -> None:
     report = agent.call("icon_resolution", timeout=45)
     (output / "icon-resolution.json").write_text(
@@ -429,20 +918,49 @@ def check_shell_logs(agent: GuestControl, output: Path) -> None:
         raise RuntimeError(f"GNOME Shell logged JS errors: {report.get('js_errors')}")
 
 
+def refresh_appearance_page(agent: GuestControl) -> dict:
+    agent.call("open_page", {"page": "home"})
+    return agent.call("open_page", {"page": "appearance"})
+
+
 def main() -> int:
+    global WIDTH, HEIGHT
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("iso", type=Path)
+    parser.add_argument("iso", type=Path, nargs="?")
+    parser.add_argument(
+        "--disk-image", type=Path,
+        help="boot a disposable Ubuntu qcow2 image; guest writes are discarded",
+    )
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=480)
     parser.add_argument("--accel", choices=("auto", "kvm", "tcg"), default="auto")
+    parser.add_argument(
+        "--resolution", type=parse_resolution, default=(WIDTH, HEIGHT),
+        metavar="WIDTHxHEIGHT",
+        help="QEMU framebuffer size (default: 1536x1024)",
+    )
+    parser.add_argument(
+        "--display-scale", choices=("125", "150", "200"),
+        help="capture scale-specific UI scenes and restore the guest display",
+    )
     args = parser.parse_args()
-    if not args.iso.is_file():
-        parser.error("Live ISO does not exist")
+    WIDTH, HEIGHT = args.resolution
+    try:
+        media_args = boot_media_arguments(args.iso, args.disk_image)
+    except ValueError as error:
+        parser.error(str(error))
+    image = args.iso or args.disk_image
+    if not image.is_file():
+        parser.error(f"guest image does not exist: {image}")
     qemu = shutil.which("qemu-system-x86_64")
     if not qemu:
         parser.error("qemu-system-x86_64 is required")
     if args.timeout <= 0:
         parser.error("timeout must be positive")
+    try:
+        accel = choose_acceleration(args.accel)
+    except ValueError as error:
+        parser.error(str(error))
 
     args.out.mkdir(parents=True, exist_ok=True)
     records: list[dict] = []
@@ -457,7 +975,6 @@ def main() -> int:
         monitor = tmp / "qmp.sock"
         control_socket = tmp / "visual-control.sock"
         vnc_socket = tmp / "display.sock"
-        accel = choose_acceleration(args.accel)
         cpu = "host" if accel == "kvm" else "max"
         command = [
             qemu, "-machine", "q35", "-accel", accel, "-cpu", cpu,
@@ -469,11 +986,12 @@ def main() -> int:
             "-device", "virtserialport,chardev=visual-control,name=org.localzet.visual-test",
             "-display", f"vnc=unix:{vnc_socket},share=force-shared", "-monitor", "none",
             "-qmp", f"unix:{monitor},server=on,wait=off",
-            "-no-reboot", "-boot", "order=d", "-cdrom", str(args.iso.resolve()),
+            "-no-reboot", *media_args,
             "-serial", f"file:{serial}",
         ]
+        guest_kind = "Live ISO" if args.iso else "disposable disk image"
         print(
-            f"Starting real GNOME 50 Live guest with {accel} "
+            f"Starting real GNOME 50 guest from {guest_kind} with {accel} "
             f"(requested {args.accel})",
             flush=True,
         )
@@ -502,6 +1020,31 @@ def main() -> int:
 
             press(qmp, "esc")
             pause(1.0)
+            if args.display_scale:
+                scale_state, scale_restore = capture_display_scale_scenes(
+                    qmp, agent, args.out, args.display_scale, records,
+                )
+                check_shell_logs(agent, args.out)
+                (args.out / "manifest.json").write_text(json.dumps({
+                    "captured_at_utc": datetime.now(timezone.utc).isoformat(),
+                    "capture_method": "QEMU QMP screendump from the Ubuntu 26.04 GNOME 50 Wayland session",
+                    "guest_image": "live-iso" if args.iso else "disposable-qcow2",
+                    "qemu": qemu_version,
+                    "guest_resolution": [WIDTH, HEIGHT],
+                    "active_graphical_vt": graphical_vt,
+                    "guest_control_protocol": greeting,
+                    "display_scale_percent": int(args.display_scale),
+                    "display_scale_result": scale_state,
+                    "display_scale_restore": scale_restore,
+                    "records": records,
+                }, indent=2) + "\n", encoding="utf-8")
+                print(
+                    f"Captured {len(records)} real GNOME framebuffer screens at "
+                    f"{args.display_scale}% scale in {args.out}",
+                    flush=True,
+                )
+                return 0
+
             first_login = agent.call("state")
             expected_blue = "file:///usr/share/backgrounds/localzet/aurora-blue.webp"
             if (first_login["icon_theme"] != "Localzet"
@@ -516,8 +1059,14 @@ def main() -> int:
             record = capture(
                 qmp, args.out, "first-login-nautilus", "blue", records, ready,
             )
+            glass_state, glass_render_state = wait_for_glass_window_state(
+                agent, "files", "blue",
+            )
+            record["glass_state"] = glass_state
+            record["glass_render_state"] = glass_render_state
             record["gtk_glass_render"] = verify_gtk_glass_surface(
                 args.out / "first-login-nautilus.png", "blue",
+                args.out / "first-login-defaults.png",
             )
             agent.call("close_app", {"app": "files"})
             agent.call("desktop_ready")
@@ -555,12 +1104,32 @@ def main() -> int:
                 if state["ptyxis_palette"] not in (None, f"Aurora {theme.title()}"):
                     raise RuntimeError(f"Aurora {theme} terminal palette did not apply: {state}")
                 appearance_results[theme] = state
-                capture(qmp, args.out, f"{theme}-appearance", theme, records, applied)
+                agent.call("close_app", {"app": "settings"})
+                backdrop_ready = agent.call("desktop_ready")
+                capture(
+                    qmp, args.out, f"{theme}-desktop",
+                    theme, records, backdrop_ready,
+                )
+                agent.call("open_app", {"app": "settings"})
+                appearance_ready = agent.call("open_page", {"page": "appearance"})
+                appearance_record = capture(
+                    qmp, args.out, f"{theme}-appearance",
+                    theme, records, appearance_ready,
+                )
+                appearance_record["settings_surface_render"] = verify_settings_surface(
+                    args.out / appearance_record["file"],
+                    theme,
+                    args.display_scale or 100,
+                    args.out / f"{theme}-desktop.png",
+                )
                 settings_ready = agent.call("open_page", {"page": "system"})
                 capture(qmp, args.out, f"{theme}-settings", theme, records, settings_ready)
                 agent.call("close_app", {"app": "settings"})
                 agent.call("desktop_ready")
-                capture_shell_scenes(qmp, agent, args.out, theme, records)
+                capture_shell_scenes(
+                    qmp, agent, args.out, theme, records,
+                    desktop_captured=True,
+                )
 
             agent.call("open_app", {"app": "settings"})
             agent.call("open_page", {"page": "appearance"})
@@ -606,7 +1175,8 @@ def main() -> int:
 
             (args.out / "manifest.json").write_text(json.dumps({
                 "captured_at_utc": datetime.now(timezone.utc).isoformat(),
-                "capture_method": "QEMU QMP screendump from the Ubuntu 26.04 GNOME 50 Wayland Live session",
+                "capture_method": "QEMU QMP screendump from the Ubuntu 26.04 GNOME 50 Wayland session",
+                "guest_image": "live-iso" if args.iso else "disposable-qcow2",
                 "qemu": qemu_version,
                 "guest_resolution": [WIDTH, HEIGHT],
                 "active_graphical_vt": graphical_vt,

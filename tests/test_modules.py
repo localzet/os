@@ -17,6 +17,8 @@ class ModuleTests(unittest.TestCase):
         self.assertEqual(catalog['phone'].status, 'prototype')
         self.assertEqual(catalog['phone'].packages, ('nectarlink',))
         self.assertEqual(catalog["usernet"].status, "planned")
+        self.assertEqual(catalog["gaming"].status, "planned")
+        self.assertEqual(catalog["gaming"].packages, ("gamemode", "steam-installer"))
 
     def test_dependency_order(self):
         catalog = load_catalog(MODULES)

@@ -2,11 +2,16 @@
 set -Eeuo pipefail
 if grep -qw 'boot=casper' /proc/cmdline; then exit 2; fi
 [[ "$(findmnt -n -o FSTYPE /)" == ext4 ]]
-[[ -d /sys/firmware/efi ]]
-[[ "$(findmnt -n -o FSTYPE /boot/efi)" == vfat ]]
+if [[ -d /sys/firmware/efi ]]; then
+    [[ "$(findmnt -n -o FSTYPE /boot/efi)" == vfat ]]
+else
+    ! mountpoint -q /boot/efi
+fi
 disk="$(readlink -e /dev/disk/by-id/virtio-LZ_INSTALL_TARGET)"
 [[ -b "$disk" ]]
-for mount in / /boot/efi; do
+mounts=(/)
+if [[ -d /sys/firmware/efi ]]; then mounts+=(/boot/efi); fi
+for mount in "${mounts[@]}"; do
     source="$(findmnt -n -o SOURCE "$mount")"
     [[ "$(lsblk -dn -o PKNAME "$source")" == "${disk##*/}" ]]
 done

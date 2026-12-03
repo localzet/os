@@ -1,8 +1,24 @@
 /* Localzet Aurora Dark: GNOME Shell stylesheet (not browser CSS). */
 #panel.localzet-panel {
-    background-color: rgba(9, 22, 42, 0.62);
+    background-color: rgba(9, 22, 42, 0.96);
     border-bottom: 1px solid rgba(143, 176, 236, 0.42);
     box-shadow: 0 3px 18px rgba(2, 8, 22, 0.36);
+}
+.localzet-window-blur {
+    background-color: rgba(255, 255, 255, 0.01);
+    border-radius: 12px;
+}
+.localzet-window-fallback {
+    border-radius: 12px;
+}
+.localzet-window-fallback-blue {
+    background-color: #0a1120;
+}
+.localzet-window-fallback-purple {
+    background-color: #20112e;
+}
+.localzet-window-fallback-black {
+    background-color: #0c0c0f;
 }
 #panel.localzet-panel .panel-button {
     min-height: 32px;
@@ -15,7 +31,7 @@
     background-color: rgba(108, 146, 237, 0.19);
 }
 .localzet-panel .system-status-icon {
-    icon-size: 20px;
+    icon-size: 18px;
 }
 .localzet-panel .panel-status-indicators {
     spacing: 6px;
@@ -65,9 +81,9 @@
     min-width: 365px;
     spacing: 4px;
     padding: 12px;
-    background-color: rgba(16, 35, 61, 0.88);
+    background-color: rgba(16, 35, 61, 0.96);
     border: 1px solid rgba(143, 176, 236, 0.36);
-    border-radius: 18px;
+    border-radius: 12px;
 }
 .localzet-menu-heading {
     color: #c5d5fb;
@@ -121,19 +137,47 @@
 
 /* Floating dock: no browser-only filters; software rendering friendly. */
 .localzet-dock {
-    padding: 8px 10px;
-    spacing: 5px;
-    border-radius: 21px;
-    background-color: rgba(9, 22, 42, 0.79);
+    padding: 6px 7px;
+    spacing: 2px;
+    border-radius: 12px;
+    background-color: rgba(9, 22, 42, 0.96);
     border: 1px solid rgba(143, 176, 236, 0.43);
     box-shadow: 0 10px 28px rgba(2, 8, 22, 0.54);
 }
 
+.localzet-dock-windows {
+    padding: 6px 9px;
+    spacing: 2px;
+    border-radius: 14px;
+    box-shadow: 0 4px 16px rgba(2, 8, 22, 0.44);
+}
+
+.localzet-dock-macos {
+    padding: 9px 11px;
+    spacing: 4px;
+    border-radius: 22px;
+    box-shadow: 0 12px 32px rgba(2, 8, 22, 0.52);
+}
+
+#panel.localzet-panel.localzet-layout-windows {
+    border-bottom-width: 0;
+    box-shadow: none;
+}
+
+#panel.localzet-panel.localzet-layout-macos {
+    box-shadow: 0 4px 22px rgba(2, 8, 22, 0.34);
+}
+
+.localzet-dock-overflow-label {
+    font-size: 11pt;
+    font-weight: 600;
+}
+
 .localzet-dock-button {
-    min-width: 50px;
-    min-height: 50px;
-    padding: 4px;
-    border-radius: 13px;
+    min-width: 42px;
+    min-height: 42px;
+    padding: 3px;
+    border-radius: 12px;
     background-color: transparent;
 }
 
@@ -166,7 +210,7 @@
 }
 
 .localzet-theme-purple #panel.localzet-panel {
-    background-color: rgba(32, 17, 46, 0.58);
+    background-color: rgba(32, 17, 46, 0.96);
     border-bottom-color: rgba(195, 145, 223, 0.34);
 }
 .localzet-theme-purple #panel.localzet-panel .panel-button:hover,
@@ -183,17 +227,17 @@
 }
 
 .localzet-theme-purple .localzet-dock {
-    background-color: rgba(32, 17, 46, 0.80);
+    background-color: rgba(32, 17, 46, 0.96);
     border-color: rgba(195, 145, 223, 0.44);
 }
 
 .localzet-theme-purple .localzet-launcher {
-    background-color: rgba(47, 26, 62, 0.91);
+    background-color: rgba(47, 26, 62, 0.94);
     border-color: rgba(195, 145, 223, 0.40);
 }
 
 .localzet-theme-purple .localzet-search {
-    background-color: rgba(51, 27, 65, 0.92);
+    background-color: rgba(51, 27, 65, 0.98);
 }
 
 .localzet-theme-purple .localzet-brand-icon {
@@ -220,7 +264,7 @@
 }
 
 .localzet-theme-black #panel.localzet-panel {
-    background-color: rgba(12, 12, 15, 0.68);
+    background-color: rgba(12, 12, 15, 0.96);
     border-bottom-color: rgba(139, 135, 151, 0.30);
 }
 .localzet-theme-black #panel.localzet-panel .panel-button:hover,
@@ -238,7 +282,7 @@
 }
 
 .localzet-theme-black .localzet-dock {
-    background-color: rgba(12, 12, 15, 0.87);
+    background-color: rgba(12, 12, 15, 0.96);
     border-color: rgba(139, 135, 151, 0.36);
 }
 
@@ -264,12 +308,12 @@
 }
 
 .localzet-theme-blue .popup-menu-content {
-    background-color: rgba(16, 35, 61, 0.88);
+    background-color: rgba(16, 35, 61, 0.94);
     border-color: rgba(143, 176, 236, 0.43);
 }
 
 .localzet-theme-purple .popup-menu-content {
-    background-color: rgba(47, 26, 62, 0.91);
+    background-color: rgba(47, 26, 62, 0.94);
     border-color: rgba(195, 145, 223, 0.44);
 }
 
@@ -279,30 +323,30 @@
 }
 
 .localzet-theme-blue .localzet-quick-settings {
-    background-color: rgba(9, 22, 42, 0.79);
+    background-color: rgba(9, 22, 42, 0.96);
     border: 1px solid rgba(143, 176, 236, 0.43);
-    border-radius: 18px;
+    border-radius: 12px;
     box-shadow: 0 10px 28px rgba(2, 8, 22, 0.42);
 }
 
 .localzet-theme-purple .localzet-quick-settings {
-    background-color: rgba(32, 17, 46, 0.80);
+    background-color: rgba(32, 17, 46, 0.96);
     border: 1px solid rgba(195, 145, 223, 0.44);
-    border-radius: 18px;
+    border-radius: 12px;
     box-shadow: 0 10px 28px rgba(9, 4, 17, 0.46);
 }
 
 .localzet-theme-black .localzet-quick-settings {
-    background-color: rgba(12, 12, 15, 0.87);
+    background-color: rgba(12, 12, 15, 0.96);
     border: 1px solid rgba(139, 135, 151, 0.36);
-    border-radius: 18px;
+    border-radius: 12px;
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.54);
 }
 
 .localzet-theme-blue .quick-settings .quick-toggle,
 .localzet-theme-blue .quick-settings .quick-toggle-has-menu .quick-toggle-menu-button {
     color: #eff6ff;
-    background-color: rgba(16, 35, 61, 0.88);
+    background-color: rgba(16, 35, 61, 0.96);
     border-radius: 12px;
 }
 
@@ -319,7 +363,7 @@
 .localzet-theme-purple .quick-settings .quick-toggle,
 .localzet-theme-purple .quick-settings .quick-toggle-has-menu .quick-toggle-menu-button {
     color: #f8f0ff;
-    background-color: rgba(47, 26, 62, 0.91);
+    background-color: rgba(47, 26, 62, 0.96);
     border-radius: 12px;
 }
 
@@ -336,7 +380,7 @@
 .localzet-theme-black .quick-settings .quick-toggle,
 .localzet-theme-black .quick-settings .quick-toggle-has-menu .quick-toggle-menu-button {
     color: #f4f4f6;
-    background-color: rgba(19, 19, 24, 0.94);
+    background-color: rgba(19, 19, 24, 0.96);
     border-radius: 12px;
 }
 
@@ -413,7 +457,7 @@
 .localzet-theme-blue .quick-settings .quick-toggle-has-menu:checked,
 .localzet-theme-blue .quick-settings .quick-toggle-has-menu .quick-toggle-menu-button:checked {
     color: #ffffff;
-    background-color: rgba(87, 153, 245, 0.34);
+    background-color: #24436f;
 }
 .localzet-theme-blue .quick-settings .quick-toggle-has-menu:checked .quick-toggle-separator {
     background-color: rgba(87, 153, 245, 0.72);
@@ -423,7 +467,7 @@
 .localzet-theme-purple .quick-settings .quick-toggle-has-menu:checked,
 .localzet-theme-purple .quick-settings .quick-toggle-has-menu .quick-toggle-menu-button:checked {
     color: #ffffff;
-    background-color: rgba(187, 132, 232, 0.34);
+    background-color: #55386d;
 }
 .localzet-theme-purple .quick-settings .quick-toggle-has-menu:checked .quick-toggle-separator {
     background-color: rgba(187, 132, 232, 0.72);
@@ -433,7 +477,7 @@
 .localzet-theme-black .quick-settings .quick-toggle-has-menu:checked,
 .localzet-theme-black .quick-settings .quick-toggle-has-menu .quick-toggle-menu-button:checked {
     color: #ffffff;
-    background-color: rgba(180, 118, 237, 0.30);
+    background-color: #3e2c52;
 }
 .localzet-theme-black .quick-settings .quick-toggle-has-menu:checked .quick-toggle-separator {
     background-color: rgba(180, 118, 237, 0.72);
@@ -443,7 +487,7 @@
     color: #eff6ff;
     background-color: rgba(16, 35, 61, 0.96);
     border: 1px solid rgba(143, 176, 236, 0.43);
-    border-radius: 14px;
+    border-radius: 12px;
     box-shadow: 0 10px 26px rgba(2, 8, 22, 0.42);
 }
 
@@ -468,7 +512,7 @@
     color: #f8f0ff;
     background-color: rgba(47, 26, 62, 0.96);
     border: 1px solid rgba(195, 145, 223, 0.44);
-    border-radius: 14px;
+    border-radius: 12px;
     box-shadow: 0 10px 26px rgba(9, 4, 17, 0.46);
 }
 
@@ -491,9 +535,9 @@
 
 .localzet-theme-black .quick-toggle-menu {
     color: #f4f4f6;
-    background-color: rgba(19, 19, 24, 0.97);
+    background-color: rgba(19, 19, 24, 0.96);
     border: 1px solid rgba(139, 135, 151, 0.36);
-    border-radius: 14px;
+    border-radius: 12px;
     box-shadow: 0 10px 26px rgba(0, 0, 0, 0.54);
 }
 
@@ -516,19 +560,157 @@
 
 .localzet-theme-blue .notification-banner,
 .localzet-theme-blue .notification-banner .notification-row {
-    background-color: rgba(16, 35, 61, 0.93);
+    background-color: rgba(16, 35, 61, 0.94);
     border: 1px solid rgba(143, 176, 236, 0.43);
-    border-radius: 15px;
+    border-radius: 12px;
 }
 .localzet-theme-purple .notification-banner,
 .localzet-theme-purple .notification-banner .notification-row {
     background-color: rgba(47, 26, 62, 0.94);
     border: 1px solid rgba(195, 145, 223, 0.44);
-    border-radius: 15px;
+    border-radius: 12px;
 }
 .localzet-theme-black .notification-banner,
 .localzet-theme-black .notification-banner .notification-row {
-    background-color: rgba(19, 19, 24, 0.96);
+    background-color: rgba(19, 19, 24, 0.94);
     border: 1px solid rgba(139, 135, 151, 0.36);
-    border-radius: 15px;
+    border-radius: 12px;
+}
+
+.localzet-media-capsule {
+    padding: 3px 11px;
+    border: 1px solid rgba(143, 176, 236, 0.42);
+    border-radius: 999px;
+    background-color: rgba(16, 35, 61, 0.94);
+    color: #f1f5ff;
+    box-shadow: 0 8px 24px rgba(2, 8, 22, 0.34);
+}
+
+.localzet-media-capsule:hover,
+.localzet-media-capsule:focus {
+    background-color: rgba(30, 49, 84, 0.96);
+}
+
+.localzet-media-content {
+    spacing: 6px;
+    min-height: 32px;
+}
+
+.localzet-media-icon {
+    icon-size: 15px;
+    color: #b8d5ff;
+}
+
+.localzet-media-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: #f1f5ff;
+}
+
+.localzet-media-menu {
+    min-width: 250px;
+    padding: 9px;
+    border: 1px solid rgba(143, 176, 236, 0.44);
+    border-radius: 14px;
+    background-color: rgba(16, 35, 61, 0.94);
+    box-shadow: 0 12px 30px rgba(2, 8, 22, 0.42);
+}
+
+.localzet-media-source {
+    color: #b8c7e4;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+.localzet-media-title {
+    color: #f1f5ff;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.localzet-media-artist {
+    color: #b8c7e4;
+    font-size: 11px;
+}
+
+.localzet-media-controls {
+    spacing: 8px;
+    padding: 8px 10px;
+}
+
+.localzet-media-control {
+    min-width: 38px;
+    min-height: 38px;
+    padding: 8px;
+    border: 1px solid rgba(143, 176, 236, 0.25);
+    border-radius: 999px;
+    background-color: rgba(30, 49, 84, 0.92);
+    color: #eff6ff;
+}
+
+.localzet-media-control:hover,
+.localzet-media-control:focus {
+    background-color: #2e4e81;
+}
+
+.localzet-media-control:insensitive {
+    color: rgba(239, 246, 255, 0.42);
+}
+
+.localzet-theme-purple .localzet-media-capsule {
+    border-color: rgba(195, 145, 223, 0.42);
+    background-color: rgba(47, 26, 62, 0.94);
+}
+
+.localzet-theme-purple .localzet-media-capsule:hover,
+.localzet-theme-purple .localzet-media-capsule:focus {
+    background-color: rgba(69, 39, 88, 0.96);
+}
+
+.localzet-theme-purple .localzet-media-icon {
+    color: #d4bcdf;
+}
+
+.localzet-theme-purple .localzet-media-menu {
+    border-color: rgba(195, 145, 223, 0.44);
+    background-color: rgba(47, 26, 62, 0.94);
+}
+
+.localzet-theme-purple .localzet-media-control {
+    border-color: rgba(195, 145, 223, 0.26);
+    background-color: rgba(69, 39, 88, 0.92);
+}
+
+.localzet-theme-purple .localzet-media-control:hover,
+.localzet-theme-purple .localzet-media-control:focus {
+    background-color: #664180;
+}
+
+.localzet-theme-black .localzet-media-capsule {
+    border-color: rgba(139, 135, 151, 0.38);
+    background-color: rgba(19, 19, 24, 0.98);
+}
+
+.localzet-theme-black .localzet-media-capsule:hover,
+.localzet-theme-black .localzet-media-capsule:focus {
+    background-color: rgba(32, 30, 38, 0.96);
+}
+
+.localzet-theme-black .localzet-media-icon {
+    color: #d4bcdf;
+}
+
+.localzet-theme-black .localzet-media-menu {
+    border-color: rgba(139, 135, 151, 0.38);
+    background-color: rgba(19, 19, 24, 0.98);
+}
+
+.localzet-theme-black .localzet-media-control {
+    border-color: rgba(139, 135, 151, 0.26);
+    background-color: rgba(32, 30, 38, 0.92);
+}
+
+.localzet-theme-black .localzet-media-control:hover,
+.localzet-theme-black .localzet-media-control:focus {
+    background-color: #453458;
 }

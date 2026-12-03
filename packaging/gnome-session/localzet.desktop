@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Localzet OS
+Comment=GNOME session with the Localzet desktop
+Exec=/usr/bin/gnome-session --session=localzet
+TryExec=/usr/bin/gnome-session
+Type=Application
+DesktopNames=localzet;GNOME
+X-GDM-SessionRegisters=true
+X-GDM-CanRunHeadless=true
