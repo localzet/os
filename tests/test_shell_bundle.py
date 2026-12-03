@@ -22,7 +22,11 @@ class ShellBundleTests(unittest.TestCase):
         files = {
             "metadata.json": json.dumps({"uuid": uuid, "shell-version": [version]}),
             "extension.js": "export default class Shell {}",
+            "dock.js": "export class LocalzetDock {}",
+            "media-capsule.js": "export class MediaCapsule {}",
+            "media-player-selection.mjs": "export function selectActivePlayer() {}",
             "stylesheet.css": ".localzet-indicator {}",
+            "schemas/com.localzet.shell.gschema.xml": "<schemalist/>",
         }
         if extra:
             files.update(extra)
@@ -34,6 +38,12 @@ class ShellBundleTests(unittest.TestCase):
 
     def test_valid(self):
         self.bundle()
+        self.assertEqual(len(module.validate(self.path)), 64)
+
+    def test_valid_nested_extension_schema(self):
+        self.bundle()
+        with zipfile.ZipFile(self.path, "a") as archive:
+            archive.writestr("schemas/", "")
         self.assertEqual(len(module.validate(self.path)), 64)
 
     def test_uuid_mismatch(self):
@@ -51,6 +61,16 @@ class ShellBundleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing"):
             module.validate(self.path)
 
+    def test_missing_media_capsule_source(self):
+        self.bundle(omit="media-capsule.js")
+        with self.assertRaisesRegex(ValueError, "missing"):
+            module.validate(self.path)
+
+    def test_missing_media_selection_source(self):
+        self.bundle(omit="media-player-selection.mjs")
+        with self.assertRaisesRegex(ValueError, "missing"):
+            module.validate(self.path)
+
     def test_reject_path_traversal(self):
         self.bundle(extra={"../bad": "exploit"})
         with self.assertRaisesRegex(ValueError, "unsafe"):
@@ -58,6 +78,11 @@ class ShellBundleTests(unittest.TestCase):
 
     def test_reject_nested_path(self):
         self.bundle(extra={"nested/bad": "exploit"})
+        with self.assertRaisesRegex(ValueError, "unsafe"):
+            module.validate(self.path)
+
+    def test_reject_unlisted_schema_path(self):
+        self.bundle(extra={"schemas/other.xml": "<schemalist/>"})
         with self.assertRaisesRegex(ValueError, "unsafe"):
             module.validate(self.path)
 

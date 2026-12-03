@@ -8,6 +8,22 @@ on:
       - 'scripts/assemble-live-iso.sh'
       - 'scripts/build-desktop-deb.sh'
       - 'scripts/qemu-iso-smoke.py'
+      - 'scripts/qemu-live-visual.py'
+      - 'scripts/qemu_accel.py'
+      - 'scripts/gnome-visual-test-agent.py'
+      - 'assets/terminal-palettes/**'
+      - 'scripts/qemu_serial.py'
+      - 'scripts/live-appearance-verify.py'
+      - 'scripts/gnome-icon-resolution-smoke.py'
+      - 'scripts/gnome-shell-log-smoke.py'
+      - 'extensions/**'
+      - 'apps/localzet-settings/**'
+      - 'src/localzet/settings/**'
+      - 'theme/icons/**'
+      - 'assets/design-tokens.json'
+      - 'assets/wallpapers/**'
+      - 'packaging/com.localzet.Settings.desktop'
+      - 'packaging/com.localzet.Settings.metainfo.xml'
       - 'packaging/live/**'
 concurrency:
   group: live-iso-${{ github.event.pull_request.number || github.ref }}
@@ -20,39 +36,56 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - name: Install source validation dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-pil python3-numpy
       - name: Validate source before expensive build
         run: |
           make test
           for script in scripts/build-live-rootfs.sh scripts/assemble-live-iso.sh packaging/live/customize-rootfs.sh; do
             bash -n "$script"
           done
-          python3 -m py_compile scripts/qemu-iso-smoke.py packaging/live/localzet-live-ready.py
+          python3 -m py_compile scripts/qemu-iso-smoke.py scripts/qemu-live-visual.py scripts/gnome-visual-test-agent.py scripts/qemu_serial.py scripts/qemu_accel.py scripts/qemu-install-smoke.py scripts/live-appearance-verify.py scripts/gnome-icon-resolution-smoke.py scripts/gnome-shell-log-smoke.py packaging/live/localzet-live-ready.py
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y mmdebstrap ubuntu-keyring squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf
+          sudo apt-get install -y acl mmdebstrap ubuntu-keyring squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf python3-pil python3-numpy tesseract-ocr
           df -h
-          if test -c /dev/kvm && command -v setfacl >/dev/null; then
-            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-          fi
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          echo "LOCALZET_QEMU_ACCEL=kvm" >> "$GITHUB_ENV"
           ls -l /dev/kvm || true
       - name: Build experimental image
+        id: build
         run: |
+          set -o pipefail
           mkdir -p dist
-          sudo env LOCALZET_DISPOSABLE_VM=1 bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/localzet-root"
-          sudo bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/localzet-root" "$PWD/dist/localzet-dev.iso"
+          sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_LIVE_VISUAL_TEST=1 bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/localzet-root" 2>&1 | tee dist/rootfs-build.log
+          sudo bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/localzet-root" "$PWD/dist/localzet-dev.iso" 2>&1 | tee dist/iso-assemble.log
           (cd dist && sha256sum -c localzet-dev.iso.sha256)
       - name: BIOS smoke
-        run: python3 scripts/qemu-iso-smoke.py dist/localzet-dev.iso --firmware bios --timeout 480 --marker LOCALZET_LIVE_READY --log dist/bios.log
+        run: |
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          python3 scripts/qemu-iso-smoke.py dist/localzet-dev.iso --firmware bios --accel "$LOCALZET_QEMU_ACCEL" --timeout 480 --marker LOCALZET_LIVE_READY --log dist/bios.log
+      - name: Capture real GNOME 50 Wayland scenes
+        run: |
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          python3 scripts/qemu-live-visual.py dist/localzet-dev.iso --out dist/gnome-visual --timeout 480 --accel "$LOCALZET_QEMU_ACCEL"
       - name: Publish BIOS diagnostic log
         if: always()
         run: |
           if test -f dist/bios.log; then tail -n 300 dist/bios.log; fi
       - name: UEFI smoke
-        if: success() || failure()
+        if: always() && steps.build.outcome == 'success'
         run: |
           test -f dist/localzet-dev.iso
-          python3 scripts/qemu-iso-smoke.py dist/localzet-dev.iso --firmware uefi --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd --timeout 480 --marker LOCALZET_LIVE_READY --log dist/uefi.log
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          python3 scripts/qemu-iso-smoke.py dist/localzet-dev.iso --firmware uefi --accel "$LOCALZET_QEMU_ACCEL" --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd --timeout 480 --marker LOCALZET_LIVE_READY --log dist/uefi.log
       - name: Publish UEFI diagnostic log
         if: always()
         run: |
@@ -64,7 +97,14 @@ jobs:
           name: localzet-live-diagnostics
           path: |
             dist/*.log
-            dist/*.ppm
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload GNOME framebuffer captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: localzet-gnome-50-qemu-screens
+          path: dist/gnome-visual/
           if-no-files-found: warn
           retention-days: 7
       - name: Upload development ISO

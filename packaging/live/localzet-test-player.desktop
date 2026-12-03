@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Localzet Test Player
+Exec=/usr/bin/true
+Icon=audio-x-generic-symbolic
+Terminal=false
+NoDisplay=true

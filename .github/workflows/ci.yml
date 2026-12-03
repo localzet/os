@@ -10,12 +10,19 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - name: Install visual test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-pil python3-numpy
       - name: Python tests and module validation
         run: make test
       - name: Validate shell JavaScript syntax
         run: |
           node --check extensions/localzet-shell@localzet.com/extension.js
           node --check extensions/localzet-shell@localzet.com/dock.js
+          node --check extensions/localzet-shell@localzet.com/media-capsule.js
+          node --check extensions/localzet-shell@localzet.com/media-player-selection.mjs
+          node --test tests/test_media_player_selection.mjs
       - name: Validate shell-install script syntax
         run: bash -n scripts/install-shell-dev.sh
       - name: Build and inspect desktop overlay package
@@ -23,7 +30,7 @@ jobs:
           bash -n scripts/build-desktop-deb.sh
           make desktop-deb
           dpkg-deb --contents dist/localzet-desktop_0.1.0~dev1_all.deb
-          python3 -m py_compile scripts/qemu-iso-smoke.py packaging/live/localzet-live-ready.py
+          python3 -m py_compile scripts/qemu-iso-smoke.py scripts/qemu_accel.py packaging/live/localzet-live-ready.py
       - name: Check Live build scripts
         run: |
           for script in scripts/build-live-rootfs.sh scripts/assemble-live-iso.sh packaging/live/customize-rootfs.sh; do

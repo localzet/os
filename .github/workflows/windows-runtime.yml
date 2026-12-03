@@ -4,7 +4,13 @@ on:
   pull_request:
     paths:
       - 'src/localzet/windows_runtime.py'
+      - 'src/localzet/windows_app.py'
+      - 'packaging/windows-runtime/**'
+      - 'packaging/com.localzet.WindowsRuntime.*'
+      - 'scripts/build-desktop-deb.sh'
       - 'tests/test_windows_runtime.py'
+      - 'tests/test_windows_runtime_integration.py'
+      - 'docs/WINDOWS-RUNTIME.md'
       - '.github/workflows/windows-runtime.yml'
 permissions:
   contents: read
@@ -14,6 +20,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Test Localzet Windows Runtime integration
+        run: PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_windows_runtime*.py' -v
       - name: Install Wine and test compiler
         run: |
           sudo apt-get update

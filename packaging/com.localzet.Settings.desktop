@@ -5,7 +5,14 @@ Name[ru]=Параметры Localzet
 Comment=Manage your Localzet OS workspace
 Comment[ru]=Настройки и компоненты Localzet OS
 Exec=localzet-settings
-Icon=preferences-system-symbolic
+Icon=org.gnome.Settings
 Terminal=false
-Categories=Settings;System;
+Categories=Settings;
 StartupNotify=true
+Actions=Appearance;
+
+[Desktop Action Appearance]
+Name=Appearance
+Name[ru]=Оформление
+Exec=localzet-settings --page appearance
+Icon=preferences-desktop-appearance-symbolic

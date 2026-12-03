@@ -1,0 +1,1343 @@
+#!/usr/bin/python3
+"""Test-only, allowlisted control channel for an isolated GNOME guest."""
+from __future__ import annotations
+
+import ast
+import configparser
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import sys
+import time
+from urllib.parse import unquote, urlparse
+
+
+PORT = Path("/dev/virtio-ports/org.localzet.visual-test")
+TEST_MPRIS_SERVICE = Path("/usr/lib/localzet/gnome-test-mpris.py")
+PROTOCOL = 1
+MAX_LINE = 64 * 1024
+THEMES = {"blue", "purple", "black"}
+DISPLAY_SCALES = {"125": 1.25, "150": 1.5, "200": 2.0}
+DISPLAY_CONFIG_SERVICE = "org.gnome.Mutter.DisplayConfig"
+DISPLAY_CONFIG_PATH = "/org/gnome/Mutter/DisplayConfig"
+DISPLAY_CONFIG_INTERFACE = "org.gnome.Mutter.DisplayConfig"
+APPLY_MONITORS_CONFIG_SIGNATURE = "(uua(iiduba(ssa{sv}))a{sv})"
+DISPLAY_SCALE_SNAPSHOT: dict | None = None
+DOCK_READY_TIMEOUT = 15.0
+APP_IDS = {
+    "settings": "com.localzet.Settings.desktop",
+    "files": "org.gnome.Nautilus.desktop",
+    "terminal": "org.gnome.Ptyxis.desktop",
+}
+UPSTREAM_PLACES = (
+    "folder",
+    "folder-documents",
+    "folder-download",
+    "folder-music",
+    "folder-pictures",
+    "folder-templates",
+    "folder-videos",
+    "user-home",
+)
+ICON_THEMES = {
+    "blue": ("Localzet", Path("/usr/share/icons/Yaru-blue")),
+    "purple": ("Localzet-Purple", Path("/usr/share/icons/Yaru-purple")),
+    "black": ("Localzet-Black", Path("/usr/share/icons/Yaru-purple-dark")),
+}
+UPSTREAM_ICON_ROOTS = (
+    Path("/usr/share/icons/Yaru-blue"),
+    Path("/usr/share/icons/Yaru-purple"),
+    Path("/usr/share/icons/Yaru-purple-dark"),
+    Path("/usr/share/icons/Yaru-dark"),
+    Path("/usr/share/icons/Yaru"),
+    Path("/usr/share/icons/Adwaita"),
+)
+WINDOW_NAMES = {
+    "settings": ("Localzet Settings", "Параметры Localzet"),
+    "files": ("Files", "Файлы", "Home", "Домашняя папка"),
+    "terminal": ("Ptyxis", "Terminal", "Терминал"),
+}
+NAUTILUS_FIXTURE_FOLDERS = (
+    "Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos",
+)
+PAGES = {
+    "home": ("Главная", "Localzet OS"),
+    "appearance": ("Оформление", "Aurora"),
+    "modules": ("Модули", "Модули Localzet OS"),
+    "system": ("Система", "О системе"),
+}
+POPUPS = {
+    "media": (
+        ("Aurora Visual Track",),
+        ("Aurora Visual Artist",),
+        ("Пауза",),
+    ),
+    "notification": (
+        ("Localzet Aurora notification",),
+        ("Aurora visual capture",),
+    ),
+}
+NO_ARGUMENTS = {
+    "state", "prime_restore_source", "restore", "desktop_ready",
+    "notify", "icon_resolution", "shell_logs", "restore_display_scale",
+    "start_test_media", "start_test_media_uncontrollable", "stop_test_media", "wait_test_media",
+    "wait_media_paused", "wait_media_playing", "wait_media_next_track",
+    "wait_media_gone",
+}
+OPERATIONS = NO_ARGUMENTS | {
+    "close_app", "open_app", "open_page", "open_popup", "select_theme",
+    "wait_window", "wait_popup", "set_display_scale", "media_control",
+    "wait_media_control_state", "glass_state",
+}
+MEDIA_CONTROLS = {
+    "pause": "Пауза",
+    "play": "Воспроизвести",
+    "next": "Следующий трек",
+    "previous": "Предыдущий трек",
+}
+TEST_MPRIS_PROCESS: subprocess.Popen | None = None
+TEST_MPRIS_CONTROLLABLE: bool | None = None
+
+
+class RequestError(ValueError):
+    pass
+
+
+def validate_request(request: object) -> tuple[int, str, dict[str, str]]:
+    if not isinstance(request, dict) or set(request) != {"id", "op", "args"}:
+        raise RequestError("request must contain only id, op, and args")
+    request_id = request["id"]
+    operation = request["op"]
+    arguments = request["args"]
+    if (not isinstance(request_id, int) or isinstance(request_id, bool)
+            or request_id < 0 or request_id > 2**31 - 1):
+        raise RequestError("id must be a non-negative 32-bit integer")
+    if not isinstance(operation, str) or operation not in OPERATIONS:
+        raise RequestError("unsupported operation")
+    if not isinstance(arguments, dict) or any(
+        not isinstance(key, str) or not isinstance(value, str)
+        for key, value in arguments.items()
+    ):
+        raise RequestError("args must contain string values")
+
+    required = {
+        "close_app": {"app"},
+        "open_app": {"app"},
+        "open_page": {"page"},
+        "open_popup": {"popup"},
+        "media_control": {"control"},
+        "wait_media_control_state": {"state"},
+        "select_theme": {"theme"},
+        "set_display_scale": {"scale"},
+        "wait_window": {"app"},
+        "glass_state": {"app"},
+        "wait_popup": {"popup"},
+    }.get(operation, set())
+    if set(arguments) != required:
+        raise RequestError("unexpected or missing operation arguments")
+    if operation in {"close_app", "open_app", "wait_window", "glass_state"} \
+            and arguments.get("app") not in APP_IDS:
+        raise RequestError("unsupported application")
+    if operation == "open_page" and arguments.get("page") not in PAGES:
+        raise RequestError("unsupported Settings page")
+    if operation == "open_popup" and arguments.get("popup") not in {"launcher", "quick_settings", "media"}:
+        raise RequestError("unsupported shell popup action")
+    if operation == "media_control" and arguments.get("control") not in MEDIA_CONTROLS:
+        raise RequestError("unsupported media control")
+    if (operation == "wait_media_control_state"
+            and arguments.get("state") not in {"enabled", "disabled"}):
+        raise RequestError("unsupported media control state")
+    if operation == "select_theme" and arguments.get("theme") not in THEMES:
+        raise RequestError("unsupported Aurora theme")
+    if operation == "set_display_scale" and arguments.get("scale") not in DISPLAY_SCALES:
+        raise RequestError("unsupported display scale")
+    if operation == "wait_popup" and arguments.get("popup") not in POPUPS:
+        raise RequestError("unsupported shell popup")
+    return request_id, operation, arguments
+
+
+def _settings(schema: str, path: str | None = None):
+    import gi
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio
+
+    source = Gio.SettingsSchemaSource.get_default()
+    if source.lookup(schema, True) is None:
+        raise RuntimeError(f"GSettings schema unavailable: {schema}")
+    return Gio.Settings.new_with_path(schema, path) if path else Gio.Settings.new(schema)
+
+
+def _scaled_logical_monitors(
+    logical_monitors: list,
+    current_modes: dict[str, str],
+    scale: float,
+) -> list:
+    if len(logical_monitors) != 1:
+        raise RuntimeError("visual scaling check requires one virtual monitor")
+
+    x, y, _old_scale, transform, primary, outputs, _properties = logical_monitors[0]
+    configured_outputs = []
+    for output in outputs:
+        connector = output[0]
+        mode = current_modes.get(connector)
+        if not mode:
+            raise RuntimeError("current mode not found for a virtual output")
+        configured_outputs.append((connector, mode, {}))
+    return [(x, y, scale, transform, primary, configured_outputs)]
+
+
+def _read_display_configuration():
+    import gi
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio
+
+    connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    reply = connection.call_sync(
+        DISPLAY_CONFIG_SERVICE,
+        DISPLAY_CONFIG_PATH,
+        DISPLAY_CONFIG_INTERFACE,
+        "GetCurrentState",
+        None,
+        None,
+        Gio.DBusCallFlags.NONE,
+        10000,
+        None,
+    )
+    serial, monitors, logical_monitors, properties = reply.unpack()
+    current_modes = {}
+    for monitor_spec, modes, _monitor_properties in monitors:
+        current = [
+            mode for mode in modes
+            if mode[6].get("is-current", False)
+        ]
+        if len(current) != 1:
+            raise RuntimeError("virtual output has no unique current mode")
+        current_modes[monitor_spec[0]] = current[0][0]
+    return connection, serial, logical_monitors, properties, current_modes
+
+
+def _apply_display_scale(scale: float) -> None:
+    import gi
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+
+    connection, serial, logical, properties, current_modes = (
+        _read_display_configuration()
+    )
+    configured = _scaled_logical_monitors(logical, current_modes, scale)
+    layout_mode = properties.get("layout-mode")
+    apply_properties = (
+        {"layout-mode": GLib.Variant("u", layout_mode)}
+        if isinstance(layout_mode, int) else {}
+    )
+    parameters = GLib.Variant(
+        APPLY_MONITORS_CONFIG_SIGNATURE,
+        (serial, 1, configured, apply_properties),
+    )
+    connection.call_sync(
+        DISPLAY_CONFIG_SERVICE,
+        DISPLAY_CONFIG_PATH,
+        DISPLAY_CONFIG_INTERFACE,
+        "ApplyMonitorsConfig",
+        parameters,
+        GLib.VariantType.new("()"),
+        Gio.DBusCallFlags.NONE,
+        20000,
+        None,
+    )
+    _wait_for_display_scale(scale)
+
+
+def _wait_for_display_scale(expected: float) -> None:
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        _connection, _serial, logical, _properties, _modes = (
+            _read_display_configuration()
+        )
+        if (len(logical) == 1
+                and abs(logical[0][2] - expected) < 0.01):
+            return
+        time.sleep(0.25)
+    raise TimeoutError(f"Mutter did not apply display scale {expected:g}")
+
+
+def _set_display_scale(scale_name: str) -> dict:
+    global DISPLAY_SCALE_SNAPSHOT
+    if DISPLAY_SCALE_SNAPSHOT is not None:
+        raise RuntimeError("display scaling check is already active")
+    settings = _settings("org.gnome.mutter")
+    previous_features = settings.get_strv("experimental-features")
+    _connection, _serial, logical, _properties, _modes = (
+        _read_display_configuration()
+    )
+    if len(logical) != 1:
+        raise RuntimeError("visual scaling check requires one virtual monitor")
+    original_scale = float(logical[0][2])
+    DISPLAY_SCALE_SNAPSHOT = {
+        "scale": original_scale,
+        "experimental_features": previous_features,
+    }
+    try:
+        if "scale-monitor-framebuffer" not in previous_features:
+            if not settings.set_strv(
+                "experimental-features",
+                [*previous_features, "scale-monitor-framebuffer"],
+            ):
+                raise RuntimeError("Mutter rejected fractional scaling opt-in")
+        requested = DISPLAY_SCALES[scale_name]
+        _apply_display_scale(requested)
+        return {"scale": requested, "ready": True}
+    except Exception:
+        _restore_display_scale()
+        raise
+
+
+def _restore_display_scale() -> dict:
+    global DISPLAY_SCALE_SNAPSHOT
+    snapshot = DISPLAY_SCALE_SNAPSHOT
+    if snapshot is None:
+        return {"restored": True, "changed": False}
+
+    settings = _settings("org.gnome.mutter")
+    try:
+        _apply_display_scale(snapshot["scale"])
+    finally:
+        if not settings.set_strv(
+            "experimental-features", snapshot["experimental_features"]
+        ):
+            raise RuntimeError("Mutter did not restore experimental features")
+        DISPLAY_SCALE_SNAPSHOT = None
+    return {"scale": snapshot["scale"], "restored": True, "changed": True}
+
+
+def _profile_settings():
+    profile_uuid = _default_profile_uuid()
+    if profile_uuid is None:
+        return None
+    path = f"/org/gnome/Ptyxis/Profiles/{profile_uuid}/"
+    try:
+        return _settings("org.gnome.Ptyxis.Profile", path)
+    except RuntimeError:
+        return None
+
+
+def _default_profile_uuid() -> str | None:
+    root = _settings("org.gnome.Ptyxis")
+    raw_uuid = root.get_string("default-profile-uuid")
+    if not raw_uuid:
+        return None
+    import uuid
+    try:
+        parsed_uuid = uuid.UUID(raw_uuid)
+    except ValueError:
+        return None
+    return raw_uuid if raw_uuid in {str(parsed_uuid), parsed_uuid.hex} else None
+
+
+def _profile_palette_details(profile_uuid: str | None) -> dict | None:
+    if profile_uuid is None:
+        return None
+    profile = _profile_settings()
+    if profile is None:
+        return None
+    palette_id = profile.get_string("palette")
+    data_home = os.environ.get("XDG_DATA_HOME")
+    base = Path(data_home) if data_home else Path.home() / ".local/share"
+    palette_path = base / "org.gnome.Ptyxis" / "palettes" / f"{palette_id}.palette"
+    details = {"id": palette_id, "file": str(palette_path), "background": None}
+    if not palette_path.is_file():
+        return details
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.read(palette_path, encoding="utf-8")
+    if parser.has_section("Palette"):
+        details["name"] = parser["Palette"].get("Name")
+        details["background"] = parser["Palette"].get("Background")
+    return details
+
+
+def _state() -> dict:
+    interface = _settings("org.gnome.desktop.interface")
+    background = _settings("org.gnome.desktop.background")
+    shell = _settings("com.localzet.shell")
+    profile = _profile_settings()
+    state = {
+        "appearance": shell.get_string("appearance"),
+        "accent_color": interface.get_string("accent-color"),
+        "color_scheme": interface.get_string("color-scheme"),
+        "icon_theme": interface.get_string("icon-theme"),
+        "gtk_theme": interface.get_string("gtk-theme"),
+        "picture_uri": background.get_string("picture-uri"),
+        "picture_uri_dark": background.get_string("picture-uri-dark"),
+        "ptyxis_profile_uuid": _default_profile_uuid(),
+        "ptyxis_palette": profile.get_string("palette") if profile else None,
+        "restore_point": _state_file().is_file(),
+        "session_type": os.environ.get("XDG_SESSION_TYPE", ""),
+    }
+    return state
+
+
+def _state_file() -> Path:
+    state_home = os.environ.get("XDG_STATE_HOME")
+    base = Path(state_home) if state_home else Path.home() / ".local/state"
+    return base / "localzet" / "appearance.json"
+
+
+def _set_string(schema: str, key: str, value: str) -> None:
+    settings = _settings(schema)
+    if not settings.set_string(key, value):
+        raise RuntimeError(f"GSettings rejected {schema} {key}")
+
+
+def _accessible_nodes():
+    import pyatspi
+
+    desktop = pyatspi.Registry.getDesktop(0)
+    pending = [(desktop, 0)]
+    visited = 0
+    while pending and visited < 5000:
+        node, depth = pending.pop()
+        visited += 1
+        yield node
+        if depth >= 24:
+            continue
+        try:
+            count = min(node.getChildCount(), 500)
+            pending.extend(
+                (node.getChildAtIndex(index), depth + 1)
+                for index in range(count)
+            )
+        except Exception:
+            continue
+
+
+def _node_name(node) -> str:
+    try:
+        return str(node.name or "").strip()
+    except Exception:
+        return ""
+
+
+def _role_name(node) -> str:
+    try:
+        return str(node.getRoleName() or "").casefold()
+    except Exception:
+        return ""
+
+
+def _is_showing(node) -> bool:
+    try:
+        import pyatspi
+        return node.getState().contains(pyatspi.STATE_SHOWING)
+    except Exception:
+        return False
+
+
+def _find_name(
+    names: tuple[str, ...], *, actionable: bool = False, showing_only: bool = True
+):
+    targets = {name.casefold() for name in names}
+    for node in _accessible_nodes():
+        if _node_name(node).casefold() not in targets:
+            continue
+        if showing_only and not _is_showing(node):
+            continue
+        if actionable:
+            try:
+                if node.queryAction().nActions < 1:
+                    continue
+            except Exception:
+                continue
+        return node
+    return None
+
+
+def _showing_name_fragment(fragment: str) -> bool:
+    target = fragment.casefold()
+    for node in _accessible_nodes():
+        if target in _node_name(node).casefold():
+            if _is_showing(node):
+                return True
+    return False
+
+
+def _activate_name(names: tuple[str, ...]) -> str:
+    node = _wait_for_action(names)
+    if not node.queryAction().doAction(0):
+        raise RuntimeError(f"accessible action failed: {_node_name(node)}")
+    return _node_name(node)
+
+
+def _action_count(node) -> int:
+    try:
+        return node.queryAction().nActions
+    except Exception:
+        return 0
+
+
+def _activate_theme(theme: str) -> str:
+    label = f"Применить Aurora {theme.title()}"
+    action = _find_name((label,), actionable=True)
+    if action is not None:
+        if action.queryAction().doAction(0):
+            return _node_name(action)
+        raise RuntimeError(f"Appearance action failed for {theme}")
+
+    target = f"Aurora {theme.title()}".casefold()
+    for candidate in _accessible_nodes():
+        if target not in _node_name(candidate).casefold():
+            continue
+
+        ancestor = candidate
+        for _ in range(6):
+            pending = [ancestor]
+            actions = []
+            visited = 0
+            while pending and visited < 100:
+                node = pending.pop()
+                visited += 1
+                if "button" in _role_name(node) and _action_count(node) > 0:
+                    actions.append(node)
+                try:
+                    pending.extend(
+                        node.getChildAtIndex(index)
+                        for index in range(min(node.getChildCount(), 50))
+                    )
+                except Exception:
+                    continue
+            if len(actions) == 1:
+                button = actions[0]
+                if not button.queryAction().doAction(0):
+                    raise RuntimeError(f"Appearance action failed for {theme}")
+                return _node_name(button)
+            try:
+                ancestor = ancestor.parent
+            except Exception:
+                ancestor = None
+            if ancestor is None:
+                break
+
+    available = [
+        f"{_role_name(node)}:{_node_name(node)}"
+        for node in _accessible_nodes()
+        if _is_showing(node) and _action_count(node) > 0
+    ][:20]
+    raise RuntimeError(
+        f"Appearance action not found for {theme}; accessible actions: {available}"
+    )
+
+
+def _wait_for_name(names: tuple[str, ...], timeout: float = 30.0) -> str:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        node = _find_name(names, showing_only=True)
+        if node is not None:
+            return _node_name(node)
+        time.sleep(0.25)
+    raise TimeoutError(f"accessible UI did not become ready: {names[0]}")
+
+
+def _wait_for_action(names: tuple[str, ...], timeout: float = 30.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        node = _find_name(names, actionable=True, showing_only=True)
+        if node is not None:
+            return node
+        time.sleep(0.25)
+    raise TimeoutError(f"accessible action did not become ready: {names[0]}")
+
+
+def _wait_for_dock_launcher():
+    deadline = time.monotonic() + DOCK_READY_TIMEOUT
+    while time.monotonic() < deadline:
+        launcher = _find_name(("Приложения",))
+        if launcher is not None:
+            return launcher
+        time.sleep(0.25)
+    raise RuntimeError("Localzet Dock launcher is not visible")
+
+
+def _find_window(app: str) -> dict | None:
+    names = WINDOW_NAMES[app]
+    for node in _accessible_nodes():
+        role = _role_name(node)
+        if role not in {"frame", "window"}:
+            continue
+        if not _is_showing(node):
+            continue
+        name = _node_name(node)
+        if any(candidate.casefold() in name.casefold() for candidate in names):
+            return {"app": app, "title": name, "role": role, "ready": True}
+    return None
+
+
+def _shell_window_title(app: str) -> str | None:
+    if app not in APP_IDS:
+        raise RequestError("unsupported application")
+    completed = subprocess.run(
+        [
+            "gdbus", "call", "--session", "--dest", "org.localzet.VisualTest",
+            "--object-path", "/org/localzet/VisualTest", "--method",
+            "org.localzet.VisualTest.FindWindow", app,
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    try:
+        result = ast.literal_eval(completed.stdout.strip())
+    except (SyntaxError, ValueError) as error:
+        raise RuntimeError(
+            "GNOME returned an invalid visual-test window response"
+        ) from error
+    if (not isinstance(result, tuple) or len(result) != 1
+            or not isinstance(result[0], str)):
+        raise RuntimeError("GNOME returned an invalid visual-test window response")
+    return result[0] or None
+
+
+def _shell_window_glass_state(app: str) -> dict:
+    if app not in APP_IDS:
+        raise RequestError("unsupported application")
+    completed = subprocess.run(
+        [
+            "gdbus", "call", "--session", "--dest", "org.localzet.VisualTest",
+            "--object-path", "/org/localzet/VisualTest", "--method",
+            "org.localzet.VisualTest.GlassWindowState", app,
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    try:
+        result = ast.literal_eval(completed.stdout.strip())
+    except (SyntaxError, ValueError) as error:
+        raise RuntimeError(
+            "GNOME returned an invalid glass-state response"
+        ) from error
+    if (not isinstance(result, tuple) or len(result) != 1
+            or not isinstance(result[0], str)):
+        raise RuntimeError("GNOME returned an invalid glass-state response")
+    try:
+        state = json.loads(result[0])
+    except json.JSONDecodeError as error:
+        raise RuntimeError("GNOME returned invalid glass-state JSON") from error
+    if not isinstance(state, dict):
+        raise RuntimeError("GNOME returned a non-object glass state")
+    return state
+
+
+def _close_app(app: str) -> dict:
+    if app not in APP_IDS:
+        raise RequestError("unsupported application")
+    completed = subprocess.run(
+        [
+            "gdbus", "call", "--session", "--dest", "org.localzet.VisualTest",
+            "--object-path", "/org/localzet/VisualTest", "--method",
+            "org.localzet.VisualTest.CloseWindow", app,
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    if completed.stdout.strip() != "(true,)":
+        raise RuntimeError(f"GNOME did not request closing the {app} window")
+
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if _shell_window_title(app) is None:
+            return {"app": app, "closed": True, "ready": True}
+        time.sleep(0.25)
+    raise TimeoutError(f"{app} window remained visible after close request")
+
+
+def _wait_window(app: str) -> dict:
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        title = _shell_window_title(app)
+        if title:
+            return {
+                "app": app,
+                "title": title,
+                "role": "window",
+                "ready": True,
+                "visible": True,
+                "focused": True,
+                "workspace_visible": True,
+                "source": "gnome-shell",
+            }
+        time.sleep(0.25)
+    raise TimeoutError(f"{app} window was not visible in GNOME")
+
+
+def _open_app(app: str) -> dict:
+    if app == "terminal":
+        subprocess.Popen(
+            ["ptyxis", "--standalone", "--new-window"],
+            close_fds=True,
+            start_new_session=True,
+        )
+    else:
+        import gi
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio
+
+        fixtures = prepare_nautilus_icon_fixtures(Path.home()) if app == "files" else []
+        info = Gio.DesktopAppInfo.new(APP_IDS[app])
+        if info is None or not info.launch([], None):
+            raise RuntimeError(f"could not launch allowlisted app: {app}")
+    window = _wait_window(app)
+    if app == "files":
+        time.sleep(2.0)
+        window["icon_gallery"] = fixtures
+    if app == "terminal":
+        profile_uuid = _default_profile_uuid()
+        window["profile_uuid"] = profile_uuid
+        window["palette"] = _profile_palette_details(profile_uuid)
+        window["profile_palette"] = (
+            window["palette"]["id"] if window["palette"] else None
+        )
+    return window
+
+
+def prepare_nautilus_icon_fixtures(home: Path) -> list[str]:
+    for name in NAUTILUS_FIXTURE_FOLDERS:
+        (home / name).mkdir(parents=True, exist_ok=True)
+    sample = home / "Aurora sample.txt"
+    sample.touch(exist_ok=True)
+    return [*NAUTILUS_FIXTURE_FOLDERS, sample.name]
+
+
+def _page_ready(page: str) -> dict:
+    tab, marker = PAGES[page]
+    window = _wait_window("settings")
+    _activate_name((tab,))
+    _wait_for_name((marker,))
+    return {"page": page, "window": window, "ready": True}
+
+
+def _apply_theme(theme: str) -> dict:
+    _activate_theme(theme)
+    expected_wallpaper = (
+        f"file:///usr/share/backgrounds/localzet/aurora-{theme}.webp"
+    )
+    expected_state = {
+        "appearance": theme,
+        "accent_color": "blue" if theme == "blue" else "purple",
+        "color_scheme": "prefer-dark",
+        "icon_theme": ICON_THEMES[theme][0],
+        "gtk_theme": f"Localzet-Aurora-{theme.title()}",
+        "picture_uri": expected_wallpaper,
+        "picture_uri_dark": expected_wallpaper,
+    }
+    expected_palette = f"Aurora {theme.title()}"
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        state = _state()
+        palette_ready = (
+            state.get("ptyxis_profile_uuid") is None
+            or state.get("ptyxis_palette") == expected_palette
+        )
+        if (all(state.get(key) == value for key, value in expected_state.items())
+                and palette_ready):
+            return {
+                "theme": theme,
+                "state": state,
+                "window": _wait_window("settings"),
+                "ready": True,
+            }
+        time.sleep(0.25)
+    raise TimeoutError(
+        f"Aurora {theme.title()} settings did not settle in Appearance: {_state()}"
+    )
+
+
+def _restore() -> dict:
+    _activate_name((
+        "Восстановить исходные настройки оформления",
+        "Восстановить исходный вид",
+    ))
+    expected_wallpaper = "file:///usr/share/backgrounds/localzet/aurora-black.webp"
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        state = _state()
+        if (state["appearance"] == "purple"
+                and state["icon_theme"] == "Adwaita"
+                and state["gtk_theme"] == "Yaru-dark"
+                and state["picture_uri"] == expected_wallpaper
+                and state["picture_uri_dark"] == expected_wallpaper
+                and state["color_scheme"] == "default"
+                and not state["restore_point"]):
+            return {"state": state, "window": _wait_window("settings"), "ready": True}
+        time.sleep(0.25)
+    raise TimeoutError("Appearance restore did not return the saved GNOME values")
+
+
+def _start_test_media(*, controllable: bool = True) -> dict:
+    global TEST_MPRIS_PROCESS
+    global TEST_MPRIS_CONTROLLABLE
+    if not TEST_MPRIS_SERVICE.is_file() or not Path(
+        "/usr/lib/localzet/localzet-visual-test-mode"
+    ).is_file():
+        raise RuntimeError("test-only MPRIS service is unavailable")
+    if TEST_MPRIS_PROCESS and TEST_MPRIS_PROCESS.poll() is None:
+        if TEST_MPRIS_CONTROLLABLE is not controllable:
+            raise RuntimeError("test-only MPRIS player is already running in another mode")
+        return {"started": True, "pid": TEST_MPRIS_PROCESS.pid}
+    command = [sys.executable, str(TEST_MPRIS_SERVICE)]
+    if not controllable:
+        command.append("--no-control")
+    TEST_MPRIS_PROCESS = subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        start_new_session=True,
+    )
+    TEST_MPRIS_CONTROLLABLE = controllable
+    return {"started": True, "pid": TEST_MPRIS_PROCESS.pid}
+
+
+def _stop_test_media() -> dict:
+    global TEST_MPRIS_PROCESS
+    global TEST_MPRIS_CONTROLLABLE
+    process = TEST_MPRIS_PROCESS
+    if not process:
+        return {"stopped": True, "was_running": False}
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+    TEST_MPRIS_PROCESS = None
+    TEST_MPRIS_CONTROLLABLE = None
+    return {"stopped": True, "was_running": True}
+
+
+def _wait_for_media_fragment(
+    fragment: str, *, present: bool = True, playback_status: str = "Playing",
+) -> dict:
+    """Check Shell's rendered media island state through the isolated test bus."""
+    deadline = time.monotonic() + 10
+    last_state = None
+    while time.monotonic() < deadline:
+        last_state = _media_popup_state()
+        island = last_state.get("island")
+        controls = last_state.get("controls")
+        if present:
+            title = island.get("title") if isinstance(island, dict) else None
+            title_matches = (
+                isinstance(title, str)
+                and (title == fragment or title.startswith(f"{fragment} "))
+            )
+            found = (
+                isinstance(island, dict)
+                and island.get("visible") is True
+                and title_matches
+                and isinstance(controls, dict)
+                and controls.get("identity") == "Localzet Test Player"
+                and controls.get("playbackStatus") == playback_status
+                and controls.get("title") == title
+                and island.get("accessibleName") == f"Сейчас воспроизводится: {title}"
+            )
+        else:
+            found = (
+                isinstance(island, dict)
+                and island.get("visible") is False
+                and controls is None
+            )
+        if found:
+            return {
+                "fragment": fragment,
+                "visible": present,
+                "island": island,
+                "ready": True,
+            }
+        time.sleep(0.25)
+    raise TimeoutError(
+        f"media island state did not settle for {fragment}: {last_state}"
+    )
+
+
+def _wait_test_media() -> dict:
+    return _wait_for_media_fragment("Aurora Visual Track")
+
+
+def _wait_media_paused() -> dict:
+    _wait_for_media_fragment("Aurora Visual Track", playback_status="Paused")
+    return _wait_media_status("Paused")
+
+
+def _wait_media_playing() -> dict:
+    _wait_for_media_fragment("Aurora Visual Track")
+    return _wait_media_status("Playing")
+
+
+def _wait_media_next_track() -> dict:
+    return _wait_media_status("Playing", title="Aurora Visual Track 2")
+
+
+def _wait_media_gone() -> dict:
+    return _wait_for_media_fragment("Aurora Visual Track", present=False)
+
+
+def _media_popup_state() -> dict:
+    completed = subprocess.run(
+        [
+            "gdbus", "call", "--session", "--dest", "org.localzet.VisualTest",
+            "--object-path", "/org/localzet/VisualTest", "--method",
+            "org.localzet.VisualTest.PopupState", "media",
+        ],
+        check=True, capture_output=True, text=True, timeout=5,
+    )
+    try:
+        response = ast.literal_eval(completed.stdout.strip())
+        state = json.loads(response[0])
+    except (SyntaxError, ValueError, TypeError, IndexError) as error:
+        raise RuntimeError("GNOME returned an invalid media popup state") from error
+    if not isinstance(state, dict) or not state.get("available"):
+        raise RuntimeError("GNOME media popup is unavailable")
+    return state
+
+
+def _wait_media_status(status: str, *, title: str | None = None) -> dict:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        controls = _media_popup_state().get("controls")
+        if (isinstance(controls, dict)
+                and controls.get("playbackStatus") == status
+                and controls.get("identity") == "Localzet Test Player"
+                and (title is None or controls.get("title") == title)):
+            return {
+                "status": status,
+                "title": controls.get("title"),
+                "identity": controls.get("identity"),
+                "ready": True,
+            }
+        time.sleep(0.25)
+    raise TimeoutError(f"media playback did not reach {status}: {_media_popup_state()}")
+
+
+def _wait_media_control_state(state: str) -> dict:
+    expected = state == "enabled"
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        popup = _media_popup_state()
+        controls = popup.get("controls")
+        if isinstance(controls, dict) and all(
+            controls.get(name) is expected
+            for name in ("canControl", "previous", "playPause", "next")
+        ) and controls.get("playerDesktopId") == "localzet-test-player.desktop" \
+                and controls.get("playerIconResolved") is True:
+            return {"state": state, "controls": controls, "ready": True}
+        time.sleep(0.25)
+    raise TimeoutError(f"media controls did not become {state}: {_media_popup_state()}")
+
+
+def _select_media_control(control: str) -> dict:
+    if control not in MEDIA_CONTROLS:
+        raise RequestError("unsupported media control")
+    completed = subprocess.run(
+        [
+            "gdbus", "call", "--session", "--dest", "org.localzet.VisualTest",
+            "--object-path", "/org/localzet/VisualTest", "--method",
+            "org.localzet.VisualTest.MediaControl", control,
+        ],
+        check=False, capture_output=True, text=True, timeout=5,
+    )
+    if completed.returncode != 0:
+        detail = completed.stderr.strip() or completed.stdout.strip()
+        raise RuntimeError(f"GNOME media control call failed: {detail}")
+    response = completed.stdout.strip()
+    if response not in {"(true,)", "(false,)"}:
+        raise RuntimeError("GNOME returned an invalid media control response")
+    return {"control": control, "requested": response == "(true,)", "ready": True}
+
+
+def _wait_popup(popup: str) -> dict:
+    control_groups = POPUPS[popup]
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        visible = []
+        for alternatives in control_groups:
+            name = next(
+                (name for name in alternatives if _showing_name_fragment(name)),
+                None,
+            )
+            if name is None:
+                break
+            visible.append(name)
+        if len(visible) == len(control_groups):
+            return {"popup": popup, "visible_controls": visible, "ready": True}
+        time.sleep(0.25)
+    last_visible = []
+    for node in _accessible_nodes():
+        if _is_showing(node):
+            name = _node_name(node).strip()
+            if name and name not in last_visible:
+                last_visible.append(name)
+            if len(last_visible) >= 30:
+                break
+    raise TimeoutError(
+        f"GNOME {popup} popup is not accessible; visible accessible names: "
+        f"{last_visible}"
+    )
+
+
+def _open_popup(popup: str) -> dict:
+    methods = {
+        "launcher": "OpenLauncher",
+        "quick_settings": "OpenQuickSettings",
+        "media": "OpenMediaCapsule",
+    }
+    method = methods.get(popup)
+    if method is None:
+        raise RequestError("unsupported shell popup action")
+    completed = subprocess.run(
+        [
+            "gdbus", "call", "--session", "--dest", "org.localzet.VisualTest",
+            "--object-path", "/org/localzet/VisualTest", "--method",
+            f"org.localzet.VisualTest.{method}",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    if completed.stdout.strip() != "(true,)":
+        raise RuntimeError(f"GNOME {popup} menu did not report an open state")
+    deadline = time.monotonic() + 5
+    state = {}
+    while time.monotonic() < deadline:
+        state = _shell_popup_state(popup)
+        if (state.get("available") is True
+                and state.get("is_open") is True
+                and state.get("visible") is True):
+            return {
+                "popup": popup,
+                "ready": True,
+                "action": method,
+                "popup_state": state,
+            }
+        time.sleep(0.1)
+    raise RuntimeError(f"GNOME {popup} menu did not become visible: {state}")
+
+
+def _shell_popup_state(popup: str) -> dict:
+    completed = subprocess.run(
+        [
+            "gdbus", "call", "--session", "--dest", "org.localzet.VisualTest",
+            "--object-path", "/org/localzet/VisualTest", "--method",
+            "org.localzet.VisualTest.PopupState", popup,
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    response = ast.literal_eval(completed.stdout.strip())
+    if not isinstance(response, tuple) or len(response) != 1:
+        raise RuntimeError("GNOME popup state returned an invalid D-Bus tuple")
+    state = json.loads(response[0])
+    if not isinstance(state, dict):
+        raise RuntimeError("GNOME popup state did not return an object")
+    return state
+
+
+def _send_notification() -> None:
+    result = subprocess.run(
+        [
+            "notify-send", "--app-name=Localzet", "--expire-time=60000",
+            "Localzet Aurora notification", "Aurora visual capture",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=5,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip() or "no diagnostic"
+        raise RuntimeError(
+            f"notify-send exited with status {result.returncode}: {detail}"
+        )
+
+
+def _desktop_ready() -> dict:
+    state = _state()
+    wallpaper = urlparse(state["picture_uri"])
+    if wallpaper.scheme != "file" or not Path(unquote(wallpaper.path)).is_file():
+        raise RuntimeError("desktop wallpaper is missing or is not a local file")
+    dock_launcher = _wait_for_dock_launcher()
+    return {
+        "scene": "desktop",
+        "ready": True,
+        "wallpaper_uri": state["picture_uri"],
+        "icon_theme": state["icon_theme"],
+        "dock_launcher": _node_name(dock_launcher),
+    }
+
+
+def _icon_resolution() -> dict:
+    import configparser
+    import gi
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gdk, Gio, Gtk
+
+    Gtk.init()
+    display = Gdk.Display.get_default()
+    if display is None:
+        raise RuntimeError("GTK has no graphical display")
+    theme_name = Gio.Settings.new("org.gnome.desktop.interface").get_string("icon-theme")
+    theme = Gtk.IconTheme.new()
+    theme.set_search_path(["/usr/share/icons"])
+    theme.set_theme_name(theme_name)
+    appearance = _settings("com.localzet.shell").get_string("appearance")
+    expected_icon_theme, expected_upstream_root = ICON_THEMES.get(
+        appearance, ICON_THEMES["blue"],
+    )
+    icon_root = Path("/usr/share/icons") / theme_name
+    icon_files = sorted(icon_root.rglob("*.svg"))
+    local = []
+    missing = []
+    for path in icon_files:
+        paintable = theme.lookup_icon(
+            path.stem, None, 32, 1, Gtk.TextDirection.LTR,
+            Gtk.IconLookupFlags.NONE,
+        )
+        resolved_file = paintable.get_file() if paintable else None
+        resolved = Path(resolved_file.get_path()) if resolved_file else None
+        if resolved is None or not resolved.is_relative_to(icon_root):
+            missing.append(path.stem)
+        else:
+            local.append({"name": path.stem, "resolved": str(resolved)})
+
+    places = []
+    for icon_name in UPSTREAM_PLACES:
+        paintable = theme.lookup_icon(
+            icon_name, None, 32, 1, Gtk.TextDirection.LTR,
+            Gtk.IconLookupFlags.NONE,
+        )
+        icon_file = paintable.get_file() if paintable else None
+        resolved = Path(icon_file.get_path()) if icon_file else None
+        uses_upstream = bool(
+            resolved and any(resolved.is_relative_to(root) for root in UPSTREAM_ICON_ROOTS)
+        )
+        uses_expected_upstream = bool(
+            resolved and resolved.is_relative_to(expected_upstream_root)
+        )
+        places.append({
+            "name": icon_name,
+            "resolved": str(resolved) if resolved else None,
+            "uses_upstream": uses_upstream,
+            "uses_expected_upstream": uses_expected_upstream,
+        })
+
+    upstream = []
+    for desktop_path in (
+        Path("/usr/share/applications/org.gnome.Nautilus.desktop"),
+        Path("/usr/share/applications/org.gnome.Epiphany.desktop"),
+        Path("/usr/share/applications/org.gnome.Ptyxis.desktop"),
+        Path("/usr/share/applications/org.gnome.Calculator.desktop"),
+        Path("/usr/share/applications/org.gnome.TextEditor.desktop"),
+    ):
+        if not desktop_path.is_file():
+            upstream.append({"desktop": desktop_path.name, "resolved": None})
+            continue
+        entry = configparser.ConfigParser(interpolation=None)
+        entry.read(desktop_path, encoding="utf-8")
+        icon_name = entry["Desktop Entry"].get("Icon", "")
+        paintable = theme.lookup_icon(
+            icon_name, None, 32, 1, Gtk.TextDirection.LTR,
+            Gtk.IconLookupFlags.NONE,
+        ) if icon_name else None
+        icon_file = paintable.get_file() if paintable else None
+        resolved = Path(icon_file.get_path()) if icon_file else None
+        upstream.append({
+            "desktop": desktop_path.name,
+            "icon": icon_name,
+            "resolved": str(resolved) if resolved else None,
+            "uses_upstream": bool(resolved and not resolved.is_relative_to(icon_root)),
+        })
+    failures = []
+    if theme_name != expected_icon_theme:
+        failures.append(f"theme={theme_name!r}, expected={expected_icon_theme!r}")
+    if missing:
+        failures.append(f"local icons unresolved: {missing}")
+    failures.extend(
+        f"place {item['name']} resolved to {item['resolved']!r}, expected {expected_upstream_root}"
+        for item in places if not item.get("uses_expected_upstream")
+    )
+    failures.extend(
+        f"application {item['desktop']} resolved to {item['resolved']!r}, expected upstream icon"
+        for item in upstream if not item.get("uses_upstream")
+    )
+    result = {
+        "passed": not failures,
+        "failures": failures,
+        "theme": theme_name,
+        "appearance": appearance,
+        "expected_upstream": str(expected_upstream_root),
+        "local_icons": len(local),
+        "missing_local": missing,
+        "places": places,
+        "upstream": upstream,
+        "resolved": local,
+    }
+    if failures:
+        raise RuntimeError(json.dumps(result, ensure_ascii=False, sort_keys=True))
+    return result
+
+
+def dispatch(operation: str, arguments: dict[str, str]) -> dict:
+    if operation == "state":
+        return _state()
+    if operation == "prime_restore_source":
+        wallpaper = "file:///usr/share/backgrounds/localzet/aurora-black.webp"
+        for key, value in (
+            ("picture-uri", wallpaper),
+            ("picture-uri-dark", wallpaper),
+        ):
+            _set_string("org.gnome.desktop.background", key, value)
+        for key, value in (
+            ("icon-theme", "Adwaita"),
+            ("gtk-theme", "Yaru-dark"),
+            ("accent-color", "blue"),
+            ("color-scheme", "default"),
+        ):
+            _set_string("org.gnome.desktop.interface", key, value)
+        _set_string("com.localzet.shell", "appearance", "purple")
+        return {"state": _state(), "ready": True}
+    if operation == "open_app":
+        return _open_app(arguments["app"])
+    if operation == "close_app":
+        return _close_app(arguments["app"])
+    if operation == "wait_window":
+        return _wait_window(arguments["app"])
+    if operation == "glass_state":
+        return _shell_window_glass_state(arguments["app"])
+    if operation == "open_page":
+        return _page_ready(arguments["page"])
+    if operation == "select_theme":
+        return _apply_theme(arguments["theme"])
+    if operation == "restore":
+        return _restore()
+    if operation == "set_display_scale":
+        return _set_display_scale(arguments["scale"])
+    if operation == "restore_display_scale":
+        return _restore_display_scale()
+    if operation == "desktop_ready":
+        ready_windows = [
+            window for app in WINDOW_NAMES
+            if (window := _find_window(app)) is not None
+        ]
+        if ready_windows:
+            raise RuntimeError(f"desktop still has app windows: {ready_windows}")
+        return _desktop_ready()
+    if operation == "wait_popup":
+        return _wait_popup(arguments["popup"])
+    if operation == "open_popup":
+        return _open_popup(arguments["popup"])
+    if operation == "start_test_media":
+        return _start_test_media()
+    if operation == "start_test_media_uncontrollable":
+        return _start_test_media(controllable=False)
+    if operation == "stop_test_media":
+        return _stop_test_media()
+    if operation == "wait_test_media":
+        return _wait_test_media()
+    if operation == "wait_media_paused":
+        return _wait_media_paused()
+    if operation == "wait_media_playing":
+        return _wait_media_playing()
+    if operation == "wait_media_next_track":
+        return _wait_media_next_track()
+    if operation == "wait_media_gone":
+        return _wait_media_gone()
+    if operation == "media_control":
+        return _select_media_control(arguments["control"])
+    if operation == "wait_media_control_state":
+        return _wait_media_control_state(arguments["state"])
+    if operation == "notify":
+        _send_notification()
+        return {"sent": True, "popup": "notification"}
+    if operation == "icon_resolution":
+        return _icon_resolution()
+    if operation == "shell_logs":
+        result = subprocess.run(
+            ["journalctl", "--user", "-b", "--no-pager", "--output=cat"],
+            check=True, capture_output=True, text=True, timeout=15,
+        )
+        errors = [line for line in result.stdout.splitlines() if "JS ERROR:" in line]
+        return {"js_errors": errors, "count": len(errors), "passed": not errors}
+    raise RequestError("unsupported operation")
+
+
+def _write_all(descriptor: int, payload: bytes) -> None:
+    offset = 0
+    while offset < len(payload):
+        offset += os.write(descriptor, payload[offset:])
+
+
+def serve(descriptor: int) -> None:
+    greeting = {
+        "event": "ready",
+        "protocol": PROTOCOL,
+        "session_type": os.environ.get("XDG_SESSION_TYPE", ""),
+        "wayland": bool(os.environ.get("WAYLAND_DISPLAY")),
+    }
+    _write_all(descriptor, json.dumps(greeting, separators=(",", ":")).encode() + b"\n")
+    buffer = bytearray()
+    while True:
+        readable, _, _ = select.select([descriptor], [], [], 1)
+        if not readable:
+            continue
+        chunk = os.read(descriptor, 4096)
+        if not chunk:
+            return
+        buffer.extend(chunk)
+        if len(buffer) > MAX_LINE:
+            raise RequestError("request exceeds protocol limit")
+        while b"\n" in buffer:
+            line, _, remainder = buffer.partition(b"\n")
+            buffer = bytearray(remainder)
+            request_id = None
+            try:
+                request_id, operation, arguments = validate_request(json.loads(line))
+                response = {
+                    "id": request_id,
+                    "ok": True,
+                    "result": dispatch(operation, arguments),
+                }
+            except Exception as error:
+                response = {
+                    "id": request_id,
+                    "ok": False,
+                    "error": str(error)[:1000],
+                }
+            payload = json.dumps(response, ensure_ascii=False, separators=(",", ":"))
+            _write_all(descriptor, payload.encode("utf-8") + b"\n")
+
+
+def main() -> int:
+    while True:
+        try:
+            if PORT.exists():
+                descriptor = os.open(PORT, os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
+                try:
+                    serve(descriptor)
+                finally:
+                    os.close(descriptor)
+        except (OSError, RequestError) as error:
+            print(f"Localzet visual test agent: {error}", flush=True)
+        time.sleep(1)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -8,5 +8,5 @@ Exec=localzet-windows %f
 Icon=application-x-ms-dos-executable
 Terminal=false
 Categories=Utility;
-MimeType=application/x-ms-dos-executable;application/x-msi;application/vnd.microsoft.portable-executable;
+MimeType=application/x-localzet-windows-executable;application/x-msi;
 StartupNotify=true

@@ -1,6 +1,6 @@
 id = "gaming"
 title = "Игры"
-description = "Steam, Proton and Windows game compatibility (sources/licences to be verified)"
+description = "GameMode and Steam installer are optional Ubuntu packages; Steam requires amd64 and 32-bit graphics libraries"
 status = "planned"
-packages = []
+packages = ["gamemode", "steam-installer"]
 depends_on = []

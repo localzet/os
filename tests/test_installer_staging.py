@@ -38,6 +38,19 @@ class InstallerStagingTests(unittest.TestCase):
             self.assertNotIn("packaging/calamares/staging", text)
             self.assertNotIn("apt-get install calamares", text)
 
+    def test_disposable_installer_has_separate_bios_and_uefi_boot_paths(self):
+        installer = (ROOT / "packaging/installer/vm-install-test.sh").read_text()
+        ready = (ROOT / "packaging/installer/vm-installed-ready.sh").read_text()
+        self.assertIn('if [[ -d /sys/firmware/efi ]]; then firmware=uefi; else firmware=bios; fi', installer)
+        self.assertIn("set 1 bios_grub on", installer)
+        self.assertIn("--target=i386-pc --recheck", installer)
+        self.assertIn("--target=x86_64-efi", installer)
+        self.assertIn("mounts+=(/boot/efi)", ready)
+
+    def test_install_test_image_contains_bios_grub_modules(self):
+        builder = (ROOT / "scripts/build-live-rootfs.sh").read_text()
+        self.assertIn("grub-pc-bin", builder)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,13 @@
+[Icon Theme]
+Name=Localzet
+Comment=Localzet brand marks with upstream Yaru and Adwaita fallback
+Inherits=Yaru-blue,Yaru,Adwaita,hicolor
+Example=localzet-brand
+Directories=scalable/apps
+
+[scalable/apps]
+Size=48
+Type=Scalable
+MinSize=16
+MaxSize=256
+Context=Applications
