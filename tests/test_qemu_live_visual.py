@@ -262,7 +262,7 @@ class QemuLiveVisualTests(unittest.TestCase):
                         "gtk_theme": "Localzet-Aurora-Blue",
                         "window_bounds": {"x": 100, "y": 80, "width": 800, "height": 600},
                         "stage_size": [1536, 1024],
-                        "surface": {"opacity": 255, "original_opacity": 255},
+                        "surface": {"opacity": 230, "original_opacity": 255},
                         "blur": {
                             "visible": True, "mapped": True,
                             "background_mode": 1, "mode": 1,
@@ -613,8 +613,8 @@ class QemuLiveVisualTests(unittest.TestCase):
             "purple", (0.0, 0.0, 0.0), region,
         )
         self.assertEqual(result["surface"], "Nautilus")
-        self.assertEqual(region, (1160, 419, 1180, 439))
-        self.assertEqual(result["sample_region"], [1160, 419, 1180, 439])
+        self.assertEqual(region, (1035, 430, 1055, 450))
+        self.assertEqual(result["sample_region"], [1035, 430, 1055, 450])
         spread = max(result["wallpaper_detail_stddev"])
         self.assertLessEqual(spread, 8.0)
 
@@ -625,7 +625,7 @@ class QemuLiveVisualTests(unittest.TestCase):
         region = visual_script.gtk_glass_sample_region({
             "x": 100, "y": 80, "width": 800, "height": 600,
         })
-        self.assertEqual(region, (846, 260, 866, 280))
+        self.assertEqual(region, (740, 272, 760, 292))
         with self.assertRaisesRegex(RuntimeError, "bounds are missing or invalid"):
             visual_script.gtk_glass_sample_region({})
         with self.assertRaisesRegex(RuntimeError, "outside the framebuffer"):
@@ -636,7 +636,7 @@ class QemuLiveVisualTests(unittest.TestCase):
             {"x": 200, "y": 100, "width": 600, "height": 400},
             image_size=(1536, 1024), stage_size=(1024, 683),
         )
-        self.assertGreater(scaled_region[0], 1024)
+        self.assertGreater(scaled_region[0], 1000)
 
     def test_nautilus_surface_matches_the_selected_aurora_palette(self):
         for theme, color in (
@@ -652,9 +652,9 @@ class QemuLiveVisualTests(unittest.TestCase):
             visual_script.verify_gtk_theme_sample("purple", (16, 35, 61))
 
         blended = visual_script.verify_gtk_theme_sample(
-            "blue", (23, 45, 75), (88, 135, 201),
+            "blue", (23, 44, 73), (88, 135, 201),
         )
-        self.assertEqual(blended["expected_composite_rgb"], [23, 45, 75])
+        self.assertEqual(blended["expected_composite_rgb"], [23, 44, 73])
         with self.assertRaisesRegex(RuntimeError, "not Aurora Blue"):
             visual_script.verify_gtk_theme_sample(
                 "blue", (51, 37, 76), (88, 135, 201),
@@ -667,7 +667,7 @@ class QemuLiveVisualTests(unittest.TestCase):
             "gtk_theme": "Localzet-Aurora-Purple",
             "window_bounds": {"x": 100, "y": 80, "width": 800, "height": 600},
             "stage_size": [1536, 1024],
-            "surface": {"opacity": 255, "original_opacity": 255},
+            "surface": {"opacity": 230, "original_opacity": 255},
             "blur": {
                 "visible": True,
                 "mapped": True,
@@ -677,8 +677,13 @@ class QemuLiveVisualTests(unittest.TestCase):
             },
         }
         result = visual_script.verify_glass_window_state(state, "purple")
-        self.assertEqual(result["surface_opacity"], 255)
+        self.assertEqual(result["surface_opacity"], 230)
         self.assertTrue(result["blur_mapped"])
+
+        invalid = dict(state)
+        invalid["surface"] = {**state["surface"], "opacity": 255}
+        with self.assertRaisesRegex(RuntimeError, "opacity was not applied"):
+            visual_script.verify_glass_window_state(invalid, "purple")
 
         invalid = dict(state)
         invalid["blur"] = {**state["blur"], "mode": 0}
@@ -698,7 +703,7 @@ class QemuLiveVisualTests(unittest.TestCase):
             "gtk_theme": "Localzet-Aurora-Blue",
             "window_bounds": {"x": 100, "y": 80, "width": 800, "height": 600},
             "stage_size": [1536, 1024],
-            "surface": {"opacity": 255, "original_opacity": 255},
+            "surface": {"opacity": 230, "original_opacity": 255},
             "blur": {
                 "visible": True,
                 "mapped": True,

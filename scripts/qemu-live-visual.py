@@ -20,8 +20,8 @@ from qemu_serial import has_serial_marker, serial_integer
 
 WIDTH = 1536
 HEIGHT = 1024
-GLASS_WINDOW_ALPHA = 0.94
-GTK_SURFACE_ALPHA = 1.0
+SETTINGS_WINDOW_ALPHA = 0.94
+GTK_SURFACE_ALPHA = 0.90
 GLASS_BLUR_RADIUS = 14
 GLASS_ATTACH_TIMEOUT = 5.0
 GLASS_BLUR_MIN_MARGIN = 1.0
@@ -48,11 +48,17 @@ SETTINGS_SURFACE_RGB = {
     for theme, color in TERMINAL_PALETTE_BACKGROUNDS.items()
 }
 GTK_GLASS_SAMPLE_SIZE = 20
-GTK_GLASS_RIGHT_INSET = 34
+GTK_GLASS_HORIZONTAL_FRACTION = 0.80
+GTK_GLASS_VERTICAL_FRACTION = 0.32
 GTK_VIEW_RGB = {
     "blue": (16, 35, 61),
     "purple": (47, 26, 62),
     "black": (19, 19, 24),
+}
+GTK_WINDOW_RGB = {
+    "blue": (9, 22, 42),
+    "purple": (32, 17, 46),
+    "black": (12, 12, 15),
 }
 GTK_VIEW_ALPHA = 0.90
 
@@ -471,9 +477,9 @@ def gtk_glass_sample_region(
     x, width = x * scale_x, width * scale_x
     y, height = y * scale_y, height * scale_y
 
-    x2 = math.floor(x + width - GTK_GLASS_RIGHT_INSET)
-    x1 = x2 - GTK_GLASS_SAMPLE_SIZE
-    y1 = math.floor(y + height * 0.30)
+    x1 = math.floor(x + width * GTK_GLASS_HORIZONTAL_FRACTION)
+    x2 = x1 + GTK_GLASS_SAMPLE_SIZE
+    y1 = math.floor(y + height * GTK_GLASS_VERTICAL_FRACTION)
     y2 = y1 + GTK_GLASS_SAMPLE_SIZE
     image_width, image_height = image_size
     if x1 < 0 or y1 < 0 or x2 > image_width or y2 > image_height:
@@ -513,9 +519,13 @@ def verify_gtk_theme_sample(
     expected_view = GTK_VIEW_RGB[theme]
     expected_rgb = expected_view
     if backdrop_rgb is not None:
+        inner_surface = tuple(
+            view * GTK_VIEW_ALPHA + window * (1 - GTK_VIEW_ALPHA)
+            for view, window in zip(expected_view, GTK_WINDOW_RGB[theme])
+        )
         expected_rgb = tuple(
-            int(round(view * GTK_VIEW_ALPHA + background * (1 - GTK_VIEW_ALPHA)))
-            for view, background in zip(expected_view, backdrop_rgb)
+            int(round(surface * GTK_SURFACE_ALPHA + background * (1 - GTK_SURFACE_ALPHA)))
+            for surface, background in zip(inner_surface, backdrop_rgb)
         )
     error = max(abs(actual - expected) for actual, expected in zip(sampled_rgb, expected_rgb))
     if error > 8:
@@ -656,9 +666,9 @@ def verify_gtk_glass_surface(
             dtype=np.float64,
         )
     view = np.asarray(GTK_VIEW_RGB[theme], dtype=np.float64)
-    effective_alpha = GTK_VIEW_ALPHA * GTK_SURFACE_ALPHA
-    expected_blur = view * effective_alpha + blurred * (1 - effective_alpha)
-    expected_raw = view * effective_alpha + raw * (1 - effective_alpha)
+    inner_view = view * GTK_VIEW_ALPHA + np.asarray(GTK_WINDOW_RGB[theme]) * (1 - GTK_VIEW_ALPHA)
+    expected_blur = inner_view * GTK_SURFACE_ALPHA + blurred * (1 - GTK_SURFACE_ALPHA)
+    expected_raw = inner_view * GTK_SURFACE_ALPHA + raw * (1 - GTK_SURFACE_ALPHA)
     expected_view_background = tuple(
         float(value) for value in np.median(blurred, axis=(0, 1))
     )
@@ -691,7 +701,7 @@ def verify_settings_surface_sample(
     expected_rgb = surface_rgb
     if backdrop_rgb is not None:
         expected_rgb = tuple(
-            round(surface * GLASS_WINDOW_ALPHA + backdrop * (1 - GLASS_WINDOW_ALPHA))
+            round(surface * SETTINGS_WINDOW_ALPHA + backdrop * (1 - SETTINGS_WINDOW_ALPHA))
             for surface, backdrop in zip(surface_rgb, backdrop_rgb)
         )
     difference = max(

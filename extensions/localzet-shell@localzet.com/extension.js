@@ -238,8 +238,8 @@ function addGlassBlur(actor, name, radius = 18) {
     }
 }
 
-// Let GTK surface colors provide translucency without fading text and icons.
-const GLASS_WINDOW_ALPHA = 1.0;
+// A restrained native-surface fade exposes wallpaper blur while keeping content legible.
+const GLASS_WINDOW_ALPHA = 0.90;
 
 function setGlassSurfaceOpacity(actor, originalOpacities) {
     const surface = findWindowSurfaceActor(actor);

@@ -134,6 +134,8 @@ def main() -> int:
             setattr(args, attr, path)
     elif args.ovmf_code or args.ovmf_vars:
         p.error("BIOS mode does not accept OVMF firmware files")
+    if args.kvm_acl_user is not None and args.accel != "tcg":
+        ensure_kvm_access_for_user(args.kvm_acl_user)
     try:
         args.accel = choose_acceleration(args.accel)
     except ValueError as error:

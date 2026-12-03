@@ -62,6 +62,40 @@ class QemuInstallFirmwareTests(unittest.TestCase):
             smoke.firmware_args("bios", Path("/code.fd"), None)
 
 
+    def test_explicit_kvm_acl_is_restored_before_acceleration_detection(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            iso = root / "live.iso"
+            iso.touch()
+            events = []
+            arguments = [
+                "qemu-install-smoke.py", str(iso), "--firmware", "bios",
+                "--accel", "kvm", "--kvm-acl-user", "runner",
+                "--logs", str(root / "logs"),
+            ]
+
+            def restore(user):
+                events.append(("acl", user))
+
+            def choose(accel):
+                events.append(("choose", accel))
+                return "kvm"
+
+            def skip_boot(*_args, **_kwargs):
+                events.append(("boot",))
+
+            with patch.object(sys, "argv", arguments), \
+                    patch.object(smoke, "ensure_kvm_access_for_user", side_effect=restore), \
+                    patch.object(smoke, "choose_acceleration", side_effect=choose), \
+                    patch.object(smoke, "boot", side_effect=skip_boot), \
+                    patch.object(smoke, "KEEP_SIZE", 0):
+                self.assertEqual(smoke.main(), 0)
+
+            self.assertEqual(events, [
+                ("acl", "runner"), ("choose", "kvm"),
+                ("boot",), ("boot",),
+            ])
+
     def test_reapplies_kvm_acl_immediately_before_each_qemu_start(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

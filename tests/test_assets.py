@@ -695,7 +695,7 @@ class AssetsTests(unittest.TestCase):
         self.assertIn('actor.connect(\'first-frame\'', shell)
         self.assertIn('setGlassSurfaceOpacity(actor, originalOpacities)', shell)
         self.assertIn('restoreGlassSurfaceOpacity(glass.originalOpacities)', shell)
-        self.assertIn('const GLASS_WINDOW_ALPHA = 1.0', shell)
+        self.assertIn('const GLASS_WINDOW_ALPHA = 0.90', shell)
         self.assertIn('<method name="GlassWindowState">', shell)
         self.assertIn('GlassWindowState: app => glassWindowState(', shell)
         self.assertIn('background_mode: Shell.BlurMode?.BACKGROUND ?? null', shell)
