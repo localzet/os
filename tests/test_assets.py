@@ -456,6 +456,11 @@ class AssetsTests(unittest.TestCase):
         self.assertIn('background-color: alpha(#10233d, 0.94)', css)
         self.assertIn('Ваше пространство. Ваши правила.', app)
 
+    def test_settings_gtk_smoke_uses_isolated_gio_cleanup(self):
+        smoke = (ROOT / 'scripts/ci/settings-gtk-smoke.sh').read_text()
+        self.assertIn('export GIO_USE_VFS=local', smoke)
+        self.assertIn('wait "$app_pid" 2>/dev/null || true', smoke)
+
     def test_settings_no_shell_fallback_keeps_opaque_surface_hierarchy(self):
         css = (ROOT / 'apps/localzet-settings/settings.css').read_text()
         rules = _stylesheet_rules(css)
