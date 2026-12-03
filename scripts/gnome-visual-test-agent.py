@@ -1085,6 +1085,8 @@ def _icon_resolution() -> dict:
         raise RuntimeError("GTK has no graphical display")
     theme_name = Gio.Settings.new("org.gnome.desktop.interface").get_string("icon-theme")
     theme = Gtk.IconTheme.get_for_display(display)
+    # GSettings can change while this long-lived test helper stays alive.
+    theme.set_theme_name(theme_name)
     appearance = _settings("com.localzet.shell").get_string("appearance")
     expected_icon_theme, expected_upstream_root = ICON_THEMES.get(
         appearance, ICON_THEMES["blue"],
@@ -1152,11 +1154,22 @@ def _icon_resolution() -> dict:
             "resolved": str(resolved) if resolved else None,
             "uses_upstream": bool(resolved and not resolved.is_relative_to(icon_root)),
         })
-    if (theme_name != expected_icon_theme or missing
-            or any(not item.get("uses_expected_upstream") for item in places)
-            or any(not item.get("uses_upstream") for item in upstream)):
-        raise RuntimeError("installed GTK icon resolution failed")
-    return {
+    failures = []
+    if theme_name != expected_icon_theme:
+        failures.append(f"theme={theme_name!r}, expected={expected_icon_theme!r}")
+    if missing:
+        failures.append(f"local icons unresolved: {missing}")
+    failures.extend(
+        f"place {item['name']} resolved to {item['resolved']!r}, expected {expected_upstream_root}"
+        for item in places if not item.get("uses_expected_upstream")
+    )
+    failures.extend(
+        f"application {item['desktop']} resolved to {item['resolved']!r}, expected upstream icon"
+        for item in upstream if not item.get("uses_upstream")
+    )
+    result = {
+        "passed": not failures,
+        "failures": failures,
         "theme": theme_name,
         "appearance": appearance,
         "expected_upstream": str(expected_upstream_root),
@@ -1166,6 +1179,9 @@ def _icon_resolution() -> dict:
         "upstream": upstream,
         "resolved": local,
     }
+    if failures:
+        raise RuntimeError(json.dumps(result, ensure_ascii=False, sort_keys=True))
+    return result
 
 
 def dispatch(operation: str, arguments: dict[str, str]) -> dict:
