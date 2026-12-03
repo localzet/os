@@ -5,23 +5,24 @@
 - [x] Aurora shell extension, persistent dock, launcher, wallpaper and tokens.
 - [x] Read-only module catalogue/resolver and source checks.
 - [x] Extension ZIP packaging and GTK Settings smoke.
-- [ ] Capture the current-checkout first-login desktop and Blue/Purple/Black/restore scene matrix from a GNOME 50 Wayland Live session; compare against the approved concept boards. The audited v22 frames are historical and have no source-commit provenance.
+- [x] Capture the current `9eeb57b` first-login desktop and Blue/Purple/Black/restore scene matrix from a GNOME 50 Wayland Live session; compare against the approved concept boards. GitHub Actions run `47167886519` produced 44 hash-verified QMP frames at 1536×1024, with state and restore readback.
 - [ ] Owner visual acceptance of those scenes against the three approved Aurora concept boards.
 - [x] Rootless desktop DEB packaging.
 
 ## P1 — first installable release (current)
 - [x] Rootfs, Casper Live image and GRUB BIOS/UEFI assembly implementation.
-- [ ] Rebuild the current checkout and verify its ISO SHA-256 plus GNOME Wayland live boot under BIOS and UEFI; earlier v22 smoke does not cover this worktree.
+- [x] Rebuild the `9eeb57b` checkout, verify the ISO checksum, and boot its GNOME Wayland Live session under BIOS and UEFI. GitHub Actions run `47167886519` passed.
 - [x] Read-only SSD inventory, stable identity and layout revalidation.
-- [ ] Current-checkout BIOS and UEFI install smoke, unchanged second disk, and standalone boot. The latest disposable install run stopped during BIOS testing; UEFI install smoke remains unrun.
+- [x] Current-checkout BIOS and UEFI install smoke, unchanged second disk, and standalone boot. Run `47167886970` passed install/reboot for both firmware modes from dedicated virtual SSDs; the non-target sentinel hash remained unchanged.
 - [ ] Interactive candidate with exact-image install and authenticated desktop test.
-- [ ] Real dedicated-SSD hardware validation, failure recovery and update testing.
+- [ ] Physical dedicated-SSD validation, installer failure recovery and installed-system update testing.
 - [ ] License/source inventory, signed artifacts and release documentation.
 - [ ] Secure Boot, encryption and wider installation options.
 
 ## P2 — coherent desktop
 - [x] Initial shell, dock, launcher and native settings.
-- [ ] Complete Aurora styling, accessibility, reduced motion, notification UI.
+- [x] Aurora Blue/Purple/Black desktop scene matrix, Appearance Apply/Restore and system notification capture verified in GNOME 50 runtime. Owner visual acceptance is still open.
+- [ ] Accessibility, reduced motion and expanded notification scenarios.
 - [ ] Unified app/module manager and safe package transactions.
 - [ ] Update/recovery integration and consistent boot/greeter branding.
 - [x] Read-only hardware summary reports CPU, detected GPU/kernel driver,
