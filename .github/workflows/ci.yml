@@ -10,6 +10,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - name: Install visual test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-pil python3-numpy
       - name: Python tests and module validation
         run: make test
       - name: Validate shell JavaScript syntax
