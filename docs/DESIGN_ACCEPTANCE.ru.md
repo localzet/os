@@ -35,13 +35,13 @@
 
 ## Текущее проверенное состояние
 
-- Проверенный commit: `351beb8465b5c6ce55decca2cc9b131d4bd2d2c8`, ветка
-  `feat/aurora-native-appearance`; GitHub Actions run `47081065281` проверил
-  именно этот source revision. Результаты сборки и runtime-QMP capture:
-  [`ci-351beb8`](../.les/aurora-media-20261202/current-visual/ci-351beb8/).
-- Run `47081065281` прошёл сборку Live ISO, BIOS smoke, GNOME capture и UEFI
+- Проверенный commit: `9eeb57b33129442c39b34082273bf9fc928a8ce5`, ветка
+  `feat/aurora-native-appearance`; GitHub Actions полностью прошёл на этом
+  source revision. Результаты и runtime-QMP capture:
+  [`ci-9eeb57b`](../.les/aurora-media-20261202/current-visual/ci-9eeb57b/).
+- Run `47167886519` прошёл сборку Live ISO, BIOS smoke, GNOME capture и UEFI
   smoke. Artifact `localzet-gnome-50-qemu-screens` (`15707995478`, SHA-256
-  ZIP `b3ad7ae156c8b6487b94e5ff8f1c3cbf3b1a97ec2ccd4df281063e5580a8759f`)
+  ZIP `de7a2d9dc988814f453b4112307b9f451570be2a0eee8a3738abe36e3ff48c44`)
   содержит 44 QMP кадра Ubuntu 26.04/GNOME 50 Wayland, VT2, 1536×1024.
   Все PNG SHA-256 из manifest проверены; все кадры ненулевые и визуально
   содержат рабочий стол или ожидаемое окно.
@@ -60,30 +60,32 @@
 - Сравнение с утверждёнными PNG подтвердило общий язык: горная сцена,
   центрированный Dock, бренд Localzet, тёмное стекло и три палитры. Концепты —
   обзорные product boards, поэтому их отдельные контейнерные и игровые окна не
-  являются пиксельным эталоном GNOME. Видимое отличие и дефект для исправления:
-  на Appearance первый экран показывает заголовок «Восстановление», но не его
-  действие; текущая рабочая ветка уплотняет повторяющиеся раскладочные строки.
-  Эту последнюю правку ещё должен проверить новый remote capture.
-- Локальный QEMU не запускался. Локальный `make test` после правки Appearance:
-  322 теста и 8 манифестов прошли; этот код ещё не включён в указанный CI run.
+  являются пиксельным эталоном GNOME. В `9eeb57b` Appearance экран уплотнён;
+  реальные QMP кадры Blue, Purple и Black теперь показывают все раскладки и
+  кнопку Restore полностью над Dock.
+- Run `47167886970` также прошёл BIOS и UEFI install smoke: Live ISO установил
+  систему на выделенный виртуальный SSD, затем гость загрузился после
+  перезагрузки без исходного Live окружения. Проверены обе firmware paths.
+- Весь набор из восьми GitHub Actions workflows для `9eeb57b` завершился
+  success. Локальный `make test`: 322 теста и 8 манифестов. QEMU на ноутбуке
+  не запускался.
 
 ## Открытые gates
 
 | Gate | Статус |
 | --- | --- |
-| GNOME 50 кадры Blue/Purple/Black и live BIOS/UEFI для `351beb8` | PASS |
-| Desktop/Dock, Nautilus, Launcher, Quick Settings, Appearance, Settings, уведомления | PASS для `351beb8`; Appearance first-screen fix ждёт нового capture |
-| Apply каждой темы, restore point и возврат seeded GNOME state в target runtime | PASS для `351beb8` |
-| Blur в Nautilus | PASS по framebuffer-метрикам для `351beb8` |
+| GNOME 50 кадры Blue/Purple/Black и live BIOS/UEFI для `9eeb57b` | PASS |
+| Desktop/Dock, Nautilus, Launcher, Quick Settings, Appearance, Settings, уведомления | PASS для `9eeb57b` |
+| Apply каждой темы, restore point и возврат seeded GNOME state в target runtime | PASS для `9eeb57b` |
+| Blur в Nautilus | PASS по framebuffer-метрикам для `9eeb57b` |
 | 1920×1080, fractional/high-DPI, multi-monitor, keyboard-only и screen reader | OPEN |
-| BIOS/UEFI install smoke и аппаратная установка/восстановление | OPEN |
-| Физическое оборудование, обновление и восстановление установки | OPEN |
+| BIOS/UEFI install/reboot smoke на выделенном виртуальном SSD | PASS для `9eeb57b` |
+| Физическая установка, обновление и восстановление установки | OPEN |
 | Применение Windows/macOS desktop presets в GNOME Shell | OPEN |
 | Визуальная приёмка владельцем; draft PR #137 | OPEN |
 
-Чтобы закрыть дизайн-gate, нужно проверить уплотнённый Appearance экран в новом
-QMP run и получить решение владельца. Следующие resolution/accessibility,
-installation и hardware gates описаны в:
-[`GNOME-50-SMOKE.md`](GNOME-50-SMOKE.md). Следующие release gates описаны в
+Технический GNOME design-gate готов для проверки владельцем; его решение
+остаётся открытым. Resolution/accessibility и физические hardware gates описаны
+в [`GNOME-50-SMOKE.md`](GNOME-50-SMOKE.md). Следующие release gates описаны в
 [`VISUAL-RELEASE-GATE.md`](VISUAL-RELEASE-GATE.md) и
 [`UEFI-INSTALL-TEST.md`](UEFI-INSTALL-TEST.md).
