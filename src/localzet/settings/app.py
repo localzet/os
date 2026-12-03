@@ -50,6 +50,14 @@ def _icon_theme_fallback(current_theme, adwaita_theme) -> str | None:
     return None
 
 
+def _desktop_app_info(desktop_app_info_type, desktop_id):
+    try:
+        return desktop_app_info_type.new(desktop_id)
+    except TypeError:
+        # PyGObject raises when an optional desktop entry is missing.
+        return None
+
+
 def _appearance_scope_summary(appearance: str, shell_active: bool) -> str:
     title = appearance.title()
     if shell_active:
@@ -329,7 +337,7 @@ def main() -> int:
                 "org.gnome.Ptyxis.desktop",
                 "org.gnome.Calculator.desktop",
             ):
-                desktop_app = GioUnix.DesktopAppInfo.new(desktop_id)
+                desktop_app = _desktop_app_info(GioUnix.DesktopAppInfo, desktop_id)
                 icon = desktop_app.get_icon() if desktop_app else None
                 image = Gtk.Image.new_from_gicon(icon) if icon else Gtk.Image.new_from_icon_name(
                     "applications-utilities-symbolic"

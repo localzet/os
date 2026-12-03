@@ -232,6 +232,31 @@ class QemuLiveVisualTests(unittest.TestCase):
             with self.assertRaisesRegex(TimeoutError, "media island state"):
                 visual_agent._wait_test_media()
 
+    def test_paused_media_wait_accepts_numbered_title_and_confirms_shell_state(self):
+        paused = {
+            "available": True,
+            "controls": {
+                "identity": "Localzet Test Player",
+                "title": "Aurora Visual Track 1",
+                "playbackStatus": "Paused",
+            },
+            "island": {
+                "visible": True,
+                "title": "Aurora Visual Track 1",
+                "accessibleName": "Сейчас воспроизводится: Aurora Visual Track 1",
+            },
+        }
+        with patch.object(
+            visual_agent, "_media_popup_state", return_value=paused,
+        ), patch.object(
+            visual_agent.time, "monotonic", return_value=0,
+        ), patch.object(visual_agent.time, "sleep"):
+            result = visual_agent._wait_media_paused()
+
+        self.assertTrue(result["ready"])
+        self.assertEqual(result["status"], "Paused")
+        self.assertEqual(result["title"], "Aurora Visual Track 1")
+
     def test_media_gone_wait_requires_hidden_island_and_no_active_player(self):
         paused = {
             "available": True,

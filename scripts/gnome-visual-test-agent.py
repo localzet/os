@@ -813,7 +813,9 @@ def _stop_test_media() -> dict:
     return {"stopped": True, "was_running": True}
 
 
-def _wait_for_media_fragment(fragment: str, *, present: bool = True) -> dict:
+def _wait_for_media_fragment(
+    fragment: str, *, present: bool = True, playback_status: str = "Playing",
+) -> dict:
     """Check Shell's rendered media island state through the isolated test bus."""
     deadline = time.monotonic() + 10
     last_state = None
@@ -833,7 +835,7 @@ def _wait_for_media_fragment(fragment: str, *, present: bool = True) -> dict:
                 and title_matches
                 and isinstance(controls, dict)
                 and controls.get("identity") == "Localzet Test Player"
-                and controls.get("playbackStatus") == "Playing"
+                and controls.get("playbackStatus") == playback_status
                 and controls.get("title") == title
                 and island.get("accessibleName") == f"Сейчас воспроизводится: {title}"
             )
@@ -861,7 +863,7 @@ def _wait_test_media() -> dict:
 
 
 def _wait_media_paused() -> dict:
-    _wait_for_media_fragment("Aurora Visual Track")
+    _wait_for_media_fragment("Aurora Visual Track", playback_status="Paused")
     return _wait_media_status("Paused")
 
 

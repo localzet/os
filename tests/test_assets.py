@@ -171,7 +171,7 @@ class AssetsTests(unittest.TestCase):
         self.assertIn("Меняются Dock и оформление верхней панели", settings_app)
         self.assertIn("Gdk.Texture.new_from_filename(str(wallpaper))", settings_app)
         self.assertIn("Gtk.ContentFit.COVER", settings_app)
-        self.assertIn("GioUnix.DesktopAppInfo.new(desktop_id)", settings_app)
+        self.assertIn("_desktop_app_info(GioUnix.DesktopAppInfo, desktop_id)", settings_app)
         self.assertIn('dock.add_css_class(f"localzet-layout-preview-dock-{layout}")', settings_app)
         self.assertIn("preview.set_paintable(paintable)", settings_app)
         self.assertIn("self._refresh_layout_previews(theme)", settings_app)
