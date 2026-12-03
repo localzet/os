@@ -1,3 +1,4 @@
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -103,9 +104,21 @@ class PowerProfileTests(unittest.TestCase):
         self.assertIn("platform profile is unavailable", status)
         self.assertIn("thermal", status)
 
-    def test_desktop_package_installs_the_profile_service(self):
+    def test_live_rootfs_includes_all_desktop_package_dependencies(self):
         builder = (ROOT / "scripts/build-desktop-deb.sh").read_text()
-        self.assertRegex(builder, r"Depends:.*power-profiles-daemon")
+        depends = re.search(r"^Depends: (.+)$", builder, re.MULTILINE)
+        self.assertIsNotNone(depends)
+        required = {
+            re.match(r"\s*([^ (]+)", dependency).group(1)
+            for dependency in depends.group(1).split(",")
+        }
+
+        live_builder = (ROOT / "scripts/build-live-rootfs.sh").read_text()
+        include = re.search(r'^packages="([^"]+)"', live_builder, re.MULTILINE)
+        self.assertIsNotNone(include)
+        configured = set(include.group(1).split(","))
+        self.assertEqual(required - configured, set())
+        self.assertIn("power-profiles-daemon", required)
 
     def test_explicit_selection_writes_only_an_advertised_profile(self):
         proxy = FakeProxy([{"Profile": "balanced"}, {"Profile": "performance"}])
