@@ -543,6 +543,14 @@ export class MediaCapsule {
         };
     }
 
+    islandState() {
+        return {
+            visible: this._button.visible,
+            title: this._panelLabel.text,
+            accessibleName: this._button.accessible_name,
+        };
+    }
+
     activateControl(control) {
         const buttons = {
             pause: this._playPauseButton,

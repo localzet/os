@@ -130,6 +130,128 @@ class QemuLiveVisualTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "No bus owner"):
                 visual_agent._send_notification()
 
+    def test_test_media_wait_uses_exact_shell_island_state_not_atspi(self):
+        popup_states = [
+            {
+                "available": True,
+                "controls": None,
+                "island": {
+                    "visible": False,
+                    "title": "",
+                    "accessibleName": "Нет активного воспроизведения",
+                },
+            },
+            {
+                "available": True,
+                "controls": {
+                    "identity": "Localzet Test Player",
+                    "title": "Aurora Visual Track",
+                    "playbackStatus": "Playing",
+                },
+                "island": {
+                    "visible": True,
+                    "title": "Aurora Visual Track",
+                    "accessibleName": "Сейчас воспроизводится: Aurora Visual Track",
+                },
+            },
+        ]
+        with patch.object(
+            visual_agent, "_media_popup_state", side_effect=popup_states,
+        ), patch.object(
+            visual_agent, "_showing_name_fragment",
+            side_effect=AssertionError("media readiness must use Shell's test bus"),
+        ), patch.object(
+            visual_agent.time, "monotonic", side_effect=[0, 0, 0],
+        ), patch.object(visual_agent.time, "sleep"):
+            result = visual_agent._wait_test_media()
+
+        self.assertTrue(result["ready"])
+        self.assertTrue(result["visible"])
+        self.assertEqual(result["island"]["title"], "Aurora Visual Track")
+
+    def test_test_media_wait_rejects_stale_or_partial_shell_state(self):
+        invalid_states = [
+            {
+                "available": True,
+                "controls": {"identity": "Localzet Test Player"},
+                "island": {
+                    "visible": True,
+                    "title": "Aurora Visual Track 2",
+                    "accessibleName": "Сейчас воспроизводится: Aurora Visual Track 2",
+                },
+            },
+            {
+                "available": True,
+                "controls": {"identity": "Other Player"},
+                "island": {
+                    "visible": True,
+                    "title": "Aurora Visual Track",
+                    "accessibleName": "Сейчас воспроизводится: Aurora Visual Track",
+                },
+            },
+        ]
+        with patch.object(
+            visual_agent, "_media_popup_state", side_effect=invalid_states,
+        ), patch.object(
+            visual_agent.time, "monotonic", side_effect=[0, 0, 0, 11],
+        ), patch.object(visual_agent.time, "sleep"):
+            with self.assertRaisesRegex(TimeoutError, "media island state"):
+                visual_agent._wait_test_media()
+
+    def test_test_media_wait_requires_playing_status(self):
+        paused = {
+            "available": True,
+            "controls": {
+                "identity": "Localzet Test Player",
+                "playbackStatus": "Paused",
+            },
+            "island": {
+                "visible": True,
+                "title": "Aurora Visual Track",
+                "accessibleName": "Сейчас воспроизводится: Aurora Visual Track",
+            },
+        }
+        with patch.object(
+            visual_agent, "_media_popup_state", side_effect=[paused, paused],
+        ), patch.object(
+            visual_agent.time, "monotonic", side_effect=[0, 0, 0, 11],
+        ), patch.object(visual_agent.time, "sleep"):
+            with self.assertRaisesRegex(TimeoutError, "media island state"):
+                visual_agent._wait_test_media()
+
+    def test_media_gone_wait_requires_hidden_island_and_no_active_player(self):
+        paused = {
+            "available": True,
+            "controls": {
+                "identity": "Localzet Test Player",
+                "playbackStatus": "Paused",
+            },
+            "island": {
+                "visible": True,
+                "title": "Aurora Visual Track",
+                "accessibleName": "Сейчас воспроизводится: Aurora Visual Track",
+            },
+        }
+        absent = {
+            "available": True,
+            "controls": None,
+            "island": {
+                "visible": False,
+                "title": "",
+                "accessibleName": "Нет активного воспроизведения",
+            },
+        }
+        with patch.object(
+            visual_agent, "_media_popup_state", side_effect=[paused, absent],
+        ), patch.object(
+            visual_agent.time, "monotonic", side_effect=[0, 0, 0],
+        ), patch.object(visual_agent.time, "sleep"):
+            result = visual_agent._wait_media_gone()
+
+        self.assertTrue(result["ready"])
+        self.assertFalse(result["visible"])
+        self.assertEqual(result["island"].get("title"), "")
+
     def test_media_control_wait_requires_every_enabled_action(self):
         expected = {
             "canControl": True,

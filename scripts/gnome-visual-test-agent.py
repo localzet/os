@@ -814,14 +814,39 @@ def _stop_test_media() -> dict:
 
 
 def _wait_for_media_fragment(fragment: str, *, present: bool = True) -> dict:
+    """Check Shell's rendered media island state through the isolated test bus."""
     deadline = time.monotonic() + 10
+    last_state = None
     while time.monotonic() < deadline:
-        found = _showing_name_fragment(fragment)
-        if found is present:
-            return {"fragment": fragment, "visible": found, "ready": True}
+        last_state = _media_popup_state()
+        island = last_state.get("island")
+        controls = last_state.get("controls")
+        if present:
+            found = (
+                isinstance(island, dict)
+                and island.get("visible") is True
+                and island.get("title") == fragment
+                and island.get("accessibleName") == f"Сейчас воспроизводится: {fragment}"
+                and isinstance(controls, dict)
+                and controls.get("identity") == "Localzet Test Player"
+                and controls.get("playbackStatus") == "Playing"
+            )
+        else:
+            found = (
+                isinstance(island, dict)
+                and island.get("visible") is False
+                and controls is None
+            )
+        if found:
+            return {
+                "fragment": fragment,
+                "visible": present,
+                "island": island,
+                "ready": True,
+            }
         time.sleep(0.25)
     raise TimeoutError(
-        f"media accessibility fragment visibility did not settle: {fragment}"
+        f"media island state did not settle for {fragment}: {last_state}"
     )
 
 

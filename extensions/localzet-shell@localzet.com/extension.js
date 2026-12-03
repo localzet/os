@@ -89,8 +89,10 @@ function popupState(popup, launcherMenu, mediaCapsule) {
         width,
         height,
     };
-    if (popup === 'media')
+    if (popup === 'media') {
         state.controls = mediaCapsule?.controlState() ?? null;
+        state.island = mediaCapsule?.islandState() ?? null;
+    }
     return state;
 }
 
