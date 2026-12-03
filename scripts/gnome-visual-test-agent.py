@@ -977,7 +977,18 @@ def _wait_popup(popup: str) -> dict:
         if len(visible) == len(control_groups):
             return {"popup": popup, "visible_controls": visible, "ready": True}
         time.sleep(0.25)
-    raise TimeoutError(f"GNOME {popup} popup is not accessible")
+    last_visible = []
+    for node in _accessible_nodes():
+        if _is_showing(node):
+            name = _node_name(node).strip()
+            if name and name not in last_visible:
+                last_visible.append(name)
+            if len(last_visible) >= 30:
+                break
+    raise TimeoutError(
+        f"GNOME {popup} popup is not accessible; visible accessible names: "
+        f"{last_visible}"
+    )
 
 
 def _open_popup(popup: str) -> dict:
@@ -1043,7 +1054,7 @@ def _shell_popup_state(popup: str) -> dict:
 def _send_notification() -> None:
     result = subprocess.run(
         [
-            "notify-send", "--app-name=Localzet", "--expire-time=10000",
+            "notify-send", "--app-name=Localzet", "--expire-time=60000",
             "Localzet Aurora notification", "Aurora visual capture",
         ],
         capture_output=True,

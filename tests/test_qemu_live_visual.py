@@ -130,6 +130,29 @@ class QemuLiveVisualTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "No bus owner"):
                 visual_agent._send_notification()
 
+    def test_notification_stays_visible_longer_than_popup_readiness_window(self):
+        completed = subprocess.CompletedProcess(
+            args=["notify-send"], returncode=0, stdout="", stderr=""
+        )
+        with patch.object(visual_agent.subprocess, "run", return_value=completed) as run:
+            visual_agent._send_notification()
+
+        self.assertIn("--expire-time=60000", run.call_args.args[0])
+
+    def test_popup_timeout_reports_visible_accessible_names(self):
+        class Node:
+            name = "Settings window"
+
+        with patch.object(visual_agent, "_accessible_nodes", return_value=[Node()]), \
+                patch.object(visual_agent, "_is_showing", return_value=True), \
+                patch.object(visual_agent, "_showing_name_fragment", return_value=False), \
+                patch.object(visual_agent.time, "monotonic", side_effect=[0, 0, 20]), \
+                patch.object(visual_agent.time, "sleep"):
+            with self.assertRaisesRegex(
+                TimeoutError, "visible accessible names: \\[.*Settings window.*\\]"
+            ):
+                visual_agent._wait_popup("notification")
+
     def test_test_media_wait_uses_exact_shell_island_state_not_atspi(self):
         popup_states = [
             {
@@ -522,7 +545,8 @@ class QemuLiveVisualTests(unittest.TestCase):
         self.assertGreater(result["changed_pixel_ratio"], 0.05)
 
     def test_guest_wait_notification_requires_visible_header_and_body(self):
-        with patch.object(visual_agent, "_showing_name_fragment", return_value=True):
+        with patch.object(visual_agent, "_accessible_nodes", return_value=[]), \
+                patch.object(visual_agent, "_showing_name_fragment", return_value=True):
             ready = visual_agent._wait_popup("notification")
 
         self.assertEqual(
