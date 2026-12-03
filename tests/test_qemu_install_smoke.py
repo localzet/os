@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -59,6 +60,40 @@ class QemuInstallFirmwareTests(unittest.TestCase):
     def test_bios_rejects_uefi_firmware_images(self):
         with self.assertRaisesRegex(ValueError, "must not attach"):
             smoke.firmware_args("bios", Path("/code.fd"), None)
+
+
+    def test_reapplies_kvm_acl_immediately_before_each_qemu_start(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = SimpleNamespace(
+                logs=root, accel="kvm", firmware="bios", ovmf_code=None,
+                ovmf_vars=None, iso=root / "live.iso", kvm_acl_user="runner",
+            )
+            events = []
+
+            class FinishedProcess:
+                @staticmethod
+                def poll():
+                    return 1
+
+            def acl(user):
+                events.append(("acl", user))
+
+            def spawn(*_args, **_kwargs):
+                events.append(("spawn",))
+                return FinishedProcess()
+
+            for label in ("installation", "installed-boot"):
+                with patch.object(smoke, "ensure_kvm_access_for_user", side_effect=acl), \
+                        patch.object(smoke.subprocess, "Popen", side_effect=spawn):
+                    with self.assertRaisesRegex(RuntimeError, "missing MARK"):
+                        smoke.boot(args, root, root / "target.raw", None,
+                                   "MARK", label, 0)
+
+            self.assertEqual(events, [
+                ("acl", "runner"), ("spawn",),
+                ("acl", "runner"), ("spawn",),
+            ])
 
 
 if __name__ == "__main__":

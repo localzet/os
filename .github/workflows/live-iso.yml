@@ -50,14 +50,12 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y mmdebstrap ubuntu-keyring squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf python3-pil python3-numpy tesseract-ocr
+          sudo apt-get install -y acl mmdebstrap ubuntu-keyring squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf python3-pil python3-numpy tesseract-ocr
           df -h
-          if test -c /dev/kvm && command -v setfacl >/dev/null; then
-            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-          fi
-          qemu_accel=tcg
-          if test -r /dev/kvm && test -w /dev/kvm; then qemu_accel=kvm; fi
-          echo "LOCALZET_QEMU_ACCEL=$qemu_accel" >> "$GITHUB_ENV"
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          echo "LOCALZET_QEMU_ACCEL=kvm" >> "$GITHUB_ENV"
           ls -l /dev/kvm || true
       - name: Build experimental image
         id: build
@@ -68,20 +66,15 @@ jobs:
           sudo bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/localzet-root" "$PWD/dist/localzet-dev.iso" 2>&1 | tee dist/iso-assemble.log
           (cd dist && sha256sum -c localzet-dev.iso.sha256)
       - name: BIOS smoke
-        run: python3 scripts/qemu-iso-smoke.py dist/localzet-dev.iso --firmware bios --accel "$LOCALZET_QEMU_ACCEL" --timeout 480 --marker LOCALZET_LIVE_READY --log dist/bios.log
+        run: |
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          python3 scripts/qemu-iso-smoke.py dist/localzet-dev.iso --firmware bios --accel "$LOCALZET_QEMU_ACCEL" --timeout 480 --marker LOCALZET_LIVE_READY --log dist/bios.log
       - name: Capture real GNOME 50 Wayland scenes
         run: |
-          visual_accel=tcg
-          if test -c /dev/kvm; then
-            if command -v setfacl >/dev/null; then
-              sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-            fi
-            if test -r /dev/kvm && test -w /dev/kvm; then
-              visual_accel=kvm
-            fi
-          fi
-          echo "Visual QEMU acceleration: $visual_accel"
-          python3 scripts/qemu-live-visual.py dist/localzet-dev.iso --out dist/gnome-visual --timeout 480 --accel "$visual_accel"
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          python3 scripts/qemu-live-visual.py dist/localzet-dev.iso --out dist/gnome-visual --timeout 480 --accel "$LOCALZET_QEMU_ACCEL"
       - name: Publish BIOS diagnostic log
         if: always()
         run: |
@@ -90,6 +83,8 @@ jobs:
         if: always() && steps.build.outcome == 'success'
         run: |
           test -f dist/localzet-dev.iso
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
           python3 scripts/qemu-iso-smoke.py dist/localzet-dev.iso --firmware uefi --accel "$LOCALZET_QEMU_ACCEL" --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd --timeout 480 --marker LOCALZET_LIVE_READY --log dist/uefi.log
       - name: Publish UEFI diagnostic log
         if: always()

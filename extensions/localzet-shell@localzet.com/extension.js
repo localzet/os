@@ -169,6 +169,8 @@ function glassWindowState(
     const effect = glass?.blurActor.get_effect('localzet-window-blur');
     const wmClass = String(actor.meta_window.get_wm_class() || '').toLowerCase();
     const gtkTheme = interfaceSettings.get_string('gtk-theme');
+    const [windowX, windowY] = actor.get_transformed_position();
+    const [windowWidth, windowHeight] = actor.get_transformed_size();
     return JSON.stringify({
         app,
         ready: true,
@@ -184,6 +186,13 @@ function glassWindowState(
         waiting_for_first_frame: windowGlassFirstFrames.has(actor),
         attached: !!glass,
         window_opacity: actor.opacity,
+        window_bounds: {
+            x: windowX,
+            y: windowY,
+            width: windowWidth,
+            height: windowHeight,
+        },
+        stage_size: [global.stage.width, global.stage.height],
         surface_texture_type: texture?.constructor?.$gtype?.name ?? null,
         surface_actor_type: surface?.constructor?.$gtype?.name ?? null,
         window_actor_child_types: actor.get_children().map(

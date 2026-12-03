@@ -38,10 +38,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y mmdebstrap ubuntu-keyring squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf acl
-          if test -c /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
-          qemu_accel=tcg
-          if test -r /dev/kvm && test -w /dev/kvm; then qemu_accel=kvm; fi
-          echo "LOCALZET_QEMU_ACCEL=$qemu_accel" >> "$GITHUB_ENV"
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          echo "LOCALZET_QEMU_ACCEL=kvm" >> "$GITHUB_ENV"
       - name: Build private test ISO
         run: |
           mkdir -p dist
@@ -52,6 +52,7 @@ jobs:
           python3 scripts/qemu-install-smoke.py dist/install-test-only.iso \
             --firmware uefi \
             --accel "$LOCALZET_QEMU_ACCEL" \
+            --kvm-acl-user "$(id -un)" \
             --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd \
             --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd \
             --logs dist/install-logs-uefi
@@ -60,6 +61,7 @@ jobs:
           python3 scripts/qemu-install-smoke.py dist/install-test-only.iso \
             --firmware bios \
             --accel "$LOCALZET_QEMU_ACCEL" \
+            --kvm-acl-user "$(id -un)" \
             --logs dist/install-logs-bios
       - name: Upload diagnostic logs (never test ISO or disks)
         if: always()

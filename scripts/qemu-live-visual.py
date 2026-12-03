@@ -47,13 +47,14 @@ SETTINGS_SURFACE_RGB = {
     theme: tuple(int(color[index:index + 2], 16) for index in (1, 3, 5))
     for theme, color in TERMINAL_PALETTE_BACKGROUNDS.items()
 }
-GTK_GLASS_SAMPLE_REGION = (1360, 400, 1390, 430)
+GTK_GLASS_SAMPLE_SIZE = 20
+GTK_GLASS_RIGHT_INSET = 34
 GTK_VIEW_RGB = {
     "blue": (16, 35, 61),
     "purple": (47, 26, 62),
     "black": (19, 19, 24),
 }
-GTK_VIEW_ALPHA = 0.98
+GTK_VIEW_ALPHA = 0.90
 
 
 def parse_resolution(value: str) -> tuple[int, int]:
@@ -443,7 +444,50 @@ def verify_terminal_palette(path: Path, theme: str) -> dict:
     return verify_terminal_palette_sample(theme, color, count, total, path)
 
 
-def verify_gtk_glass_sample(theme: str, channel_stddev: tuple[float, float, float]) -> dict:
+def gtk_glass_sample_region(
+    window_bounds: dict, image_size: tuple[int, int] = (WIDTH, HEIGHT),
+    stage_size: tuple[float, float] | None = None,
+) -> tuple[int, int, int, int]:
+    """Select a blank sample patch inside the window's right content margin."""
+    import math
+
+    try:
+        x, y = float(window_bounds["x"]), float(window_bounds["y"])
+        width, height = float(window_bounds["width"]), float(window_bounds["height"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise RuntimeError(f"Nautilus window bounds are missing or invalid: {window_bounds}") from error
+    if not all(math.isfinite(value) for value in (x, y, width, height)) or width < 160 or height < 160:
+        raise RuntimeError(f"Nautilus window bounds are invalid: {window_bounds}")
+
+    try:
+        stage_width, stage_height = map(float, stage_size or image_size)
+    except (TypeError, ValueError) as error:
+        raise RuntimeError(f"GNOME stage size is invalid: {stage_size}") from error
+    if (not math.isfinite(stage_width) or not math.isfinite(stage_height)
+            or stage_width <= 0 or stage_height <= 0):
+        raise RuntimeError(f"GNOME stage size is invalid: {stage_size}")
+    scale_x = image_size[0] / stage_width
+    scale_y = image_size[1] / stage_height
+    x, width = x * scale_x, width * scale_x
+    y, height = y * scale_y, height * scale_y
+
+    x2 = math.floor(x + width - GTK_GLASS_RIGHT_INSET)
+    x1 = x2 - GTK_GLASS_SAMPLE_SIZE
+    y1 = math.floor(y + height * 0.30)
+    y2 = y1 + GTK_GLASS_SAMPLE_SIZE
+    image_width, image_height = image_size
+    if x1 < 0 or y1 < 0 or x2 > image_width or y2 > image_height:
+        raise RuntimeError(
+            f"Nautilus glass sample is outside the framebuffer: "
+            f"{(x1, y1, x2, y2)} in {image_size} from {window_bounds}"
+        )
+    return x1, y1, x2, y2
+
+
+def verify_gtk_glass_sample(
+    theme: str, channel_stddev: tuple[float, float, float],
+    sample_region: tuple[int, int, int, int],
+) -> dict:
     if theme not in TERMINAL_PALETTE_BACKGROUNDS:
         raise RuntimeError(f"Unknown Aurora theme for GTK glass check: {theme}")
     spread = max(channel_stddev)
@@ -455,15 +499,24 @@ def verify_gtk_glass_sample(theme: str, channel_stddev: tuple[float, float, floa
     return {
         "surface": "Nautilus",
         "theme": theme,
-        "sample_region": list(GTK_GLASS_SAMPLE_REGION),
+        "sample_region": list(sample_region),
         "wallpaper_detail_stddev": [round(value, 2) for value in channel_stddev],
     }
 
 
-def verify_gtk_theme_sample(theme: str, sampled_rgb: tuple[int, int, int]) -> dict:
+def verify_gtk_theme_sample(
+    theme: str, sampled_rgb: tuple[int, int, int],
+    backdrop_rgb: tuple[float, float, float] | None = None,
+) -> dict:
     if theme not in GTK_VIEW_RGB:
         raise RuntimeError(f"Unknown Aurora theme for GTK theme check: {theme}")
-    expected_rgb = GTK_VIEW_RGB[theme]
+    expected_view = GTK_VIEW_RGB[theme]
+    expected_rgb = expected_view
+    if backdrop_rgb is not None:
+        expected_rgb = tuple(
+            int(round(view * GTK_VIEW_ALPHA + background * (1 - GTK_VIEW_ALPHA)))
+            for view, background in zip(expected_view, backdrop_rgb)
+        )
     error = max(abs(actual - expected) for actual, expected in zip(sampled_rgb, expected_rgb))
     if error > 8:
         raise RuntimeError(
@@ -471,7 +524,8 @@ def verify_gtk_theme_sample(theme: str, sampled_rgb: tuple[int, int, int]) -> di
             f"expected around {expected_rgb}, got {sampled_rgb} (maximum error 8)"
         )
     return {
-        "expected_view_rgb": list(expected_rgb),
+        "expected_view_rgb": list(expected_view),
+        "expected_composite_rgb": list(expected_rgb),
         "sampled_view_rgb": list(sampled_rgb),
         "theme_pixel_error": error,
     }
@@ -480,13 +534,15 @@ def verify_gtk_theme_sample(theme: str, sampled_rgb: tuple[int, int, int]) -> di
 def verify_glass_window_state(state: dict, theme: str) -> dict:
     surface = state.get("surface")
     blur = state.get("blur")
+    bounds = state.get("window_bounds")
+    stage_size = state.get("stage_size")
     if (not state.get("ready") or not state.get("attached")
             or not surface or not blur or not blur.get("visible")
             or not blur.get("mapped")
             or blur.get("mode") is None or blur.get("background_mode") is None
             or blur.get("mode") != blur.get("background_mode")
             or blur.get("radius") != GLASS_BLUR_RADIUS
-            or surface.get("original_opacity") is None):
+            or surface.get("original_opacity") is None or not bounds or not stage_size):
         raise RuntimeError(f"GNOME did not attach the expected GTK glass actors: {state}")
     expected_gtk_theme = f"Localzet-Aurora-{theme.title()}"
     if state.get("gtk_theme") != expected_gtk_theme:
@@ -496,6 +552,8 @@ def verify_glass_window_state(state: dict, theme: str) -> dict:
         raise RuntimeError(f"Nautilus surface opacity was not applied: {state}")
     return {
         "gtk_theme": state["gtk_theme"],
+        "window_bounds": bounds,
+        "stage_size": stage_size,
         "surface_opacity": surface["opacity"],
         "surface_original_opacity": surface["original_opacity"],
         "blur_mode": blur["mode"],
@@ -560,42 +618,58 @@ def verify_blur_model_margin(blur_error: float, sharp_error: float) -> dict:
     }
 
 
-def verify_gtk_glass_surface(path: Path, theme: str, backdrop_path: Path) -> dict:
+def verify_gtk_glass_surface(
+    path: Path, theme: str, backdrop_path: Path, glass_state: dict,
+) -> dict:
     from PIL import Image, ImageFilter, ImageStat
     import numpy as np
 
     with Image.open(path) as image:
         if image.size != (WIDTH, HEIGHT):
             raise RuntimeError(f"Unexpected Nautilus framebuffer size: {image.size}")
-        region = image.convert("RGB").crop(GTK_GLASS_SAMPLE_REGION)
+        sample_region = gtk_glass_sample_region(
+            glass_state.get("window_bounds", {}), image.size,
+            glass_state.get("stage_size"),
+        )
+        region = image.convert("RGB").crop(sample_region)
         actual = np.asarray(region, dtype=np.float64)
         channel_stddev = tuple(ImageStat.Stat(region).stddev)
-    result = verify_gtk_glass_sample(theme, channel_stddev)
+    result = verify_gtk_glass_sample(theme, channel_stddev, sample_region)
     sampled_rgb = tuple(
         int(value) for value in np.rint(np.median(actual, axis=(0, 1)))
     )
-    result.update(verify_gtk_theme_sample(theme, sampled_rgb))
     with Image.open(backdrop_path) as backdrop:
         if backdrop.size != (WIDTH, HEIGHT):
             raise RuntimeError("Nautilus and desktop framebuffer sizes do not match")
+        stage_width, stage_height = map(float, glass_state["stage_size"])
+        blur_radius = GLASS_BLUR_RADIUS * max(
+            backdrop.width / stage_width, backdrop.height / stage_height,
+        )
         raw = np.asarray(
-            backdrop.convert("RGB").crop(GTK_GLASS_SAMPLE_REGION),
+            backdrop.convert("RGB").crop(sample_region),
             dtype=np.float64,
         )
         blurred = np.asarray(
             backdrop.convert("RGB").filter(
-                ImageFilter.GaussianBlur(radius=GLASS_BLUR_RADIUS),
-            ).crop(GTK_GLASS_SAMPLE_REGION),
+                ImageFilter.GaussianBlur(radius=blur_radius),
+            ).crop(sample_region),
             dtype=np.float64,
         )
     view = np.asarray(GTK_VIEW_RGB[theme], dtype=np.float64)
     effective_alpha = GTK_VIEW_ALPHA * GTK_SURFACE_ALPHA
     expected_blur = view * effective_alpha + blurred * (1 - effective_alpha)
     expected_raw = view * effective_alpha + raw * (1 - effective_alpha)
+    expected_view_background = tuple(
+        float(value) for value in np.median(blurred, axis=(0, 1))
+    )
+    result.update(verify_gtk_theme_sample(
+        theme, sampled_rgb, expected_view_background,
+    ))
     result.update(verify_blur_model_margin(
         backdrop_pattern_rmse(actual, expected_blur),
         backdrop_pattern_rmse(actual, expected_raw),
     ))
+    result["blur_radius_px"] = round(blur_radius, 2)
     result["blur_composite_rmse"] = round(
         float(np.sqrt(np.mean((actual - expected_blur) ** 2))), 2,
     )
@@ -773,6 +847,7 @@ def capture_shell_scenes(
     record["gtk_glass_render"] = verify_gtk_glass_surface(
         output / f"{theme}-nautilus.png", theme,
         output / f"{theme}-desktop.png",
+        glass_state,
     )
     agent.call("close_app", {"app": "files"})
     agent.call("desktop_ready")
@@ -863,9 +938,15 @@ def capture_display_scale_scenes(
 
         ready = agent.call("open_app", {"app": "files"})
         record = capture(qmp, output, f"{prefix}-nautilus", "blue", records, ready)
+        glass_state, glass_render_state = wait_for_glass_window_state(
+            agent, "files", "blue",
+        )
+        record["glass_state"] = glass_state
+        record["glass_render_state"] = glass_render_state
         record["gtk_glass_render"] = verify_gtk_glass_surface(
             output / f"{prefix}-nautilus.png", "blue",
             output / f"{prefix}-desktop.png",
+            glass_state,
         )
         agent.call("close_app", {"app": "files"})
         agent.call("desktop_ready")
@@ -1067,6 +1148,7 @@ def main() -> int:
             record["gtk_glass_render"] = verify_gtk_glass_surface(
                 args.out / "first-login-nautilus.png", "blue",
                 args.out / "first-login-defaults.png",
+                glass_state,
             )
             agent.call("close_app", {"app": "files"})
             agent.call("desktop_ready")

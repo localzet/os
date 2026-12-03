@@ -2,16 +2,16 @@
 
 @define-color accent_bg_color #bb84e8;
 @define-color accent_fg_color #1a1120;
-/* Near-opaque GTK surfaces let Shell blur show through without sharp text bleed. */
+/* Matte GTK surfaces let Shell blur read while keeping content legible. */
 @define-color window_bg_color rgba(32, 17, 46, 0.94);
 @define-color window_fg_color #f8f0ff;
-@define-color view_bg_color rgba(47, 26, 62, 0.98);
+@define-color view_bg_color rgba(47, 26, 62, 0.90);
 @define-color view_fg_color #f8f0ff;
-@define-color headerbar_bg_color rgba(47, 26, 62, 0.96);
+@define-color headerbar_bg_color rgba(47, 26, 62, 0.92);
 @define-color headerbar_fg_color #f8f0ff;
-@define-color sidebar_bg_color rgba(47, 26, 62, 0.98);
-@define-color card_bg_color rgba(47, 26, 62, 0.98);
-@define-color popover_bg_color rgba(47, 26, 62, 0.98);
+@define-color sidebar_bg_color rgba(47, 26, 62, 0.90);
+@define-color card_bg_color rgba(47, 26, 62, 0.90);
+@define-color popover_bg_color rgba(47, 26, 62, 0.90);
 @define-color popover_fg_color #f8f0ff;
 
 window {
@@ -53,7 +53,7 @@ window .sidebar {
 window popover,
 window popover contents,
 window menu {
-    background-color: rgba(47, 26, 62, 0.98);
+    background-color: rgba(47, 26, 62, 0.90);
     border: 1px solid rgba(195, 145, 223, 0.38);
     border-radius: 12px;
 }

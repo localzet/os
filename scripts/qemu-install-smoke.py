@@ -10,7 +10,9 @@ import shutil
 import subprocess
 import tempfile
 import time
-from qemu_accel import choose_acceleration
+from qemu_accel import (
+    choose_acceleration, ensure_kvm_access_for_user, validate_kvm_acl_user,
+)
 from qemu_serial import has_serial_marker, normalized_serial_lines
 
 SIZE = 32 * 1024**3
@@ -65,6 +67,8 @@ def boot(args, scratch: Path, target: Path, sentinel: Path | None,
         cmd += ["-boot", "order=c"]
     print(f"Starting {label}: {accel}/{cpu}", flush=True)
     with errors.open("wb") as stream:
+        if accel == "kvm" and args.kvm_acl_user:
+            ensure_kvm_access_for_user(args.kvm_acl_user)
         proc = subprocess.Popen(cmd, stdout=stream, stderr=stream)
         found = False
         try:
@@ -102,10 +106,19 @@ def main() -> int:
     p.add_argument("iso", type=Path)
     p.add_argument("--firmware", choices=("uefi", "bios"), default="uefi")
     p.add_argument("--accel", choices=("auto", "kvm", "tcg"), default="auto")
+    p.add_argument(
+        "--kvm-acl-user",
+        help="reapply /dev/kvm access for this user before each KVM boot (CI only)",
+    )
     p.add_argument("--ovmf-code", type=Path)
     p.add_argument("--ovmf-vars", type=Path)
     p.add_argument("--logs", type=Path, required=True)
     args = p.parse_args()
+    if args.kvm_acl_user is not None:
+        try:
+            args.kvm_acl_user = validate_kvm_acl_user(args.kvm_acl_user)
+        except ValueError as error:
+            p.error(str(error))
     for attr in ("iso",):
         path = getattr(args, attr).resolve(strict=True)
         if not path.is_file():
