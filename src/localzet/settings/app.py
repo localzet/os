@@ -79,9 +79,14 @@ def _settings_stylesheet_path(
 def _window_size(width: int, height: int, scale: int = 1) -> tuple[int, int]:
     logical_width = max(1, width // max(scale, 1))
     logical_height = max(1, height // max(scale, 1))
+    dock_clearance = 96
+    top_panel_height = 32
     return (
         min(930, max(640, logical_width - 80)),
-        min(960, max(560, logical_height - 100)),
+        min(
+            960,
+            max(1, logical_height - top_panel_height - 2 * dock_clearance),
+        ),
     )
 
 
@@ -788,7 +793,7 @@ def main() -> int:
                     geometry.width, geometry.height, monitor.get_scale_factor(),
                 )
             else:
-                size = (930, 960)
+                size = (930, 800)
             self.window.set_default_size(*size)
             self.window.add_css_class("localzet-settings")
             self._refresh_shell_glass_fallback()

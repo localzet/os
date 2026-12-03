@@ -28,7 +28,7 @@ GLASS_BLUR_MIN_MARGIN = 1.0
 GLASS_BLUR_MIN_IMPROVEMENT = 0.10
 TERMINAL_MIN_DOMINANT_RATIO = 0.20
 TERMINAL_MAX_COLOR_ERROR = 8
-GLASS_SAMPLE_MAX_ERROR = 8
+SETTINGS_SAMPLE_MAX_ERROR = 5
 SUPPORTED_RESOLUTIONS = {
     (1536, 1024),
     (1920, 1080),
@@ -44,8 +44,9 @@ TERMINAL_PALETTE_BACKGROUNDS = {
     "black": "#0c0c0f",
 }
 SETTINGS_SURFACE_RGB = {
-    theme: tuple(int(color[index:index + 2], 16) for index in (1, 3, 5))
-    for theme, color in TERMINAL_PALETTE_BACKGROUNDS.items()
+    "blue": (9, 22, 42),
+    "purple": (32, 17, 46),
+    "black": (12, 12, 15),
 }
 GTK_GLASS_SAMPLE_SIZE = 20
 GTK_GLASS_HORIZONTAL_FRACTION = 0.80
@@ -700,15 +701,16 @@ def verify_settings_surface_sample(
     surface_rgb = SETTINGS_SURFACE_RGB[theme]
     expected_rgb = surface_rgb
     if backdrop_rgb is not None:
+        effective_alpha = SETTINGS_WINDOW_ALPHA * GTK_SURFACE_ALPHA
         expected_rgb = tuple(
-            round(surface * SETTINGS_WINDOW_ALPHA + backdrop * (1 - SETTINGS_WINDOW_ALPHA))
+            round(surface * effective_alpha + backdrop * (1 - effective_alpha))
             for surface, backdrop in zip(surface_rgb, backdrop_rgb)
         )
     difference = max(
         abs(actual - expected)
         for actual, expected in zip(sampled_rgb, expected_rgb)
     )
-    maximum_difference = GLASS_SAMPLE_MAX_ERROR if backdrop_rgb is not None else 2
+    maximum_difference = SETTINGS_SAMPLE_MAX_ERROR if backdrop_rgb is not None else 2
     if difference > maximum_difference:
         actual = "#" + "".join(f"{channel:02x}" for channel in sampled_rgb)
         expected = "#" + "".join(f"{channel:02x}" for channel in expected_rgb)
@@ -720,7 +722,7 @@ def verify_settings_surface_sample(
     return {
         "surface": "Localzet Settings",
         "theme": theme,
-        "expected_color": TERMINAL_PALETTE_BACKGROUNDS[theme],
+        "expected_color": "#" + "".join(f"{channel:02x}" for channel in surface_rgb),
         "expected_composite_rgb": list(expected_rgb),
         "sampled_rgb": list(sampled_rgb),
         "maximum_channel_error": difference,

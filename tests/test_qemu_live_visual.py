@@ -779,7 +779,7 @@ class QemuLiveVisualTests(unittest.TestCase):
 
     def test_settings_framebuffer_matches_each_aurora_surface_color(self):
         expected = {
-            "blue": (10, 17, 32),
+            "blue": (9, 22, 42),
             "purple": (32, 17, 46),
             "black": (12, 12, 15),
         }
@@ -793,13 +793,22 @@ class QemuLiveVisualTests(unittest.TestCase):
 
     def test_settings_glass_sample_blends_selected_theme_with_blurred_desktop(self):
         result = visual_script.verify_settings_surface_sample(
-            "blue", (14, 22, 37), backdrop_rgb=(80, 100, 120),
+            "blue", (20, 34, 54), backdrop_rgb=(80, 100, 120),
         )
-        self.assertEqual(result["expected_composite_rgb"], [14, 22, 37])
+        self.assertEqual(result["expected_color"], "#09162a")
+        self.assertEqual(result["expected_composite_rgb"], [20, 34, 54])
         self.assertEqual(result["maximum_channel_error"], 0)
         self.assertEqual(result["background_blur_radius"], 14)
 
-        with self.assertRaisesRegex(RuntimeError, "maximum channel error 8"):
+    def test_settings_glass_gate_models_css_window_and_native_shell_opacity(self):
+        result = visual_script.verify_settings_surface_sample(
+            "blue", (11, 30, 55), backdrop_rgb=(26, 72, 135),
+        )
+        self.assertEqual(result["expected_color"], "#09162a")
+        self.assertEqual(result["expected_composite_rgb"], [12, 30, 56])
+        self.assertEqual(result["maximum_channel_error"], 1)
+
+        with self.assertRaisesRegex(RuntimeError, "maximum channel error 5"):
             visual_script.verify_settings_surface_sample(
                 "blue", (0, 0, 0), backdrop_rgb=(80, 100, 120),
             )

@@ -105,10 +105,21 @@ class SettingsCliTests(unittest.TestCase):
         self.assertFalse(_extension_info_is_healthy({"enabled": True, "error": "failed"}))
 
     def test_settings_window_size_respects_monitor_scale_and_small_displays(self):
-        self.assertEqual(_window_size(1920, 1080), (930, 960))
-        self.assertEqual(_window_size(2560, 1600, 2), (930, 700))
-        self.assertEqual(_window_size(1366, 768), (930, 668))
-        self.assertEqual(_window_size(800, 600), (720, 560))
+        self.assertEqual(_window_size(1920, 1080), (930, 856))
+        self.assertEqual(_window_size(2560, 1600, 2), (930, 576))
+        self.assertEqual(_window_size(1366, 768), (930, 544))
+        self.assertEqual(_window_size(800, 600), (720, 376))
+        self.assertEqual(_window_size(1536, 1024), (930, 800))
+        self.assertEqual(_window_size(1280, 720, 2), (640, 136))
+
+        for screen_height, scale in ((1024, 1), (720, 2)):
+            with self.subTest(screen_height=screen_height, scale=scale):
+                logical_height = screen_height // scale
+                height = _window_size(1536, screen_height, scale)[1]
+                top_panel = 32
+                dock_clearance = 96
+                top = top_panel + (logical_height - top_panel - height) // 2
+                self.assertLessEqual(top + height, logical_height - dock_clearance)
 
     def test_game_launch_option_uses_gamemode_only_when_installed(self):
         self.assertEqual(
