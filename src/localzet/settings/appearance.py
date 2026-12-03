@@ -21,6 +21,11 @@ import uuid
 ROOT = Path(__file__).resolve().parents[3]
 STATE_NAME = "appearance.json"
 THEMES = {"blue", "purple", "black"}
+ICON_THEMES = {
+    "blue": "Localzet",
+    "purple": "Localzet-Purple",
+    "black": "Localzet-Black",
+}
 DESKTOP_LAYOUTS = {"localzet", "windows", "macos"}
 EXTENSION_SCHEMA = "com.localzet.shell"
 DESKTOP_LAYOUT_KEY = "desktop-layout"
@@ -412,7 +417,7 @@ def _changes(theme: str) -> list[SettingValue]:
     return [
         SettingValue(INTERFACE_SCHEMA, "color-scheme", "prefer-dark"),
         SettingValue(INTERFACE_SCHEMA, "accent-color", accent),
-        SettingValue(INTERFACE_SCHEMA, "icon-theme", "Localzet"),
+        SettingValue(INTERFACE_SCHEMA, "icon-theme", ICON_THEMES[theme]),
         SettingValue(BACKGROUND_SCHEMA, "picture-uri", wallpaper),
         SettingValue(BACKGROUND_SCHEMA, "picture-uri-dark", wallpaper),
         SettingValue(EXTENSION_SCHEMA, "appearance", theme),

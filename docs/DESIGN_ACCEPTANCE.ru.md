@@ -18,8 +18,9 @@
 
 ## Реализация в текущем checkout
 
-- Live defaults задают Aurora Blue, горные Blue-обои и единый theme ID
-  `Localzet`; иконная тема наследует Yaru-blue, Yaru, Adwaita и hicolor.
+- Live defaults задают Aurora Blue и горные Blue-обои. Единая семья
+  upstream-иконок Localzet использует Yaru-blue для Blue, Yaru-purple для
+  Purple и Yaru-purple-dark для Black с Adwaita/hicolor fallback.
 - Appearance применяет палитру в пользовательской области, сохраняет
   restore point, сериализует apply/restore и имеет читаемый fallback при
   недоступном Localzet Shell.

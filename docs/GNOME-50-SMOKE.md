@@ -70,8 +70,10 @@ handle software emulation. CI selects and passes its acceleration mode.
    hashes and changed-pixel percentages are not visual quality scores.
 5. Inspect `restored-appearance.png` and `restored-desktop.png`; compare their
    GSettings values with `restored_state` in the manifest.
-6. Review `icon-resolution.json` for the installed icon theme and resolved
-   upstream application icons, and `shell-log-report.json` for Shell errors.
+6. Review `icon-resolution.json` for first-login Blue, plus
+   `icon-resolution-blue.json`, `icon-resolution-purple.json`, and
+   `icon-resolution-black.json` for per-palette folder and upstream app icon
+   resolution. Review `shell-log-report.json` for Shell errors.
 
 The latest locally reviewed set is not owner acceptance. Keep the PR visual
 gate open until the owner records a decision. The disposable VM has no network

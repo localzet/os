@@ -274,12 +274,18 @@ class AppearanceTests(unittest.TestCase):
             self.assertFalse(restore_point_available(snapshot))
             apply_appearance("purple", store=settings, snapshot=snapshot)
             self.assertTrue(restore_point_available(snapshot))
+            self.assertEqual(
+                settings.get(INTERFACE_SCHEMA, "icon-theme"), "Localzet-Purple",
+            )
             first_snapshot = json.loads(snapshot.read_text())
             self.assertEqual(settings.get(INTERFACE_SCHEMA, "accent-color"), "purple")
             apply_appearance("black", store=settings, snapshot=snapshot)
             self.assertEqual(json.loads(snapshot.read_text()), first_snapshot)
             self.assertEqual(settings.get(EXTENSION_SCHEMA, "appearance"), "black")
             self.assertEqual(settings.get(INTERFACE_SCHEMA, "accent-color"), "purple")
+            self.assertEqual(
+                settings.get(INTERFACE_SCHEMA, "icon-theme"), "Localzet-Black",
+            )
             result = restore_appearance(store=settings, snapshot=snapshot)
             self.assertFalse(restore_point_available(snapshot))
             self.assertEqual(result.restored, len(before))

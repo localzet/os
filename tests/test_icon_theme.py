@@ -64,7 +64,9 @@ class IconThemeTests(unittest.TestCase):
         self.assertIn('"--staged-theme-root"', smoke)
         self.assertIn('theme = Gtk.IconTheme.new()', smoke)
         self.assertIn('theme.set_search_path([str(theme_root.parent), "/usr/share/icons"])', smoke)
-        self.assertIn('theme.set_theme_name("Localzet")', smoke)
+        self.assertIn('theme.set_theme_name(configured_theme)', smoke)
+        self.assertIn('"Localzet-Purple": Path("/usr/share/icons/Yaru-purple")', smoke)
+        self.assertIn('"Localzet-Black": Path("/usr/share/icons/Yaru-purple-dark")', smoke)
         self.assertIn('Resolution mode: staged checkout; GNOME settings unchanged', smoke)
         for icon_name in (
             "applications-system", "applications-games",
@@ -103,6 +105,21 @@ class IconThemeTests(unittest.TestCase):
                     path.read_bytes(),
                     (ROOT / "assets/icons/aurora" / path.name).read_bytes(),
                 )
+            expected_inherits = {
+                "Localzet": "Yaru-blue,Yaru,Adwaita,hicolor",
+                "Localzet-Purple": "Yaru-purple,Yaru,Adwaita,hicolor",
+                "Localzet-Black": "Yaru-purple-dark,Yaru-dark,Yaru,Adwaita,hicolor",
+            }
+            for name, inherits in expected_inherits.items():
+                theme_root = destination if name == "Localzet" else destination.with_name(name)
+                config = ConfigParser()
+                config.read(theme_root / "index.theme", encoding="utf-8")
+                with self.subTest(theme=name):
+                    self.assertEqual(config["Icon Theme"]["Inherits"], inherits)
+                    self.assertEqual(
+                        {path.name for path in theme_root.rglob("*.svg")},
+                        {"localzet-brand.svg", "localzet-symbol.svg"},
+                    )
 
     def test_shell_brand_mark_matches_approved_asset_source(self):
         asset = ROOT / "assets/icons/aurora/localzet-symbol.svg"
@@ -161,9 +178,11 @@ class IconThemeTests(unittest.TestCase):
         self.assertNotIn('"$pkg/usr/share/icons/hicolor/scalable/apps"', builder)
         self.assertIn("yaru-theme-icon", builder)
         self.assertIn("gtk-update-icon-cache, libglib2.0-bin", builder)
-        self.assertIn('gtk-update-icon-cache --force --quiet /usr/share/icons/Localzet', builder)
+        self.assertIn('for theme in Localzet Localzet-Purple Localzet-Black; do', builder)
+        self.assertIn('"$repo/scripts/generate-icon-theme.py"', builder)
+        self.assertIn('"/usr/share/icons/$theme"', builder)
         self.assertIn('gtk-update-icon-cache --force --quiet /usr/share/icons/hicolor', builder)
-        self.assertIn("rm -f /usr/share/icons/Localzet/icon-theme.cache", builder)
+        self.assertIn('rm -f "/usr/share/icons/$theme/icon-theme.cache"', builder)
 
     def test_svg_renders_at_required_sizes_when_gdk_pixbuf_is_available(self):
         try:

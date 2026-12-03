@@ -54,8 +54,16 @@ UPSTREAM_ROLE_ICONS = {
         "x-office-document",
     ),
 }
+ICON_THEME_VARIANTS = {
+    "Localzet": Path("/usr/share/icons/Yaru-blue"),
+    "Localzet-Purple": Path("/usr/share/icons/Yaru-purple"),
+    "Localzet-Black": Path("/usr/share/icons/Yaru-purple-dark"),
+}
 UPSTREAM_THEME_ROOTS = (
     Path("/usr/share/icons/Yaru-blue"),
+    Path("/usr/share/icons/Yaru-purple"),
+    Path("/usr/share/icons/Yaru-purple-dark"),
+    Path("/usr/share/icons/Yaru-dark"),
     Path("/usr/share/icons/Yaru"),
     Path("/usr/share/icons/Adwaita"),
     Path("/usr/share/icons/hicolor"),
@@ -103,8 +111,8 @@ def main() -> int:
     if args.staged_theme_root:
         theme = Gtk.IconTheme.new()
         theme.set_search_path([str(theme_root.parent), "/usr/share/icons"])
-        theme.set_theme_name("Localzet")
-        configured_theme = theme.get_theme_name()
+        configured_theme = theme_root.name
+        theme.set_theme_name(configured_theme)
         applications = tuple(path for path in APPLICATIONS if path.is_file())
         emit("Resolution mode: staged checkout; GNOME settings unchanged")
     else:
@@ -112,7 +120,12 @@ def main() -> int:
         configured_theme = Gio.Settings.new("org.gnome.desktop.interface").get_string(
             "icon-theme"
         )
+        theme_root = Path("/usr/share/icons") / configured_theme
         applications = APPLICATIONS
+    expected_upstream = ICON_THEME_VARIANTS.get(configured_theme)
+    if expected_upstream is None or not theme_root.is_dir():
+        emit(f"LOCALZET_ICON_RESULT FAIL unsupported-theme={configured_theme}")
+        return 1
     icon_paths = sorted(theme_root.rglob("*.svg"))
     local_names = {path.stem for path in icon_paths}
     missing_local: list[str] = []
@@ -131,13 +144,13 @@ def main() -> int:
     upstream_count = 0
     for icon_name in UPSTREAM_PLACES:
         resolved = lookup(theme, icon_name)
-        from_yaru_blue = resolved is not None and resolved.is_relative_to(
-            UPSTREAM_THEME_ROOTS[0]
+        from_expected_upstream = resolved is not None and resolved.is_relative_to(
+            expected_upstream
         )
         emit(f"Upstream folder icon {icon_name}: {resolved or 'UNRESOLVED'}")
-        if not from_yaru_blue:
+        if not from_expected_upstream:
             upstream_errors.append(
-                f"folder icon did not resolve from Yaru-blue: {icon_name}"
+                f"folder icon did not resolve from {expected_upstream}: {icon_name}"
             )
         else:
             upstream_count += 1
@@ -190,7 +203,7 @@ def main() -> int:
         resolved = lookup(theme, icon_name) if icon_name else None
         emit(f"Upstream {desktop_path.stem}: {icon_name} -> {resolved or 'UNRESOLVED'}")
 
-    status = "PASS" if not missing_local and not upstream_errors and configured_theme == "Localzet" else "FAIL"
+    status = "PASS" if not missing_local and not upstream_errors else "FAIL"
     expected_role_icons = sum(map(len, UPSTREAM_ROLE_ICONS.values()))
     expected_upstream = len(UPSTREAM_PLACES) + expected_role_icons + len(applications)
     emit(

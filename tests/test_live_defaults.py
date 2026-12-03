@@ -12,6 +12,21 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 
 class LiveDefaultsTests(unittest.TestCase):
+    def test_appearance_verifier_expects_icon_theme_for_each_palette(self):
+        profiles = runpy.run_path(
+            str(ROOT / "scripts/live-appearance-verify.py"),
+            run_name="live_appearance_verify",
+        )["THEMES"]
+        self.assertEqual(
+            {name: profile["icons"] for name, profile in profiles.items()},
+            {
+                "blue": "Localzet",
+                "purple": "Localzet-Purple",
+                "black": "Localzet-Black",
+                "restore": "Adwaita",
+            },
+        )
+
     def test_iso_assembler_checks_findmnt_failures(self):
         assembler = (ROOT / "scripts/assemble-live-iso.sh").read_text(
             encoding="utf-8"

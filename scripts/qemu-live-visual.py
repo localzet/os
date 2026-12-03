@@ -44,6 +44,11 @@ TERMINAL_PALETTE_BACKGROUNDS = {
     "purple": "#20112e",
     "black": "#0c0c0f",
 }
+ICON_THEMES = {
+    "blue": "Localzet",
+    "purple": "Localzet-Purple",
+    "black": "Localzet-Black",
+}
 SETTINGS_SURFACE_RGB = {
     "blue": (9, 22, 42),
     "purple": (32, 17, 46),
@@ -1197,6 +1202,7 @@ def main() -> int:
             capture(qmp, args.out, "restore-source-desktop", "restore-source", records, ready)
 
             appearance_results = {}
+            icon_resolution_results = {}
             for theme in ("blue", "purple", "black"):
                 agent.call("open_app", {"app": "settings"})
                 appearance_page = agent.call("open_page", {"page": "appearance"})
@@ -1209,7 +1215,7 @@ def main() -> int:
                 expected_wallpaper = f"file:///usr/share/backgrounds/localzet/aurora-{theme}.webp"
                 expected_accent = "blue" if theme == "blue" else "purple"
                 if (state["appearance"] != theme
-                        or state["icon_theme"] != "Localzet"
+                        or state["icon_theme"] != ICON_THEMES[theme]
                         or state["gtk_theme"] != f"Localzet-Aurora-{theme.title()}"
                         or state["picture_uri"] != expected_wallpaper
                         or state["picture_uri_dark"] != expected_wallpaper
@@ -1219,6 +1225,20 @@ def main() -> int:
                 if state["ptyxis_palette"] not in (None, f"Aurora {theme.title()}"):
                     raise RuntimeError(f"Aurora {theme} terminal palette did not apply: {state}")
                 appearance_results[theme] = state
+                icon_report = agent.call("icon_resolution", timeout=45)
+                icon_resolution_results[theme] = icon_report
+                if (icon_report.get("theme") != ICON_THEMES[theme]
+                        or icon_report.get("appearance") != theme
+                        or any(not item.get("uses_expected_upstream")
+                               for item in icon_report.get("places", []))):
+                    raise RuntimeError(
+                        f"Aurora {theme} did not resolve its upstream icon variant: "
+                        f"{icon_report}"
+                    )
+                (args.out / f"icon-resolution-{theme}.json").write_text(
+                    json.dumps(icon_report, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
                 agent.call("close_app", {"app": "settings"})
                 backdrop_ready = agent.call("desktop_ready")
                 capture(
@@ -1297,6 +1317,7 @@ def main() -> int:
                 "active_graphical_vt": graphical_vt,
                 "guest_control_protocol": greeting,
                 "appearance_states": appearance_results,
+                "icon_resolution_by_theme": icon_resolution_results,
                 "restored_state": restored_state,
                 "desktop_theme_changed_pixel_ratios": theme_differences,
                 "records": records,

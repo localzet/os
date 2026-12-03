@@ -100,9 +100,9 @@ class AssetsTests(unittest.TestCase):
             "remove_style_class_name('localzet-quick-settings')", extension,
         )
         for theme, surface, edge in (
-            ('blue', 'rgba(9, 22, 42, 0.92)', 'rgba(143, 176, 236, 0.43)'),
-            ('purple', 'rgba(32, 17, 46, 0.92)', 'rgba(195, 145, 223, 0.44)'),
-            ('black', 'rgba(12, 12, 15, 0.92)', 'rgba(139, 135, 151, 0.36)'),
+            ('blue', 'rgba(9, 22, 42, 0.90)', 'rgba(143, 176, 236, 0.43)'),
+            ('purple', 'rgba(32, 17, 46, 0.90)', 'rgba(195, 145, 223, 0.44)'),
+            ('black', 'rgba(12, 12, 15, 0.90)', 'rgba(139, 135, 151, 0.36)'),
         ):
             selector = f'.localzet-theme-{theme} .localzet-quick-settings'
             with self.subTest(quick_settings_theme=theme):
@@ -538,12 +538,14 @@ class AssetsTests(unittest.TestCase):
         self.assertIn('Gtk.IconTheme.get_for_display(display)', check)
         self.assertIn('resolved.is_relative_to(theme_root)', check)
         self.assertIn('UPSTREAM_PLACES', check)
-        self.assertIn('"/usr/share/icons/Yaru-blue"', check)
+        self.assertIn('"Localzet-Purple": Path("/usr/share/icons/Yaru-purple")', check)
+        self.assertIn('"Localzet-Black": Path("/usr/share/icons/Yaru-purple-dark")', check)
         self.assertIn('"/usr/share/icons/Yaru"', check)
         self.assertIn('"/usr/share/icons/Adwaita"', check)
         self.assertIn('"places": places', agent)
         self.assertIn('UPSTREAM_ICON_ROOTS', agent)
-        self.assertIn('uses_yaru_blue', agent)
+        self.assertIn('uses_expected_upstream', agent)
+        self.assertIn('icon_resolution_results[theme]', (ROOT / 'scripts/qemu-live-visual.py').read_text())
         self.assertIn('LOCALZET_ICON_RESULT {status}', check)
         for app_id in (
             'org.gnome.Epiphany.desktop',

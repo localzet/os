@@ -41,8 +41,16 @@ UPSTREAM_PLACES = (
     "folder-videos",
     "user-home",
 )
+ICON_THEMES = {
+    "blue": ("Localzet", Path("/usr/share/icons/Yaru-blue")),
+    "purple": ("Localzet-Purple", Path("/usr/share/icons/Yaru-purple")),
+    "black": ("Localzet-Black", Path("/usr/share/icons/Yaru-purple-dark")),
+}
 UPSTREAM_ICON_ROOTS = (
     Path("/usr/share/icons/Yaru-blue"),
+    Path("/usr/share/icons/Yaru-purple"),
+    Path("/usr/share/icons/Yaru-purple-dark"),
+    Path("/usr/share/icons/Yaru-dark"),
     Path("/usr/share/icons/Yaru"),
     Path("/usr/share/icons/Adwaita"),
 )
@@ -721,7 +729,7 @@ def _apply_theme(theme: str) -> dict:
         "appearance": theme,
         "accent_color": "blue" if theme == "blue" else "purple",
         "color_scheme": "prefer-dark",
-        "icon_theme": "Localzet",
+        "icon_theme": ICON_THEMES[theme][0],
         "gtk_theme": f"Localzet-Aurora-{theme.title()}",
         "picture_uri": expected_wallpaper,
         "picture_uri_dark": expected_wallpaper,
@@ -1077,7 +1085,11 @@ def _icon_resolution() -> dict:
         raise RuntimeError("GTK has no graphical display")
     theme_name = Gio.Settings.new("org.gnome.desktop.interface").get_string("icon-theme")
     theme = Gtk.IconTheme.get_for_display(display)
-    icon_root = Path("/usr/share/icons/Localzet")
+    appearance = _settings("com.localzet.shell").get_string("appearance")
+    expected_icon_theme, expected_upstream_root = ICON_THEMES.get(
+        appearance, ICON_THEMES["blue"],
+    )
+    icon_root = Path("/usr/share/icons") / theme_name
     icon_files = sorted(icon_root.rglob("*.svg"))
     local = []
     missing = []
@@ -1104,14 +1116,14 @@ def _icon_resolution() -> dict:
         uses_upstream = bool(
             resolved and any(resolved.is_relative_to(root) for root in UPSTREAM_ICON_ROOTS)
         )
-        uses_yaru_blue = bool(
-            resolved and resolved.is_relative_to(UPSTREAM_ICON_ROOTS[0])
+        uses_expected_upstream = bool(
+            resolved and resolved.is_relative_to(expected_upstream_root)
         )
         places.append({
             "name": icon_name,
             "resolved": str(resolved) if resolved else None,
             "uses_upstream": uses_upstream,
-            "uses_yaru_blue": uses_yaru_blue,
+            "uses_expected_upstream": uses_expected_upstream,
         })
 
     upstream = []
@@ -1140,12 +1152,14 @@ def _icon_resolution() -> dict:
             "resolved": str(resolved) if resolved else None,
             "uses_upstream": bool(resolved and not resolved.is_relative_to(icon_root)),
         })
-    if (theme_name != "Localzet" or missing
-            or any(not item.get("uses_yaru_blue") for item in places)
+    if (theme_name != expected_icon_theme or missing
+            or any(not item.get("uses_expected_upstream") for item in places)
             or any(not item.get("uses_upstream") for item in upstream)):
         raise RuntimeError("installed GTK icon resolution failed")
     return {
         "theme": theme_name,
+        "appearance": appearance,
+        "expected_upstream": str(expected_upstream_root),
         "local_icons": len(local),
         "missing_local": missing,
         "places": places,

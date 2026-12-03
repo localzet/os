@@ -321,6 +321,10 @@ class WindowsRuntimeIntegrationTests(unittest.TestCase):
             self.assertEqual(writable, [])
             for relative in (
                 "usr/share/icons/Localzet/index.theme",
+                "usr/share/icons/Localzet-Purple/index.theme",
+                "usr/share/icons/Localzet-Black/index.theme",
+                "usr/share/icons/Localzet-Purple/scalable/apps/localzet-symbol.svg",
+                "usr/share/icons/Localzet-Black/scalable/apps/localzet-symbol.svg",
                 "usr/share/gnome-shell/extensions/localzet-shell@localzet.com/extension.js",
                 "opt/localzet-os/src/localzet/settings/appearance.py",
             ):

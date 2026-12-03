@@ -35,10 +35,11 @@
 ## Current native visual increment
 
 Localzet Settings has an Appearance page for Aurora Blue, Purple and Black,
-with a user-scoped restore snapshot. The package ships a scalable Localzet
-icon theme inheriting Yaru-blue, Yaru, Adwaita and hicolor, and the Shell extension reads the
-same appearance setting for its own dock and launcher. App indicators and
-larger Dock glyphs are included.
+with a user-scoped restore snapshot. The package generates one Localzet icon
+theme family from the approved brand marks and installed upstream artwork:
+Blue inherits Yaru-blue, Purple inherits Yaru-purple, and Black inherits
+Yaru-purple-dark. The Shell extension reads the same appearance setting for its
+dock and launcher. App indicators and larger Dock glyphs are included.
 
 The current evidence includes prior 32-frame QMP captures at 1536×1024,
 1920×1080 and 2560×1440, plus a 32-frame test-only ISO run at 1920×1080. The

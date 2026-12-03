@@ -53,6 +53,8 @@ install -m 0644 "$repo/extensions/localzet-shell@localzet.com/schemas/com.localz
 install -m 0644 "$repo/packaging/99-localzet-ptyxis.gschema.override" \
     "$pkg/usr/share/glib-2.0/schemas/"
 cp -a "$repo/theme/icons/Localzet" "$pkg/usr/share/icons/"
+python3 "$repo/scripts/generate-icon-theme.py" \
+    --theme-root "$pkg/usr/share/icons/Localzet"
 for theme in Blue Purple Black; do
     gtk_theme="Localzet-Aurora-$theme"
     install -D -m 0644 "$repo/theme/gtk/$gtk_theme/gtk-4.0/gtk.css" \
@@ -89,7 +91,9 @@ set -eu
 glib-compile-schemas --strict /usr/share/glib-2.0/schemas
 update-desktop-database -q /usr/share/applications
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-    gtk-update-icon-cache --force --quiet /usr/share/icons/Localzet || true
+    for theme in Localzet Localzet-Purple Localzet-Black; do
+        gtk-update-icon-cache --force --quiet "/usr/share/icons/$theme" || true
+    done
     gtk-update-icon-cache --force --quiet /usr/share/icons/hicolor || true
 fi
 exit 0
@@ -97,16 +101,21 @@ EOF
 cat > "$pkg/DEBIAN/postrm" <<'EOF'
 #!/bin/sh
 set -eu
-rm -f /usr/share/icons/Localzet/icon-theme.cache
+for theme in Localzet Localzet-Purple Localzet-Black; do
+    rm -f "/usr/share/icons/$theme/icon-theme.cache"
+done
 if test -d /usr/share/glib-2.0/schemas; then
     glib-compile-schemas --strict /usr/share/glib-2.0/schemas || true
 fi
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database -q /usr/share/applications || true
 fi
-if test -f /usr/share/icons/Localzet/index.theme \
-        && command -v gtk-update-icon-cache >/dev/null 2>&1; then
-    gtk-update-icon-cache --force --quiet /usr/share/icons/Localzet || true
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    for theme in Localzet Localzet-Purple Localzet-Black; do
+        if test -f "/usr/share/icons/$theme/index.theme"; then
+            gtk-update-icon-cache --force --quiet "/usr/share/icons/$theme" || true
+        fi
+    done
 fi
 if test -d /usr/share/icons/hicolor \
         && command -v gtk-update-icon-cache >/dev/null 2>&1; then
