@@ -917,6 +917,16 @@ class QemuLiveVisualTests(unittest.TestCase):
         self.assertEqual(result["backdrop_blur_pattern_margin"], 2.5)
         self.assertEqual(result["backdrop_blur_pattern_improvement_percent"], 25.0)
 
+    def test_glass_blur_gate_normalizes_margin_for_matter_surfaces(self):
+        ratio = visual_script.glass_backdrop_transmission_ratio()
+        self.assertAlmostEqual(ratio, 0.60, places=2)
+        result = visual_script.verify_blur_model_margin(0.32, 1.13, ratio)
+        self.assertEqual(result["backdrop_blur_pattern_margin"], 0.81)
+        self.assertAlmostEqual(result["backdrop_transmission_ratio"], ratio, places=3)
+
+        with self.assertRaisesRegex(RuntimeError, "clearly blurred backdrop"):
+            visual_script.verify_blur_model_margin(0.60, 1.13, ratio)
+
     def test_blur_pattern_check_ignores_uniform_color_offset(self):
         import numpy as np
 

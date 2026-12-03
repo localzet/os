@@ -22,6 +22,7 @@ WIDTH = 1536
 HEIGHT = 1024
 SETTINGS_WINDOW_ALPHA = 0.94
 GTK_SURFACE_ALPHA = 0.94
+GTK_WINDOW_ALPHA = 0.94
 GLASS_BLUR_RADIUS = 14
 GLASS_ATTACH_TIMEOUT = 5.0
 GLASS_BLUR_MIN_MARGIN = 1.0
@@ -62,6 +63,19 @@ GTK_WINDOW_RGB = {
     "black": (12, 12, 15),
 }
 GTK_VIEW_ALPHA = 0.94
+GLASS_BLUR_REFERENCE_VIEW_ALPHA = 0.90
+GLASS_BLUR_REFERENCE_SURFACE_ALPHA = 0.90
+
+
+def glass_backdrop_transmission_ratio() -> float:
+    reference = 1 - GLASS_BLUR_REFERENCE_SURFACE_ALPHA * (
+        GLASS_BLUR_REFERENCE_VIEW_ALPHA
+        + (1 - GLASS_BLUR_REFERENCE_VIEW_ALPHA) * GTK_WINDOW_ALPHA
+    )
+    current = 1 - GTK_SURFACE_ALPHA * (
+        GTK_VIEW_ALPHA + (1 - GTK_VIEW_ALPHA) * GTK_WINDOW_ALPHA
+    )
+    return current / reference
 
 
 def parse_resolution(value: str) -> tuple[int, int]:
@@ -612,9 +626,14 @@ def wait_for_glass_window_state(agent: GuestControl, app: str, theme: str) -> tu
         time.sleep(0.1)
 
 
-def verify_blur_model_margin(blur_error: float, sharp_error: float) -> dict:
+def verify_blur_model_margin(
+    blur_error: float, sharp_error: float, transmission_ratio: float = 1.0,
+) -> dict:
     margin = sharp_error - blur_error
-    minimum = max(GLASS_BLUR_MIN_MARGIN, sharp_error * GLASS_BLUR_MIN_IMPROVEMENT)
+    minimum = max(
+        GLASS_BLUR_MIN_MARGIN * transmission_ratio,
+        sharp_error * GLASS_BLUR_MIN_IMPROVEMENT,
+    )
     if margin < minimum:
         raise RuntimeError(
             "Nautilus glass did not render a clearly blurred backdrop pattern "
@@ -623,6 +642,7 @@ def verify_blur_model_margin(blur_error: float, sharp_error: float) -> dict:
         )
     return {
         "backdrop_blur_pattern_margin": round(margin, 2),
+        "backdrop_transmission_ratio": round(transmission_ratio, 3),
         "backdrop_blur_pattern_improvement_percent": round(
             100 * margin / sharp_error, 1,
         ) if sharp_error else 0,
@@ -679,6 +699,7 @@ def verify_gtk_glass_surface(
     result.update(verify_blur_model_margin(
         backdrop_pattern_rmse(actual, expected_blur),
         backdrop_pattern_rmse(actual, expected_raw),
+        glass_backdrop_transmission_ratio(),
     ))
     result["blur_radius_px"] = round(blur_radius, 2)
     result["blur_composite_rmse"] = round(
