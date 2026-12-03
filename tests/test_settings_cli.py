@@ -29,6 +29,13 @@ class SettingsCliTests(unittest.TestCase):
         app = (ROOT / "src/localzet/settings/app.py").read_text()
         self.assertIn("self._appearance_status.set_subtitle(", app)
 
+    def test_appearance_page_keeps_restore_controls_above_the_fold(self):
+        app = (ROOT / "src/localzet/settings/app.py").read_text()
+        self.assertIn("picture.set_size_request(104, 58)", app)
+        self.assertIn("Приложения слева; плоская верхняя панель", app)
+        self.assertIn("self._refresh_restore_button()", app)
+        self.assertNotIn('"Активная раскладка"', app)
+
     def test_icon_theme_fallback_uses_adwaita_only_when_navigation_icons_are_missing(self):
         class Theme:
             def __init__(self, names):

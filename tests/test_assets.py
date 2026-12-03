@@ -168,7 +168,7 @@ class AssetsTests(unittest.TestCase):
         self.assertIn("Windows-подобная панель задач", settings_app)
         self.assertIn("macOS-подобный Dock", settings_app)
         self.assertIn('title="Стиль рабочего стола"', settings_app)
-        self.assertIn("Меняются Dock и оформление верхней панели", settings_app)
+        self.assertIn("Dock и панель меняются; окна и функции GNOME сохраняются.", settings_app)
         self.assertIn("Gdk.Texture.new_from_filename(str(wallpaper))", settings_app)
         self.assertIn("Gtk.ContentFit.COVER", settings_app)
         self.assertIn("_desktop_app_info(GioUnix.DesktopAppInfo, desktop_id)", settings_app)

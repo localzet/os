@@ -316,7 +316,7 @@ def main() -> int:
             else:
                 picture.add_css_class("localzet-layout-preview-placeholder")
             picture.set_content_fit(Gtk.ContentFit.COVER)
-            picture.set_size_request(120, 68)
+            picture.set_size_request(104, 58)
             picture.set_can_shrink(True)
             picture.set_overflow(Gtk.Overflow.HIDDEN)
             picture.set_tooltip_text(f"Предпросмотр раскладки {layout}")
@@ -574,18 +574,18 @@ def main() -> int:
             layout_group = Adw.PreferencesGroup(
                 title="Стиль рабочего стола",
                 description=(
-                    "Меняются Dock и оформление верхней панели. Окна и функции GNOME сохраняются."
+                    "Dock и панель меняются; окна и функции GNOME сохраняются."
                 ),
             )
             layout_choices = (
                 ("localzet", "Localzet", "Компактный центрированный Dock и панель"),
                 (
                     "windows", "Windows-подобная панель задач",
-                    "Закреплённые и запущенные приложения слева внизу; плоская верхняя панель",
+                    "Приложения слева; плоская верхняя панель",
                 ),
                 (
                     "macos", "macOS-подобный Dock",
-                    "Увеличенный центрированный Dock и выразительная верхняя панель",
+                    "Центрированный Dock и выразительная верхняя панель",
                 ),
             )
             for key, title, detail in layout_choices:
@@ -611,15 +611,6 @@ def main() -> int:
                 row.add_suffix(button)
                 layout_group.add(row)
                 self._layout_buttons[key] = button
-            self._layout_status = self._row(
-                "Активная раскладка",
-                {
-                    "localzet": "Компактный Dock по центру; верхняя панель Localzet",
-                    "windows": "Приложения слева внизу; системные индикаторы остаются сверху",
-                    "macos": "Увеличенный Dock по центру; панель с мягкой тенью",
-                }.get(layout, "Компактный Dock по центру экрана"),
-            )
-            layout_group.add(self._layout_status)
             page.add(layout_group)
 
             recovery = Adw.PreferencesGroup(
@@ -688,15 +679,6 @@ def main() -> int:
                 button.remove_css_class("suggested-action")
                 button.remove_css_class("flat")
                 button.add_css_class("suggested-action" if active else "flat")
-            self._layout_status.set_subtitle({
-                "localzet": "Компактный Dock по центру экрана",
-                "windows": (
-                    "Закреплённые и запущенные приложения слева внизу; "
-                    "плоская верхняя системная панель сохранена"
-                ),
-                "macos": "Крупный центрированный Dock; верхняя панель с мягкой тенью",
-            }.get(selected, "Компактный Dock по центру экрана"))
-
         def _choose_layout(self, layout: str):
             try:
                 apply_layout(layout)

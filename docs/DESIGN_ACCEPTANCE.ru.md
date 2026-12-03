@@ -1,8 +1,7 @@
 # Приёмка Aurora: нативный интерфейс
 
-**Статус: открыта до runtime-проверки текущего checkout и решения владельца.**
-Палитра, сборка, unit-тесты и отдельные снимки Settings не заменяют полный
-просмотр GNOME Shell и системных приложений.
+**Статус: runtime-проверка commit `351beb8` пройдена; визуальная приёмка
+владельцем и дополнительные release gates остаются открыты.**
 
 ## Контракт дизайна
 
@@ -30,53 +29,61 @@
   Реальное качество blur подтверждается только кадрами работающей целевой
   сессии.
 - Классы панели синхронизируются с `desktop-layout` при запуске и смене
-  настройки, очищаются при отключении расширения. Их внешний вид в GNOME
-  runtime ещё не просмотрен.
+  настройки, очищаются при отключении расширения. В текущем runtime видна
+  оригинальная компактная раскладка; Windows/macOS presets показаны в Settings,
+  но отдельно в GNOME Shell пока не применялись для визуальной проверки.
 
 ## Текущее проверенное состояние
 
-- Checkout: `feat/aurora-native-appearance`, HEAD `6ba331f`, с локальными
-  незакоммиченными изменениями.
-- `make test`: 276 Python-тестов и 8 манифестов прошли.
-- GTK разрешил 2 фирменных и 25 upstream-иконок, включая папки, MIME,
-  категории, системные статусы и actions. Проверка не меняла тему хоста.
-- Текущий desktop DEB собран и извлечён. Permission-аудит: ноль
-  group/world-writable объектов; данные `0644`, каталоги `0755`, исполняемые
-  entrypoints `0755`.
-- На GNOME-хосте открывались три Settings Appearance preview. Localzet Shell
-  там не активен, поэтому снимки подтверждают палитры только внутри страницы и
-  не проверяют Dock, Shell blur, Nautilus или глобальное применение темы.
-- 2026-12-03 на GNOME 50.1 Wayland реальные кнопки Apply и Restore в Settings
-  были нажаты через AT-SPI. Blue, Purple и Black применены последовательно в
-  изолированном keyfile backend; значения GSettings, текст статуса и выбранная
-  строка проверены после каждого действия. Restore вернул весь seeded-профиль,
-  убрал точку восстановления и отключил кнопку. GSettings хоста остались
-  прежними. Новый opaque matte fallback не пропускает текст терминала в пустые
-  области окна. Кадры и SHA-256:
-  [`settings-ui-apply-restore-host.json`](../.les/aurora-media-20261202/settings-ui-apply-restore-host.json)
-  и [`контакт-лист`](../.les/aurora-media-20261202/settings-ui-apply-restore-contact.png).
-  Это подтверждает только Settings-поверхность при неактивном Localzet Shell.
-- Исторические QMP-кадры реальных GNOME 50 сцен сохранены в `dist/`, но их
-  manifests не содержат source commit и SHA-256 ISO. Они не доказывают текущий
-  diff.
-- Новые локальные QEMU-прогоны не запускаются из-за нагрузки на ноутбук.
-  Текущий ISO, BIOS/UEFI boot и полная трёхтематическая GNOME-сцена не проверены.
+- Проверенный commit: `351beb8465b5c6ce55decca2cc9b131d4bd2d2c8`, ветка
+  `feat/aurora-native-appearance`; GitHub Actions run `47081065281` проверил
+  именно этот source revision. Результаты сборки и runtime-QMP capture:
+  [`ci-351beb8`](../.les/aurora-media-20261202/current-visual/ci-351beb8/).
+- Run `47081065281` прошёл сборку Live ISO, BIOS smoke, GNOME capture и UEFI
+  smoke. Artifact `localzet-gnome-50-qemu-screens` (`15707995478`, SHA-256
+  ZIP `b3ad7ae156c8b6487b94e5ff8f1c3cbf3b1a97ec2ccd4df281063e5580a8759f`)
+  содержит 44 QMP кадра Ubuntu 26.04/GNOME 50 Wayland, VT2, 1536×1024.
+  Все PNG SHA-256 из manifest проверены; все кадры ненулевые и визуально
+  содержат рабочий стол или ожидаемое окно.
+- Кадры покрывают Desktop/Dock, Nautilus, Launcher, Quick Settings, Appearance,
+  Settings, уведомления и терминал во всех трёх темах. Manifest фиксирует
+  применение Aurora Blue/Purple/Black, соответствующие GTK/icon themes и
+  обои. AT-SPI helper нажимает кнопки применения каждой темы и Restore;
+  состояние после восстановления совпадает с seeded GNOME профилем, restore
+  point удалён. Проверки выполнены в изолированном госте.
+- GTK разрешил фирменные знаки Localzet (2/2) и все восемь проверяемых
+  системных папок из ожидаемых upstream-наборов: Yaru-blue, Yaru-purple и
+  Yaru-purple-dark. Отчёты: `icon-resolution-{blue,purple,black}.json`.
+- Реальная оценка Nautilus: 14px blur, 0.601 backdrop transmission и
+  67.3–72.1% улучшение blur-pattern по палитрам. Интерфейс остаётся читаемым;
+  GTK поверхности матовые, Wallpaper не просвечивает резкими деталями.
+- Сравнение с утверждёнными PNG подтвердило общий язык: горная сцена,
+  центрированный Dock, бренд Localzet, тёмное стекло и три палитры. Концепты —
+  обзорные product boards, поэтому их отдельные контейнерные и игровые окна не
+  являются пиксельным эталоном GNOME. Видимое отличие и дефект для исправления:
+  на Appearance первый экран показывает заголовок «Восстановление», но не его
+  действие; текущая рабочая ветка уплотняет повторяющиеся раскладочные строки.
+  Эту последнюю правку ещё должен проверить новый remote capture.
+- Локальный QEMU не запускался. Локальный `make test` после правки Appearance:
+  322 теста и 8 манифестов прошли; этот код ещё не включён в указанный CI run.
 
 ## Открытые gates
 
 | Gate | Статус |
 | --- | --- |
-| Текущие GNOME 50 кадры Blue/Purple/Black с commit и ISO provenance | NOT VERIFIED |
-| Desktop/Dock, Nautilus, Launcher, Quick Settings, Appearance, Settings и уведомления | NOT VERIFIED для текущего checkout |
-| Реальная blur-оценка, масштабирование и проверка доступности | OPEN |
-| Apply каждой темы и восстановление исходных GNOME значений в target runtime | NOT VERIFIED для текущего checkout |
-| BIOS/UEFI live и install smoke текущего ISO | NOT VERIFIED |
+| GNOME 50 кадры Blue/Purple/Black и live BIOS/UEFI для `351beb8` | PASS |
+| Desktop/Dock, Nautilus, Launcher, Quick Settings, Appearance, Settings, уведомления | PASS для `351beb8`; Appearance first-screen fix ждёт нового capture |
+| Apply каждой темы, restore point и возврат seeded GNOME state в target runtime | PASS для `351beb8` |
+| Blur в Nautilus | PASS по framebuffer-метрикам для `351beb8` |
+| 1920×1080, fractional/high-DPI, multi-monitor, keyboard-only и screen reader | OPEN |
+| BIOS/UEFI install smoke и аппаратная установка/восстановление | OPEN |
 | Физическое оборудование, обновление и восстановление установки | OPEN |
+| Применение Windows/macOS desktop presets в GNOME Shell | OPEN |
 | Визуальная приёмка владельцем; draft PR #137 | OPEN |
 
-Чтобы закрыть дизайн-gate, нужны новые кадры текущего checkout с привязкой к
-commit и SHA-256 ISO, side-by-side сравнение с утверждёнными PNG, список
-исправленных расхождений и решение владельца. Подробный runnable сценарий:
+Чтобы закрыть дизайн-gate, нужно проверить уплотнённый Appearance экран в новом
+QMP run и получить решение владельца. Следующие resolution/accessibility,
+installation и hardware gates описаны в:
 [`GNOME-50-SMOKE.md`](GNOME-50-SMOKE.md). Следующие release gates описаны в
 [`VISUAL-RELEASE-GATE.md`](VISUAL-RELEASE-GATE.md) и
 [`UEFI-INSTALL-TEST.md`](UEFI-INSTALL-TEST.md).
