@@ -7,6 +7,11 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import {
+    mediaDisplayState,
+    selectActivePlayer,
+    sourceMenuEntries,
+} from './media-player-selection.mjs';
 
 const MPRIS_PREFIX = 'org.mpris.MediaPlayer2.';
 const MPRIS_PATH = '/org/mpris/MediaPlayer2';
@@ -51,10 +56,6 @@ function playerPriority(player) {
     return 2;
 }
 
-function displayTitle(player) {
-    return player.title || player.artist || player.identity || 'Воспроизведение';
-}
-
 export class MediaCapsule {
     constructor() {
         this._destroyed = false;
@@ -62,6 +63,8 @@ export class MediaCapsule {
         this._players = new Map();
         this._pendingPlayers = new Set();
         this._activePlayer = null;
+        this._preferredPlayerName = null;
+        this._sourceMenuSignature = '';
 
         this._button = new PanelMenu.Button(0.0, 'Localzet Media', false);
         this._button.add_style_class_name('localzet-media-capsule');
@@ -155,11 +158,9 @@ export class MediaCapsule {
     }
 
     _buildMenu() {
-        this._sourceItem = new PopupMenu.PopupMenuItem('', {
-            reactive: false,
-            can_focus: false,
-        });
+        this._sourceItem = new PopupMenu.PopupSubMenuMenuItem('', false);
         this._sourceItem.add_style_class_name('localzet-media-source');
+        this._sourceItem.visible = false;
         this._button.menu.addMenuItem(this._sourceItem);
 
         this._titleItem = new PopupMenu.PopupMenuItem('', {
@@ -330,7 +331,32 @@ export class MediaCapsule {
         player.proxy.disconnect(player.changedSignal);
         player.proxy.disconnect(player.ownerSignal);
         this._players.delete(name);
+        if (this._preferredPlayerName === name)
+            this._preferredPlayerName = null;
         this._refresh();
+    }
+
+    _updateSourceMenu(candidates, active) {
+        this._sourceItem.visible = candidates.length > 1;
+        this._sourceItem.label.text = active?.displayName || 'Медиаплеер';
+
+        const signature = candidates
+            .map(player => `${player.name}\u0000${player.identity}`)
+            .join('\u0001') + `\u0002${active?.name || ''}`;
+        if (signature === this._sourceMenuSignature)
+            return;
+
+        this._sourceMenuSignature = signature;
+        this._sourceItem.menu.removeAll();
+        if (candidates.length < 2)
+            return;
+
+        for (const entry of sourceMenuEntries(candidates, active.name)) {
+            this._sourceItem.menu.addAction(entry.label, () => {
+                this._preferredPlayerName = entry.name;
+                this._refresh();
+            });
+        }
     }
 
     _refresh() {
@@ -338,7 +364,13 @@ export class MediaCapsule {
             return;
 
         const candidates = [...this._players.entries()]
-            .map(([name, player]) => ({name, ...player, ...trackDetails(player.proxy)}))
+            .map(([name, player]) => ({
+                name,
+                ...player,
+                ...trackDetails(player.proxy),
+                displayName: player.identity || name.slice(MPRIS_PREFIX.length),
+                serviceLabel: name.slice(MPRIS_PREFIX.length),
+            }))
             .filter(player => {
                 const status = cached(player.proxy, 'PlaybackStatus');
                 return status === 'Playing' || status === 'Paused';
@@ -347,8 +379,11 @@ export class MediaCapsule {
                 const priorityDelta = playerPriority(left) - playerPriority(right);
                 return priorityDelta || left.name.localeCompare(right.name);
             });
-        const active = candidates[0] || null;
+        const selection = selectActivePlayer(candidates, this._preferredPlayerName);
+        const active = selection.active;
+        this._preferredPlayerName = selection.preferredName;
         this._activePlayer = active;
+        this._updateSourceMenu(candidates, active);
         this._button.visible = Boolean(active) && !this._inOverview;
         this._place();
 
@@ -361,13 +396,14 @@ export class MediaCapsule {
         }
 
         const status = cached(active.proxy, 'PlaybackStatus');
-        const title = displayTitle(active);
+        const display = mediaDisplayState(active);
+        const title = display.title;
         this._panelLabel.text = title;
         this._button.accessible_name = `Сейчас воспроизводится: ${title}`;
-        this._sourceItem.label.text = active.identity || 'Медиаплеер';
+        this._sourceItem.label.text = display.source;
         this._titleItem.label.text = title;
-        this._artistItem.label.text = active.artist || ' ';
-        this._artistItem.visible = Boolean(active.artist && active.artist !== title);
+        this._artistItem.label.text = display.artist;
+        this._artistItem.visible = display.showArtist;
 
         const playPauseIcon = this._playPauseButton.child;
         const canControl = Boolean(cached(active.proxy, 'CanControl'));
@@ -502,6 +538,7 @@ export class MediaCapsule {
         this._players.clear();
         this._pendingPlayers.clear();
         this._activePlayer = null;
+        this._preferredPlayerName = null;
         if (this._monitorsChanged) {
             Main.layoutManager.disconnect(this._monitorsChanged);
             this._monitorsChanged = 0;

@@ -24,6 +24,7 @@ class ShellBundleTests(unittest.TestCase):
             "extension.js": "export default class Shell {}",
             "dock.js": "export class LocalzetDock {}",
             "media-capsule.js": "export class MediaCapsule {}",
+            "media-player-selection.mjs": "export function selectActivePlayer() {}",
             "stylesheet.css": ".localzet-indicator {}",
             "schemas/com.localzet.shell.gschema.xml": "<schemalist/>",
         }
@@ -62,6 +63,11 @@ class ShellBundleTests(unittest.TestCase):
 
     def test_missing_media_capsule_source(self):
         self.bundle(omit="media-capsule.js")
+        with self.assertRaisesRegex(ValueError, "missing"):
+            module.validate(self.path)
+
+    def test_missing_media_selection_source(self):
+        self.bundle(omit="media-player-selection.mjs")
         with self.assertRaisesRegex(ValueError, "missing"):
             module.validate(self.path)
 

@@ -20,6 +20,9 @@ jobs:
         run: |
           node --check extensions/localzet-shell@localzet.com/extension.js
           node --check extensions/localzet-shell@localzet.com/dock.js
+          node --check extensions/localzet-shell@localzet.com/media-capsule.js
+          node --check extensions/localzet-shell@localzet.com/media-player-selection.mjs
+          node --test tests/test_media_player_selection.mjs
       - name: Validate shell-install script syntax
         run: bash -n scripts/install-shell-dev.sh
       - name: Build and inspect desktop overlay package

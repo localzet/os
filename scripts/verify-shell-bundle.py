@@ -12,6 +12,7 @@ import zipfile
 UUID = "localzet-shell@localzet.com"
 REQUIRED = {
     "metadata.json", "extension.js", "dock.js", "media-capsule.js",
+    "media-player-selection.mjs",
     "stylesheet.css",
 }
 SCHEMA_FILES = {"schemas/com.localzet.shell.gschema.xml"}

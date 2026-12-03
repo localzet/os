@@ -564,7 +564,7 @@ class AssetsTests(unittest.TestCase):
             '    _removePlayer(', 1,
         )[0]
         self.assertIn('Gio.DBusCallFlags.NO_AUTO_START', identity_call)
-        self.assertIn("active.identity || 'Медиаплеер'", capsule)
+        self.assertIn("active?.displayName || 'Медиаплеер'", capsule)
         self.assertIn("controls.get(\"identity\") == \"Localzet Test Player\"", test_agent)
         self.assertIn('controlState()', capsule)
         self.assertIn('mediaCapsule?.controlState()', shell)
@@ -578,15 +578,36 @@ class AssetsTests(unittest.TestCase):
 
     def test_media_capsule_keeps_titleless_playback_visible_with_a_clear_fallback(self):
         capsule = (ROOT / 'extensions/localzet-shell@localzet.com/media-capsule.js').read_text()
+        selection = (ROOT / 'extensions/localzet-shell@localzet.com/media-player-selection.mjs').read_text()
         self.assertIn(
-            "return player.title || player.artist || player.identity || 'Воспроизведение';",
-            capsule,
+            "player.title || player.artist || player.displayName || 'Воспроизведение'",
+            selection,
         )
-        self.assertIn('const title = displayTitle(active);', capsule)
-        self.assertIn('this._artistItem.visible = Boolean(active.artist && active.artist !== title);', capsule)
+        self.assertIn('const display = mediaDisplayState(active);', capsule)
+        self.assertIn('const title = display.title;', capsule)
+        self.assertIn('this._artistItem.visible = display.showArtist;', capsule)
         candidates = capsule.split('.filter(player => {', 1)[1].split('\n            })', 1)[0]
         self.assertIn("status === 'Playing' || status === 'Paused'", candidates)
         self.assertNotIn('Boolean(player.title)', candidates)
+
+    def test_media_capsule_allows_selecting_between_active_players(self):
+        capsule = (ROOT / 'extensions/localzet-shell@localzet.com/media-capsule.js').read_text()
+        selection = (ROOT / 'extensions/localzet-shell@localzet.com/media-player-selection.mjs').read_text()
+        self.assertIn('new PopupMenu.PopupSubMenuMenuItem(\'\', false)', capsule)
+        self.assertIn('this._preferredPlayerName = null;', capsule)
+        self.assertIn('this._sourceItem.visible = candidates.length > 1;', capsule)
+        self.assertIn('selectActivePlayer(candidates, this._preferredPlayerName)', capsule)
+        self.assertIn('this._sourceItem.menu.addAction(entry.label, () => {', capsule)
+        self.assertIn('this._preferredPlayerName = entry.name;', capsule)
+        self.assertIn('sourceMenuEntries(candidates, active.name)', capsule)
+        self.assertIn('mediaDisplayState(active)', capsule)
+        self.assertIn("'g-properties-changed', () => this._refresh()", capsule)
+        self.assertIn('this._titleItem.label.text = title;', capsule)
+        self.assertIn('this._artistItem.visible = display.showArtist;', capsule)
+        self.assertIn('this._sourceItem.menu.removeAll();', capsule)
+        self.assertIn('export function selectActivePlayer(candidates, preferredName)', selection)
+        self.assertIn('export function sourceMenuEntries(candidates, activeName)', selection)
+        self.assertIn('export function mediaDisplayState(player)', selection)
 
     def test_media_capsule_is_a_centered_fullscreen_aware_shell_island(self):
         capsule = (ROOT / 'extensions/localzet-shell@localzet.com/media-capsule.js').read_text()
