@@ -1,3 +1,4 @@
 [Default Applications]
 application/x-localzet-windows-executable=com.localzet.WindowsRuntime.desktop;
 application/x-msi=com.localzet.WindowsRuntime.desktop;
+application/vnd.debian.binary-package=gnome-software-local-file-packagekit.desktop;

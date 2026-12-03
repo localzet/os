@@ -66,6 +66,13 @@ class LiveDefaultsTests(unittest.TestCase):
             with self.subTest(package=package):
                 self.assertIn(package, rootfs_builder)
         self.assertIn("yaru-theme-icon", rootfs_builder)
+        self.assertIn("gnome-software", rootfs_builder)
+
+        mime_defaults = (ROOT / "packaging/mimeapps.list").read_text(encoding="utf-8")
+        self.assertIn(
+            "application/vnd.debian.binary-package=gnome-software-local-file-packagekit.desktop;",
+            mime_defaults,
+        )
 
     def test_live_session_uses_localzet_shell_mode_without_ubuntu_dock(self):
         import json
