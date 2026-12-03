@@ -100,9 +100,9 @@ class AssetsTests(unittest.TestCase):
             "remove_style_class_name('localzet-quick-settings')", extension,
         )
         for theme, surface, edge in (
-            ('blue', 'rgba(9, 22, 42, 0.96)', 'rgba(143, 176, 236, 0.43)'),
-            ('purple', 'rgba(32, 17, 46, 0.96)', 'rgba(195, 145, 223, 0.44)'),
-            ('black', 'rgba(12, 12, 15, 0.96)', 'rgba(139, 135, 151, 0.36)'),
+            ('blue', 'rgba(9, 22, 42, 0.92)', 'rgba(143, 176, 236, 0.43)'),
+            ('purple', 'rgba(32, 17, 46, 0.92)', 'rgba(195, 145, 223, 0.44)'),
+            ('black', 'rgba(12, 12, 15, 0.92)', 'rgba(139, 135, 151, 0.36)'),
         ):
             selector = f'.localzet-theme-{theme} .localzet-quick-settings'
             with self.subTest(quick_settings_theme=theme):
