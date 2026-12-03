@@ -14,6 +14,7 @@ pkg="$stage/package"
 mkdir -p "$pkg/DEBIAN" "$pkg/etc/xdg" "$pkg/opt/localzet-os/src" "$pkg/opt/localzet-os/config" \
     "$pkg/usr/bin" "$pkg/usr/share/applications" "$pkg/usr/share/localzet/styles" \
     "$pkg/usr/share/backgrounds/localzet" "$pkg/usr/share/icons" \
+    "$pkg/usr/share/mime/packages" \
     "$pkg/usr/share/localzet/ptyxis-palettes" \
     "$pkg/usr/share/themes" \
     "$pkg/usr/share/glib-2.0/schemas" \
@@ -31,7 +32,7 @@ Architecture: all
 Maintainer: Localzet OS <https://github.com/localzet/os>
 Section: x11
 Priority: optional
-Depends: python3 (>= 3.11), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, power-profiles-daemon, gtk-update-icon-cache, libglib2.0-bin, desktop-file-utils, yaru-theme-icon, yaru-theme-gtk, gnome-shell (>= 50), gnome-shell (<< 51), pkexec
+Depends: python3 (>= 3.11), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, power-profiles-daemon, gtk-update-icon-cache, libglib2.0-bin, shared-mime-info, desktop-file-utils, yaru-theme-icon, yaru-theme-gtk, gnome-shell (>= 50), gnome-shell (<< 51), pkexec
 Description: Localzet Aurora desktop components
  GNOME Shell extension, settings, icon theme, module catalog and Aurora wallpapers.
 EOF
@@ -68,6 +69,8 @@ install -m 0755 "$repo/apps/localzet-windows/localzet-windows" "$pkg/usr/bin/loc
 install -m 0644 "$repo/packaging/com.localzet.WindowsRuntime.desktop" "$pkg/usr/share/applications/"
 install -m 0644 "$repo/packaging/com.localzet.WindowsRuntime.metainfo.xml" "$pkg/usr/share/metainfo/"
 install -m 0644 "$repo/packaging/mimeapps.list" "$pkg/etc/xdg/mimeapps.list"
+install -m 0644 "$repo/packaging/localzet-windows-runtime.xml" \
+    "$pkg/usr/share/mime/packages/localzet-windows-runtime.xml"
 install -m 0755 "$repo/packaging/windows-runtime/install-wine-runtime" "$pkg/usr/lib/localzet/"
 install -m 0644 "$repo/packaging/windows-runtime/org.localzet.install-wine-runtime.policy" \
     "$pkg/usr/share/polkit-1/actions/"
@@ -89,6 +92,7 @@ cat > "$pkg/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -eu
 glib-compile-schemas --strict /usr/share/glib-2.0/schemas
+update-mime-database /usr/share/mime
 update-desktop-database -q /usr/share/applications
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     for theme in Localzet Localzet-Purple Localzet-Black; do
@@ -109,6 +113,9 @@ if test -d /usr/share/glib-2.0/schemas; then
 fi
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database -q /usr/share/applications || true
+fi
+if command -v update-mime-database >/dev/null 2>&1; then
+    update-mime-database /usr/share/mime || true
 fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     for theme in Localzet Localzet-Purple Localzet-Black; do

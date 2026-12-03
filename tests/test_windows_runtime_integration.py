@@ -46,27 +46,25 @@ class WindowsRuntimeIntegrationTests(unittest.TestCase):
     def test_desktop_entry_registers_local_exe_and_msi_handler(self):
         desktop = (ROOT / "packaging/com.localzet.WindowsRuntime.desktop").read_text()
         self.assertIn("Exec=localzet-windows %f", desktop)
-        self.assertIn("application/x-msdownload", desktop)
-        self.assertIn("application/x-dosexec", desktop)
-        self.assertIn("application/vnd.microsoft.portable-executable", desktop)
+        self.assertIn("application/x-localzet-windows-executable", desktop)
         self.assertIn("application/x-msi", desktop)
+        self.assertNotIn("application/x-msdownload", desktop)
+        self.assertNotIn("application/vnd.microsoft.portable-executable", desktop)
 
     def test_fresh_install_defaults_only_runnable_windows_file_types(self):
         defaults = (ROOT / "packaging/mimeapps.list").read_text().splitlines()
         self.assertIn(
-            "application/x-msdownload=com.localzet.WindowsRuntime.desktop;",
-            defaults,
-        )
-        self.assertIn(
-            "application/x-dosexec=com.localzet.WindowsRuntime.desktop;",
-            defaults,
-        )
-        self.assertIn(
-            "application/vnd.microsoft.portable-executable=com.localzet.WindowsRuntime.desktop;",
+            "application/x-localzet-windows-executable=com.localzet.WindowsRuntime.desktop;",
             defaults,
         )
         self.assertIn(
             "application/x-msi=com.localzet.WindowsRuntime.desktop;",
+            defaults,
+        )
+        self.assertNotIn("application/x-msdownload=com.localzet.WindowsRuntime.desktop;", defaults)
+        self.assertNotIn("application/x-dosexec=com.localzet.WindowsRuntime.desktop;", defaults)
+        self.assertNotIn(
+            "application/vnd.microsoft.portable-executable=com.localzet.WindowsRuntime.desktop;",
             defaults,
         )
         documentation = (ROOT / "docs/WINDOWS-RUNTIME.md").read_text()
@@ -76,8 +74,54 @@ class WindowsRuntimeIntegrationTests(unittest.TestCase):
 
         builder = (ROOT / "scripts/build-desktop-deb.sh").read_text()
         self.assertIn('"$pkg/etc/xdg/mimeapps.list"', builder)
+        self.assertIn('"$pkg/usr/share/mime/packages/localzet-windows-runtime.xml"', builder)
         self.assertIn("desktop-file-utils", builder)
+        self.assertIn("shared-mime-info", builder)
+        self.assertIn("update-mime-database /usr/share/mime", builder)
         self.assertIn("update-desktop-database -q /usr/share/applications", builder)
+
+    def test_isolated_mime_database_matches_only_exe_and_msi(self):
+        update_mime = shutil.which("update-mime-database")
+        gio = shutil.which("gio")
+        if not update_mime or not gio:
+            self.skipTest("shared-mime-info and gio are required for MIME resolution")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            mime_root = root / "share/mime"
+            (mime_root / "packages").mkdir(parents=True)
+            data_home = root / "home"
+            data_home.mkdir()
+            (mime_root / "packages/localzet-windows-runtime.xml").write_bytes(
+                (ROOT / "packaging/localzet-windows-runtime.xml").read_bytes()
+            )
+            subprocess.run([update_mime, str(mime_root)], check=True, capture_output=True)
+
+            environment = os.environ.copy()
+            environment["XDG_DATA_HOME"] = str(data_home)
+            environment["XDG_DATA_DIRS"] = f"{root / 'share'}:/usr/share"
+            actual = {}
+            for suffix in ("exe", "dll", "sys", "efi", "msi"):
+                sample = root / f"sample.{suffix}"
+                sample.write_bytes(b"Localzet MIME resolution fixture\n")
+                result = subprocess.run(
+                    [gio, "info", "-a", "standard::content-type", str(sample)],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    env=environment,
+                )
+                actual[suffix] = next(
+                    line.partition(": ")[2]
+                    for line in result.stdout.splitlines()
+                    if "standard::content-type:" in line
+                )
+
+        self.assertEqual(actual["exe"], "application/x-localzet-windows-executable")
+        self.assertEqual(actual["dll"], "application/x-msdownload")
+        self.assertEqual(actual["sys"], "application/vnd.microsoft.portable-executable")
+        self.assertEqual(actual["efi"], "application/vnd.microsoft.portable-executable")
+        self.assertEqual(actual["msi"], "application/x-msi")
 
     def test_wine_installer_uses_a_fixed_authenticated_ubuntu_transaction(self):
         helper = HELPER_PATH.read_text()

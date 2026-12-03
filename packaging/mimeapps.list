@@ -1,5 +1,3 @@
 [Default Applications]
-application/x-msdownload=com.localzet.WindowsRuntime.desktop;
-application/x-dosexec=com.localzet.WindowsRuntime.desktop;
-application/vnd.microsoft.portable-executable=com.localzet.WindowsRuntime.desktop;
+application/x-localzet-windows-executable=com.localzet.WindowsRuntime.desktop;
 application/x-msi=com.localzet.WindowsRuntime.desktop;

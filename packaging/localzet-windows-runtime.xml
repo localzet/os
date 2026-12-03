@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-localzet-windows-executable">
+    <comment>Windows executable</comment>
+    <sub-class-of type="application/x-msdownload"/>
+    <icon name="application-x-ms-dos-executable"/>
+    <generic-icon name="application-x-executable"/>
+    <glob pattern="*.exe" weight="80"/>
+  </mime-type>
+</mime-info>

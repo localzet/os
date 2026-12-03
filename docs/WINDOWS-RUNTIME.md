@@ -1,13 +1,13 @@
 # Localzet Windows Runtime
 
 Fresh Localzet OS installs register the Windows Runtime as the system default
-for Windows executable and MSI MIME types. This is a vendor default: a user's
-existing `~/.config/mimeapps.list` choice remains higher priority. Shared MIME
-data groups PE executables with DLL, driver and EFI file families; the runtime
-itself accepts only structurally valid `.exe` and `.msi` files. The native GTK
-front end accepts local Windows EXE or MSI files through the Ubuntu Wine package
-as the current user. If Wine is missing, the window first shows an
-administrator-authenticated package preview with exact versions and
+for `.exe` and `.msi` files. A Localzet MIME type matches only `*.exe`, while
+DLL, driver and EFI files keep their shared system MIME types. This is a vendor
+default: a user's existing `~/.config/mimeapps.list` choice remains higher
+priority. The runtime accepts only structurally valid `.exe` and `.msi` files.
+The native GTK front end accepts local Windows EXE or MSI files through the
+Ubuntu Wine package as the current user. If Wine is missing, the window first
+shows an administrator-authenticated package preview with exact versions and
 Ubuntu origins. The user must confirm the displayed plan separately. Before
 installing, the helper refreshes APT and repeats the simulation; a changed plan
 returns to the preview step. It rejects non-Ubuntu candidates, disables insecure
