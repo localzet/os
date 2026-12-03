@@ -822,14 +822,20 @@ def _wait_for_media_fragment(fragment: str, *, present: bool = True) -> dict:
         island = last_state.get("island")
         controls = last_state.get("controls")
         if present:
+            title = island.get("title") if isinstance(island, dict) else None
+            title_matches = (
+                isinstance(title, str)
+                and (title == fragment or title.startswith(f"{fragment} "))
+            )
             found = (
                 isinstance(island, dict)
                 and island.get("visible") is True
-                and island.get("title") == fragment
-                and island.get("accessibleName") == f"Сейчас воспроизводится: {fragment}"
+                and title_matches
                 and isinstance(controls, dict)
                 and controls.get("identity") == "Localzet Test Player"
                 and controls.get("playbackStatus") == "Playing"
+                and controls.get("title") == title
+                and island.get("accessibleName") == f"Сейчас воспроизводится: {title}"
             )
         else:
             found = (

@@ -145,13 +145,13 @@ class QemuLiveVisualTests(unittest.TestCase):
                 "available": True,
                 "controls": {
                     "identity": "Localzet Test Player",
-                    "title": "Aurora Visual Track",
+                    "title": "Aurora Visual Track 1",
                     "playbackStatus": "Playing",
                 },
                 "island": {
                     "visible": True,
-                    "title": "Aurora Visual Track",
-                    "accessibleName": "Сейчас воспроизводится: Aurora Visual Track",
+                    "title": "Aurora Visual Track 1",
+                    "accessibleName": "Сейчас воспроизводится: Aurora Visual Track 1",
                 },
             },
         ]
@@ -167,7 +167,7 @@ class QemuLiveVisualTests(unittest.TestCase):
 
         self.assertTrue(result["ready"])
         self.assertTrue(result["visible"])
-        self.assertEqual(result["island"]["title"], "Aurora Visual Track")
+        self.assertEqual(result["island"]["title"], "Aurora Visual Track 1")
 
     def test_test_media_wait_rejects_stale_or_partial_shell_state(self):
         invalid_states = [
@@ -189,11 +189,24 @@ class QemuLiveVisualTests(unittest.TestCase):
                     "accessibleName": "Сейчас воспроизводится: Aurora Visual Track",
                 },
             },
+            {
+                "available": True,
+                "controls": {
+                    "identity": "Localzet Test Player",
+                    "title": "Aurora Visual Track 2",
+                    "playbackStatus": "Playing",
+                },
+                "island": {
+                    "visible": True,
+                    "title": "Aurora Visual Track 1",
+                    "accessibleName": "Сейчас воспроизводится: Aurora Visual Track 1",
+                },
+            },
         ]
         with patch.object(
             visual_agent, "_media_popup_state", side_effect=invalid_states,
         ), patch.object(
-            visual_agent.time, "monotonic", side_effect=[0, 0, 0, 11],
+            visual_agent.time, "monotonic", side_effect=[0, 0, 0, 0, 11],
         ), patch.object(visual_agent.time, "sleep"):
             with self.assertRaisesRegex(TimeoutError, "media island state"):
                 visual_agent._wait_test_media()
