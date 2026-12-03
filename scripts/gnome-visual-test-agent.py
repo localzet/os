@@ -1084,8 +1084,8 @@ def _icon_resolution() -> dict:
     if display is None:
         raise RuntimeError("GTK has no graphical display")
     theme_name = Gio.Settings.new("org.gnome.desktop.interface").get_string("icon-theme")
-    theme = Gtk.IconTheme.get_for_display(display)
-    # GSettings can change while this long-lived test helper stays alive.
+    theme = Gtk.IconTheme.new()
+    theme.set_search_path(["/usr/share/icons"])
     theme.set_theme_name(theme_name)
     appearance = _settings("com.localzet.shell").get_string("appearance")
     expected_icon_theme, expected_upstream_root = ICON_THEMES.get(

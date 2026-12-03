@@ -536,6 +536,8 @@ class AssetsTests(unittest.TestCase):
         check = (ROOT / 'scripts/gnome-icon-resolution-smoke.py').read_text()
         agent = (ROOT / 'scripts/gnome-visual-test-agent.py').read_text()
         self.assertIn('Gtk.IconTheme.get_for_display(display)', check)
+        self.assertIn('theme = Gtk.IconTheme.new()', agent)
+        self.assertIn('theme.set_search_path(["/usr/share/icons"])', agent)
         self.assertIn('theme.set_theme_name(theme_name)', agent)
         self.assertIn('"failures": failures', agent)
         self.assertIn('json.dumps(result, ensure_ascii=False, sort_keys=True)', agent)
