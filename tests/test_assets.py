@@ -363,7 +363,7 @@ class AssetsTests(unittest.TestCase):
                    / 'gtk-4.0/gtk.css').read_text()
             with self.subTest(theme=theme):
                 self.assertIsNotNone(surface_alpha)
-                self.assertAlmostEqual(float(surface_alpha.group(1)), 0.90)
+                self.assertAlmostEqual(float(surface_alpha.group(1)), 0.94)
                 glass_alpha = re.search(
                     r',\s*([0-9.]+)\)$', tokens['themes'][key]['glass'],
                 )
@@ -431,15 +431,15 @@ class AssetsTests(unittest.TestCase):
         app = (ROOT / 'src/localzet/settings/app.py').read_text()
         self.assertNotIn('set_opacity(', app)
         self.assertIn('background-color: alpha(#09162a, 0.94)', css)
-        self.assertIn('background-color: alpha(#10233d, 0.90)', css)
+        self.assertIn('background-color: alpha(#10233d, 0.94)', css)
         self.assertIn('border-radius: 12px', css)
         self.assertNotIn('border-radius: 18px', css)
         self.assertNotIn('border-radius: 16px', css)
         self.assertNotIn('border-radius: 14px', css)
         for theme, surface in (
-            ('blue', 'alpha(#10233d, 0.90)'),
-            ('purple', 'alpha(#2f1a3e, 0.90)'),
-            ('black', 'alpha(#131318, 0.90)'),
+            ('blue', 'alpha(#10233d, 0.94)'),
+            ('purple', 'alpha(#2f1a3e, 0.94)'),
+            ('black', 'alpha(#131318, 0.94)'),
         ):
             with self.subTest(theme=theme):
                 selector = 'list.boxed-list'
@@ -453,7 +453,7 @@ class AssetsTests(unittest.TestCase):
         css = (ROOT / 'apps/localzet-settings/settings.css').read_text()
         self.assertNotIn('set_opacity(', app)
         self.assertIn('background-color: alpha(#09162a, 0.94)', css)
-        self.assertIn('background-color: alpha(#10233d, 0.90)', css)
+        self.assertIn('background-color: alpha(#10233d, 0.94)', css)
         self.assertIn('Ваше пространство. Ваши правила.', app)
 
     def test_settings_no_shell_fallback_keeps_opaque_surface_hierarchy(self):
@@ -507,9 +507,9 @@ class AssetsTests(unittest.TestCase):
     def test_appearance_toasts_follow_each_aurora_surface(self):
         css = (ROOT / 'apps/localzet-settings/settings.css').read_text()
         for theme, surface in (
-            ('blue', 'alpha(#10233d, 0.90)'),
-            ('purple', 'alpha(#2f1a3e, 0.90)'),
-            ('black', 'alpha(#131318, 0.90)'),
+            ('blue', 'alpha(#10233d, 0.94)'),
+            ('purple', 'alpha(#2f1a3e, 0.94)'),
+            ('black', 'alpha(#131318, 0.94)'),
         ):
             selector = 'window.localzet-settings toast'
             if theme != 'blue':
@@ -697,7 +697,7 @@ class AssetsTests(unittest.TestCase):
         self.assertIn('actor.connect(\'first-frame\'', shell)
         self.assertIn('setGlassSurfaceOpacity(actor, originalOpacities)', shell)
         self.assertIn('restoreGlassSurfaceOpacity(glass.originalOpacities)', shell)
-        self.assertIn('const GLASS_WINDOW_ALPHA = 0.90', shell)
+        self.assertIn('const GLASS_WINDOW_ALPHA = 0.94', shell)
         self.assertIn('<method name="GlassWindowState">', shell)
         self.assertIn('GlassWindowState: app => glassWindowState(', shell)
         self.assertIn('background_mode: Shell.BlurMode?.BACKGROUND ?? null', shell)

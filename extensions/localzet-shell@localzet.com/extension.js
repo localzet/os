@@ -241,7 +241,7 @@ function addGlassBlur(actor, name, radius = 18) {
 }
 
 // A restrained native-surface fade exposes wallpaper blur while keeping content legible.
-const GLASS_WINDOW_ALPHA = 0.90;
+const GLASS_WINDOW_ALPHA = 0.94;
 
 function setGlassSurfaceOpacity(actor, originalOpacities) {
     const surface = findWindowSurfaceActor(actor);

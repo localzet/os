@@ -5,13 +5,13 @@
 /* Matte GTK surfaces let Shell blur read while keeping content legible. */
 @define-color window_bg_color rgba(9, 22, 42, 0.94);
 @define-color window_fg_color #f1f5ff;
-@define-color view_bg_color rgba(16, 35, 61, 0.90);
+@define-color view_bg_color rgba(16, 35, 61, 0.94);
 @define-color view_fg_color #f1f5ff;
-@define-color headerbar_bg_color rgba(16, 35, 61, 0.92);
+@define-color headerbar_bg_color rgba(16, 35, 61, 0.96);
 @define-color headerbar_fg_color #f1f5ff;
-@define-color sidebar_bg_color rgba(16, 35, 61, 0.90);
-@define-color card_bg_color rgba(16, 35, 61, 0.90);
-@define-color popover_bg_color rgba(16, 35, 61, 0.90);
+@define-color sidebar_bg_color rgba(16, 35, 61, 0.94);
+@define-color card_bg_color rgba(16, 35, 61, 0.94);
+@define-color popover_bg_color rgba(16, 35, 61, 0.94);
 @define-color popover_fg_color #f1f5ff;
 
 window {
@@ -53,7 +53,7 @@ window .sidebar {
 window popover,
 window popover contents,
 window menu {
-    background-color: rgba(16, 35, 61, 0.90);
+    background-color: rgba(16, 35, 61, 0.94);
     border: 1px solid rgba(143, 176, 236, 0.36);
     border-radius: 12px;
 }

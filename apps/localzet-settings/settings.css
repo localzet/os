@@ -4,7 +4,7 @@
 /* Matte GTK surfaces let Shell blur read while keeping content legible. */
 @define-color window_bg_color alpha(#09162a, 0.94);
 @define-color window_fg_color #f1f5ff;
-@define-color card_bg_color alpha(#10233d, 0.90);
+@define-color card_bg_color alpha(#10233d, 0.94);
 @define-color card_fg_color #f1f5ff;
 
 window.localzet-settings {
@@ -15,14 +15,14 @@ window.localzet-settings {
 }
 window.localzet-settings headerbar,
 window.localzet-settings .titlebar {
-    background-color: alpha(#10233d, 0.92);
+    background-color: alpha(#10233d, 0.96);
     border-bottom: 1px solid alpha(#8fb0ec, 0.22);
 }
 window.localzet-settings .card,
 window.localzet-settings list.boxed-list {
     border: 1px solid alpha(#8fb0ec, 0.20);
     border-radius: 12px;
-    background-color: alpha(#10233d, 0.90);
+    background-color: alpha(#10233d, 0.94);
 }
 window.localzet-settings list.boxed-list > row {
     color: #f1f5ff;
@@ -73,7 +73,7 @@ window.localzet-settings button.flat {
 }
 window.localzet-settings toast {
     color: #f1f5ff;
-    background-color: alpha(#10233d, 0.90);
+    background-color: alpha(#10233d, 0.94);
     border: 1px solid alpha(#8fb0ec, 0.38);
     border-radius: 12px;
     box-shadow: 0 10px 26px alpha(#020816, 0.48);
@@ -84,12 +84,12 @@ window.localzet-settings.aurora-purple {
 }
 window.localzet-settings.aurora-purple headerbar,
 window.localzet-settings.aurora-purple .titlebar {
-    background-color: alpha(#2f1a3e, 0.92);
+    background-color: alpha(#2f1a3e, 0.96);
     border-bottom-color: alpha(#c391df, 0.24);
 }
 window.localzet-settings.aurora-purple .card,
 window.localzet-settings.aurora-purple list.boxed-list {
-    background-color: alpha(#2f1a3e, 0.90);
+    background-color: alpha(#2f1a3e, 0.94);
     border-color: alpha(#c391df, 0.24);
 }
 window.localzet-settings.aurora-purple list.boxed-list > row {
@@ -115,7 +115,7 @@ window.localzet-settings.aurora-purple button.suggested-action {
 }
 window.localzet-settings.aurora-purple toast {
     color: #f8f0ff;
-    background-color: alpha(#2f1a3e, 0.90);
+    background-color: alpha(#2f1a3e, 0.94);
     border-color: alpha(#c391df, 0.40);
 }
 
@@ -125,12 +125,12 @@ window.localzet-settings.aurora-black {
 }
 window.localzet-settings.aurora-black headerbar,
 window.localzet-settings.aurora-black .titlebar {
-    background-color: alpha(#131318, 0.92);
+    background-color: alpha(#131318, 0.96);
     border-bottom-color: alpha(#8b8797, 0.22);
 }
 window.localzet-settings.aurora-black .card,
 window.localzet-settings.aurora-black list.boxed-list {
-    background-color: alpha(#131318, 0.90);
+    background-color: alpha(#131318, 0.94);
     border-color: alpha(#8b8797, 0.20);
 }
 window.localzet-settings.aurora-black list.boxed-list > row {
@@ -156,7 +156,7 @@ window.localzet-settings.aurora-black button.suggested-action {
 }
 window.localzet-settings.aurora-black toast {
     color: #f4f4f6;
-    background-color: alpha(#131318, 0.90);
+    background-color: alpha(#131318, 0.94);
     border-color: alpha(#8b8797, 0.36);
 }
 

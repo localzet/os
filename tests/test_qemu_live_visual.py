@@ -422,7 +422,7 @@ class QemuLiveVisualTests(unittest.TestCase):
                         "gtk_theme": "Localzet-Aurora-Blue",
                         "window_bounds": {"x": 100, "y": 80, "width": 800, "height": 600},
                         "stage_size": [1536, 1024],
-                        "surface": {"opacity": 230, "original_opacity": 255},
+                        "surface": {"opacity": 240, "original_opacity": 255},
                         "blur": {
                             "visible": True, "mapped": True,
                             "background_mode": 1, "mode": 1,
@@ -812,9 +812,9 @@ class QemuLiveVisualTests(unittest.TestCase):
             visual_script.verify_gtk_theme_sample("purple", (16, 35, 61))
 
         blended = visual_script.verify_gtk_theme_sample(
-            "blue", (23, 44, 73), (88, 135, 201),
+            "blue", (20, 40, 68), (88, 135, 201),
         )
-        self.assertEqual(blended["expected_composite_rgb"], [23, 44, 73])
+        self.assertEqual(blended["expected_composite_rgb"], [20, 40, 68])
         with self.assertRaisesRegex(RuntimeError, "not Aurora Blue"):
             visual_script.verify_gtk_theme_sample(
                 "blue", (51, 37, 76), (88, 135, 201),
@@ -827,7 +827,7 @@ class QemuLiveVisualTests(unittest.TestCase):
             "gtk_theme": "Localzet-Aurora-Purple",
             "window_bounds": {"x": 100, "y": 80, "width": 800, "height": 600},
             "stage_size": [1536, 1024],
-            "surface": {"opacity": 230, "original_opacity": 255},
+            "surface": {"opacity": 240, "original_opacity": 255},
             "blur": {
                 "visible": True,
                 "mapped": True,
@@ -837,7 +837,7 @@ class QemuLiveVisualTests(unittest.TestCase):
             },
         }
         result = visual_script.verify_glass_window_state(state, "purple")
-        self.assertEqual(result["surface_opacity"], 230)
+        self.assertEqual(result["surface_opacity"], 240)
         self.assertTrue(result["blur_mapped"])
 
         invalid = dict(state)
@@ -863,7 +863,7 @@ class QemuLiveVisualTests(unittest.TestCase):
             "gtk_theme": "Localzet-Aurora-Blue",
             "window_bounds": {"x": 100, "y": 80, "width": 800, "height": 600},
             "stage_size": [1536, 1024],
-            "surface": {"opacity": 230, "original_opacity": 255},
+            "surface": {"opacity": 240, "original_opacity": 255},
             "blur": {
                 "visible": True,
                 "mapped": True,
@@ -953,20 +953,20 @@ class QemuLiveVisualTests(unittest.TestCase):
 
     def test_settings_glass_sample_blends_selected_theme_with_blurred_desktop(self):
         result = visual_script.verify_settings_surface_sample(
-            "blue", (20, 34, 54), backdrop_rgb=(80, 100, 120),
+            "blue", (17, 31, 51), backdrop_rgb=(80, 100, 120),
         )
         self.assertEqual(result["expected_color"], "#09162a")
-        self.assertEqual(result["expected_composite_rgb"], [20, 34, 54])
+        self.assertEqual(result["expected_composite_rgb"], [17, 31, 51])
         self.assertEqual(result["maximum_channel_error"], 0)
         self.assertEqual(result["background_blur_radius"], 14)
 
     def test_settings_glass_gate_models_css_window_and_native_shell_opacity(self):
         result = visual_script.verify_settings_surface_sample(
-            "blue", (11, 30, 55), backdrop_rgb=(26, 72, 135),
+            "blue", (11, 28, 53), backdrop_rgb=(26, 72, 135),
         )
         self.assertEqual(result["expected_color"], "#09162a")
-        self.assertEqual(result["expected_composite_rgb"], [12, 30, 56])
-        self.assertEqual(result["maximum_channel_error"], 1)
+        self.assertEqual(result["expected_composite_rgb"], [11, 28, 53])
+        self.assertEqual(result["maximum_channel_error"], 0)
 
         with self.assertRaisesRegex(RuntimeError, "maximum channel error 5"):
             visual_script.verify_settings_surface_sample(

@@ -21,7 +21,7 @@ from qemu_serial import has_serial_marker, serial_integer
 WIDTH = 1536
 HEIGHT = 1024
 SETTINGS_WINDOW_ALPHA = 0.94
-GTK_SURFACE_ALPHA = 0.90
+GTK_SURFACE_ALPHA = 0.94
 GLASS_BLUR_RADIUS = 14
 GLASS_ATTACH_TIMEOUT = 5.0
 GLASS_BLUR_MIN_MARGIN = 1.0
@@ -61,7 +61,7 @@ GTK_WINDOW_RGB = {
     "purple": (32, 17, 46),
     "black": (12, 12, 15),
 }
-GTK_VIEW_ALPHA = 0.90
+GTK_VIEW_ALPHA = 0.94
 
 
 def parse_resolution(value: str) -> tuple[int, int]:
