@@ -60,10 +60,12 @@ jobs:
           echo "LOCALZET_QEMU_ACCEL=$qemu_accel" >> "$GITHUB_ENV"
           ls -l /dev/kvm || true
       - name: Build experimental image
+        id: build
         run: |
+          set -o pipefail
           mkdir -p dist
-          sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_LIVE_VISUAL_TEST=1 bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/localzet-root"
-          sudo bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/localzet-root" "$PWD/dist/localzet-dev.iso"
+          sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_LIVE_VISUAL_TEST=1 bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/localzet-root" 2>&1 | tee dist/rootfs-build.log
+          sudo bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/localzet-root" "$PWD/dist/localzet-dev.iso" 2>&1 | tee dist/iso-assemble.log
           (cd dist && sha256sum -c localzet-dev.iso.sha256)
       - name: BIOS smoke
         run: python3 scripts/qemu-iso-smoke.py dist/localzet-dev.iso --firmware bios --accel "$LOCALZET_QEMU_ACCEL" --timeout 480 --marker LOCALZET_LIVE_READY --log dist/bios.log
@@ -85,7 +87,7 @@ jobs:
         run: |
           if test -f dist/bios.log; then tail -n 300 dist/bios.log; fi
       - name: UEFI smoke
-        if: success() || failure()
+        if: always() && steps.build.outcome == 'success'
         run: |
           test -f dist/localzet-dev.iso
           python3 scripts/qemu-iso-smoke.py dist/localzet-dev.iso --firmware uefi --accel "$LOCALZET_QEMU_ACCEL" --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd --timeout 480 --marker LOCALZET_LIVE_READY --log dist/uefi.log
