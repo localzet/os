@@ -8,6 +8,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {
+    desktopEntryAppId,
     mediaDisplayState,
     selectActivePlayer,
     sourceMenuEntries,
@@ -75,8 +76,11 @@ export class MediaCapsule {
             vertical: false,
             y_align: Clutter.ActorAlign.CENTER,
         });
+        this._panelContent = content;
+        this._panelIconDesktopId = null;
+        this._panelIconResolved = false;
         this._panelIcon = new St.Icon({
-            icon_name: 'media-playback-start-symbolic',
+            icon_name: 'audio-x-generic-symbolic',
             style_class: 'system-status-icon localzet-media-icon',
         });
         this._panelLabel = new St.Label({
@@ -290,6 +294,7 @@ export class MediaCapsule {
                 };
                 this._players.set(name, player);
                 this._readPlayerIdentity(name, player);
+                this._readPlayerDesktopEntry(name, player);
                 this._refresh();
             },
         );
@@ -321,6 +326,65 @@ export class MediaCapsule {
                 }
             },
         );
+    }
+
+    _readPlayerDesktopEntry(name, player) {
+        Gio.DBus.session.call(
+            name,
+            MPRIS_PATH,
+            DBUS_PROPERTIES,
+            'Get',
+            new GLib.Variant('(ss)', [MPRIS_ROOT, 'DesktopEntry']),
+            new GLib.VariantType('(v)'),
+            Gio.DBusCallFlags.NO_AUTO_START,
+            CALL_TIMEOUT_MS,
+            null,
+            (connection, result) => {
+                if (this._destroyed || this._players.get(name) !== player)
+                    return;
+                try {
+                    const [value] = connection.call_finish(result).deep_unpack();
+                    const desktopEntry = unpack(value);
+                    if (typeof desktopEntry !== 'string')
+                        return;
+                    player.desktopEntry = desktopEntry;
+                    this._refresh();
+                } catch (error) {
+                    console.debug(`Localzet Media: cannot read player desktop entry: ${error}`);
+                }
+            },
+        );
+    }
+
+    _setPlayerIcon(desktopId) {
+        if (this._panelIconDesktopId === desktopId)
+            return;
+
+        this._panelIconDesktopId = desktopId;
+        let icon = null;
+        if (desktopId) {
+            try {
+                const app = Shell.AppSystem.get_default().lookup_app(desktopId);
+                icon = app?.create_icon_texture(16) ?? null;
+            } catch (error) {
+                console.debug(`Localzet Media: cannot load player icon: ${error}`);
+            }
+        }
+        this._panelIconResolved = Boolean(icon);
+        if (!icon) {
+            icon = new St.Icon({
+                icon_name: 'audio-x-generic-symbolic',
+                style_class: 'system-status-icon localzet-media-icon',
+            });
+        } else {
+            icon.add_style_class_name('localzet-media-icon');
+        }
+
+        const previousIcon = this._panelIcon;
+        this._panelContent.remove_child(previousIcon);
+        this._panelContent.insert_child_at_index(icon, 0);
+        previousIcon.destroy();
+        this._panelIcon = icon;
     }
 
     _removePlayer(name, expectedProxy = null) {
@@ -388,6 +452,7 @@ export class MediaCapsule {
         this._place();
 
         if (!active) {
+            this._setPlayerIcon(null);
             this._button.accessible_name = 'Нет активного воспроизведения';
             this._panelLabel.text = '';
             if (this._button.menu.isOpen)
@@ -397,6 +462,7 @@ export class MediaCapsule {
 
         const status = cached(active.proxy, 'PlaybackStatus');
         const display = mediaDisplayState(active);
+        this._setPlayerIcon(desktopEntryAppId(active.desktopEntry));
         const title = display.title;
         this._panelLabel.text = title;
         this._button.accessible_name = `Сейчас воспроизводится: ${title}`;
@@ -469,6 +535,8 @@ export class MediaCapsule {
             playPause: this._playPauseButton.reactive,
             next: this._nextButton.reactive,
             identity: this._activePlayer.identity,
+            playerDesktopId: this._panelIconDesktopId,
+            playerIconResolved: this._panelIconResolved,
             playbackStatus: cached(this._activePlayer.proxy, 'PlaybackStatus'),
             title: this._activePlayer.title,
             playPauseIcon: this._playPauseButton.child.icon_name,

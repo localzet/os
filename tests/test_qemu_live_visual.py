@@ -136,21 +136,24 @@ class QemuLiveVisualTests(unittest.TestCase):
             "previous": True,
             "playPause": True,
             "next": True,
+            "playerDesktopId": "localzet-test-player.desktop",
+            "playerIconResolved": True,
         }
         popup_states = [
             {"available": True, "controls": {**expected, "next": False}},
+            {"available": True, "controls": {**expected, "playerIconResolved": False}},
             {"available": True, "controls": expected},
         ]
         with patch.object(
             visual_agent, "_media_popup_state", side_effect=popup_states,
         ), patch.object(
-            visual_agent.time, "monotonic", side_effect=[0, 0, 0],
+            visual_agent.time, "monotonic", side_effect=[0, 0, 0, 0],
         ), patch.object(visual_agent.time, "sleep") as sleep:
             result = visual_agent._wait_media_control_state("enabled")
 
         self.assertEqual(result["controls"], expected)
         self.assertTrue(result["ready"])
-        sleep.assert_called_once_with(0.25)
+        self.assertEqual(sleep.call_count, 2)
 
     def test_media_control_wait_requires_all_actions_disabled_when_player_cannot_control(self):
         disabled = {
@@ -158,6 +161,8 @@ class QemuLiveVisualTests(unittest.TestCase):
             "previous": False,
             "playPause": False,
             "next": False,
+            "playerDesktopId": "localzet-test-player.desktop",
+            "playerIconResolved": True,
         }
         with patch.object(
             visual_agent, "_media_popup_state",

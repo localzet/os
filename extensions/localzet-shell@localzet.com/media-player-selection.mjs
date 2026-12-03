@@ -1,3 +1,14 @@
+export function desktopEntryAppId(desktopEntry) {
+    if (typeof desktopEntry !== 'string'
+        || desktopEntry.length === 0
+        || desktopEntry.length > 255
+        || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(desktopEntry)) {
+        return null;
+    }
+
+    return `${desktopEntry}.desktop`;
+}
+
 export function selectActivePlayer(candidates, preferredName) {
     const preferred = preferredName
         ? candidates.find(player => player.name === preferredName)

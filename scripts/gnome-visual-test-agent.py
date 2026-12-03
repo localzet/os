@@ -893,7 +893,8 @@ def _wait_media_control_state(state: str) -> dict:
         if isinstance(controls, dict) and all(
             controls.get(name) is expected
             for name in ("canControl", "previous", "playPause", "next")
-        ):
+        ) and controls.get("playerDesktopId") == "localzet-test-player.desktop" \
+                and controls.get("playerIconResolved") is True:
             return {"state": state, "controls": controls, "ready": True}
         time.sleep(0.25)
     raise TimeoutError(f"media controls did not become {state}: {_media_popup_state()}")

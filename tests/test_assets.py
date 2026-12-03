@@ -576,6 +576,30 @@ class AssetsTests(unittest.TestCase):
         self.assertIn('CanControl', player)
         self.assertIn('--no-control', player)
 
+    def test_media_capsule_uses_the_installed_mpris_application_icon(self):
+        capsule = (ROOT / 'extensions/localzet-shell@localzet.com/media-capsule.js').read_text()
+        selection = (ROOT / 'extensions/localzet-shell@localzet.com/media-player-selection.mjs').read_text()
+        visual_player = (ROOT / 'scripts/gnome-test-mpris.py').read_text()
+        customize = (ROOT / 'packaging/live/customize-rootfs.sh').read_text()
+        desktop_file = (ROOT / 'packaging/live/localzet-test-player.desktop').read_text()
+        self.assertIn("new GLib.Variant('(ss)', [MPRIS_ROOT, 'DesktopEntry'])", capsule)
+        self.assertIn('Shell.AppSystem.get_default().lookup_app(desktopId)', capsule)
+        self.assertIn('app?.create_icon_texture(16)', capsule)
+        self.assertIn('playerIconResolved: this._panelIconResolved', capsule)
+        self.assertIn('playerDesktopId: this._panelIconDesktopId', capsule)
+        self.assertIn("icon_name: 'audio-x-generic-symbolic'", capsule)
+        self.assertIn('desktopEntryAppId(active.desktopEntry)', capsule)
+        self.assertIn('player.desktopEntry = desktopEntry;', capsule)
+        self.assertIn('export function desktopEntryAppId(desktopEntry)', selection)
+        self.assertIn('DesktopEntry', visual_player)
+        visual_test_block = customize.split(
+            'if [[ "${LOCALZET_LIVE_VISUAL_TEST:-0}" == 1 ]]; then', 1,
+        )[1].split('\nfi', 1)[0]
+        self.assertIn('localzet-test-player.desktop', visual_test_block)
+        self.assertIn('Icon=audio-x-generic-symbolic', desktop_file)
+        icon_check = (ROOT / 'scripts/gnome-icon-resolution-smoke.py').read_text()
+        self.assertIn('"media": ("audio-x-generic-symbolic",)', icon_check)
+
     def test_media_capsule_keeps_titleless_playback_visible_with_a_clear_fallback(self):
         capsule = (ROOT / 'extensions/localzet-shell@localzet.com/media-capsule.js').read_text()
         selection = (ROOT / 'extensions/localzet-shell@localzet.com/media-player-selection.mjs').read_text()

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+    desktopEntryAppId,
     mediaDisplayState,
     selectActivePlayer,
     sourceMenuEntries,
@@ -9,6 +10,14 @@ import {
 
 const playing = {name: 'org.mpris.MediaPlayer2.browser', identity: 'Browser'};
 const paused = {name: 'org.mpris.MediaPlayer2.music', identity: 'Music'};
+
+test('MPRIS desktop entries map to installed desktop IDs safely', () => {
+    assert.equal(desktopEntryAppId('org.gnome.Music'), 'org.gnome.Music.desktop');
+    assert.equal(desktopEntryAppId('localzet-test-player'), 'localzet-test-player.desktop');
+    for (const invalid of ['', '../outside', 'music/player', 'music\\player', 'has space', null])
+        assert.equal(desktopEntryAppId(invalid), null);
+    assert.equal(desktopEntryAppId('x'.repeat(256)), null);
+});
 
 test('empty source list clears selection', () => {
     assert.deepEqual(selectActivePlayer([], paused.name), {

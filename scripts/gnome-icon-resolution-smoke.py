@@ -46,6 +46,7 @@ UPSTREAM_ROLE_ICONS = {
         "network-wireless-symbolic",
         "audio-volume-high-symbolic",
     ),
+    "media": ("audio-x-generic-symbolic",),
     "mimetypes": (
         "application-pdf",
         "application-x-msi",
