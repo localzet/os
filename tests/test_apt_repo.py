@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stdout
@@ -234,6 +235,140 @@ class AptRepositoryTests(unittest.TestCase):
         self.assertEqual({path for path, is_dir in events[:first_parent] if is_dir}, expected_dirs)
         self.assertTrue(all(path == output.parent.resolve() for path, _ in events[first_parent:]))
         self.assertTrue(output.is_dir())
+
+    def test_publications_for_same_output_are_serialized(self):
+        output = self.root / "published"
+        output.mkdir()
+        stages = []
+        for name in ("first", "second"):
+            stage = self.root / f"stage-{name}"
+            stage.mkdir()
+            (stage / "generation").write_text(name, encoding="utf-8")
+            stages.append(stage)
+
+        first_inside = threading.Event()
+        release_first = threading.Event()
+        second_lock_attempt = threading.Event()
+        second_inside = threading.Event()
+        original_publish = repo._publish_locked
+        active = 0
+        max_active = 0
+        active_lock = threading.Lock()
+        errors = []
+
+        def guarded_publish(stage, destination):
+            nonlocal active, max_active
+            if stage == stages[1]:
+                second_inside.set()
+            with active_lock:
+                active += 1
+                max_active = max(max_active, active)
+                first_call = active == 1 and not first_inside.is_set()
+            if first_call:
+                first_inside.set()
+                if not release_first.wait(5):
+                    raise TimeoutError("test did not release first publication")
+            try:
+                return original_publish(stage, destination)
+            finally:
+                with active_lock:
+                    active -= 1
+
+        def run_publish(stage):
+            try:
+                repo.publish(stage, output)
+            except Exception as exc:  # surfaced on the main test thread
+                errors.append(exc)
+
+        original_flock = repo.fcntl.flock
+
+        def observe_flock(fd, operation):
+            if threading.current_thread().name == "second-publisher":
+                second_lock_attempt.set()
+            return original_flock(fd, operation)
+
+        with patch.object(repo, "_publish_locked", side_effect=guarded_publish), \
+             patch.object(repo.fcntl, "flock", side_effect=observe_flock):
+            first = threading.Thread(target=run_publish, args=(stages[0],))
+            second = threading.Thread(target=run_publish, args=(stages[1],), name="second-publisher")
+            first.start()
+            self.assertTrue(first_inside.wait(5))
+            second.start()
+            self.assertTrue(second_lock_attempt.wait(5))
+            try:
+                self.assertFalse(second_inside.wait(0.25))
+            finally:
+                release_first.set()
+            first.join(5)
+            second.join(5)
+
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(max_active, 1)
+        self.assertIn((output / "generation").read_text(encoding="utf-8"), {"first", "second"})
+
+    def test_failed_exchange_recovery_preserves_previous_tree(self):
+        output = self.root / "published"
+        stage = self.root / "stage"
+        output.mkdir()
+        stage.mkdir()
+        (output / "generation").write_text("old", encoding="utf-8")
+        (stage / "generation").write_text("new", encoding="utf-8")
+        real_exchange = repo.atomic_exchange
+        calls = 0
+
+        def fail_recovery(source, destination):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return real_exchange(source, destination)
+            raise OSError("simulated exchange recovery failure")
+
+        with patch.object(repo, "atomic_exchange", side_effect=fail_recovery), \
+             patch.object(repo, "fsync_directory", side_effect=[None, OSError("simulated fsync failure")]), \
+             self.assertRaises(repo.PublicationRecoveryError) as raised:
+            repo._publish_locked(stage, output)
+
+        self.assertEqual(raised.exception.preserved_path, stage)
+        self.assertEqual((stage / "generation").read_text(encoding="utf-8"), "old")
+        self.assertEqual((output / "generation").read_text(encoding="utf-8"), "new")
+
+    def test_final_sync_failure_reports_published_and_retained_paths(self):
+        output = self.root / "published"
+        stage = self.root / "stage"
+        output.mkdir()
+        stage.mkdir()
+        (output / "generation").write_text("old", encoding="utf-8")
+        (stage / "generation").write_text("new", encoding="utf-8")
+
+        with patch.object(repo, "fsync_directory", side_effect=[None, None, OSError("simulated final fsync failure")]), \
+             self.assertRaises(repo.PublicationSyncError) as raised:
+            repo._publish_locked(stage, output)
+
+        self.assertEqual(raised.exception.output, output)
+        self.assertTrue(raised.exception.previous.is_dir())
+        self.assertEqual((output / "generation").read_text(encoding="utf-8"), "new")
+        self.assertEqual((raised.exception.previous / "generation").read_text(encoding="utf-8"), "old")
+        self.assertIn(str(output), str(raised.exception))
+        self.assertIn(str(raised.exception.previous), str(raised.exception))
+
+    def test_build_keeps_stage_when_publish_requests_recovery(self):
+        deb = make_deb(self.root, "localzet-desktop", "0.1.0~dev1")
+        output = self.root / "published"
+        preserved = []
+
+        def fail_after_exchange(stage, destination):
+            preserved.append(stage)
+            raise repo.PublicationRecoveryError(stage, "simulated")
+
+        with patch.dict(os.environ, self.env), patch.object(repo, "publish", side_effect=fail_after_exchange):
+            with self.assertRaises(repo.PublicationRecoveryError):
+                repo.build([deb], output, "stable", "main", ["amd64"], self.key_id, None)
+
+        self.assertEqual(len(preserved), 1)
+        self.assertTrue(preserved[0].is_dir())
+        shutil.rmtree(preserved[0])
 
     def test_rejects_architecture_mismatch_and_non_https_uri(self):
         amd64_deb = make_deb(self.root, "localzet-tool", "1.0", "amd64")

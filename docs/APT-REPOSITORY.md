@@ -37,10 +37,13 @@ python3 packaging/apt/build_repo.py \
 
 The URI is only written to the staged client source file; the tool does not
 upload files. Publication requires Linux `renameat2` directory exchange when
-replacing an existing repository, and retains the prior tree beside the
-published directory. Keep both trees on the same filesystem. Review and test
-server permissions, HTTPS routing, backup, rollback and key rotation before
-pointing a production client at the endpoint.
+replacing an existing repository. A per-output lock serializes publishers and
+rollback operations; the lock file is a sibling of the output. The prior tree
+is retained beside the published directory. If filesystem recovery itself
+fails after an exchange, the tool reports and leaves its staging tree in place
+for operator recovery instead of deleting it. Keep both trees on the same
+filesystem. Review and test server permissions, HTTPS routing, backup,
+rollback and key rotation before pointing a production client at the endpoint.
 
 After reviewing the printed retained-tree path, restore it with the same full
 primary fingerprint. The rollback verifies the old `InRelease` and detached

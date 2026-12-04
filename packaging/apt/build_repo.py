@@ -7,6 +7,7 @@ import ctypes
 import datetime as dt
 import email.parser
 import email.policy
+import fcntl
 import gzip
 import hashlib
 import os
@@ -20,6 +21,7 @@ import sys
 import tempfile
 from urllib.parse import urlsplit
 import uuid
+from contextlib import contextmanager
 from typing import Iterable
 
 PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]{0,127}$")
@@ -33,6 +35,24 @@ RELEASE_VALIDITY_DAYS = 30
 
 class RepoError(ValueError):
     pass
+
+
+class PublicationRecoveryError(RepoError):
+    """A staging tree was retained after publication recovery failed."""
+
+    def __init__(self, path: Path, detail: str):
+        self.preserved_path = path
+        super().__init__(f"publication recovery failed; retained staging tree: {path}: {detail}")
+
+
+class PublicationSyncError(RepoError):
+    """Publication is visible, but its final directory sync failed."""
+
+    def __init__(self, output: Path, previous: Path | None, detail: str):
+        self.output = output
+        self.previous = previous
+        retained = f", previous tree retained at {previous}" if previous else ""
+        super().__init__(f"repository is published at {output}{retained}; final directory fsync failed: {detail}")
 
 
 def run(args: list[str], *, input_data: bytes | None = None) -> bytes:
@@ -393,28 +413,71 @@ def fsync_directory(path: Path) -> None:
     fsync_path(path, directory=True)
 
 
-def publish(stage: Path, output: Path) -> Path | None:
+@contextmanager
+def publication_lock(output: Path):
+    """Serialize publication and rollback for one repository directory."""
+    output = output.absolute()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = output.parent / f".{output.name}.publish.lock"
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(lock_path, flags, 0o600)
+    except OSError as exc:
+        raise RepoError(f"cannot open repository publication lock: {exc}") from exc
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise RepoError("repository publication lock must be a regular file")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _publish_locked(stage: Path, output: Path) -> Path | None:
     output = output.absolute()
     output.parent.mkdir(parents=True, exist_ok=True)
     fsync_tree(stage)
     fsync_directory(stage.parent)
     if not output.exists() and not output.is_symlink():
         os.rename(stage, output)
-        fsync_directory(output.parent)
+        try:
+            fsync_directory(output.parent)
+        except Exception as exc:
+            raise PublicationSyncError(output, None, str(exc)) from exc
         return None
     if output.is_symlink() or not output.is_dir():
         raise RepoError("output must be a real directory; symlinks are refused")
     atomic_exchange(output, stage)
-    fsync_directory(output.parent)
+    try:
+        fsync_directory(output.parent)
+    except Exception:
+        try:
+            atomic_exchange(output, stage)
+            fsync_directory(output.parent)
+        except Exception as recovery_error:
+            raise PublicationRecoveryError(stage, str(recovery_error)) from recovery_error
+        raise
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     previous = output.parent / f".{output.name}.previous.{stamp}.{uuid.uuid4().hex[:8]}"
     try:
         os.rename(stage, previous)
     except OSError:
-        atomic_exchange(output, stage)
+        try:
+            atomic_exchange(output, stage)
+            fsync_directory(output.parent)
+        except Exception as recovery_error:
+            raise PublicationRecoveryError(stage, str(recovery_error)) from recovery_error
         raise
-    fsync_directory(output.parent)
+    try:
+        fsync_directory(output.parent)
+    except Exception as exc:
+        raise PublicationSyncError(output, previous, str(exc)) from exc
     return previous
+
+
+def publish(stage: Path, output: Path) -> Path | None:
+    with publication_lock(output):
+        return _publish_locked(stage, output)
 
 
 def build(inputs: Iterable[Path], output: Path, suite: str, component: str,
@@ -460,7 +523,12 @@ def build(inputs: Iterable[Path], output: Path, suite: str, component: str,
         sign_release(release, fingerprint, keyring, signer_fingerprints)
         if uri:
             write_client_source(stage, uri, suite, component, architectures)
-        previous = publish(stage, output)
+        try:
+            previous = publish(stage, output)
+        except PublicationRecoveryError:
+            # Keep the old repository available for operator recovery.
+            stage = None
+            raise
         stage = None
         return previous
     finally:
@@ -469,6 +537,11 @@ def build(inputs: Iterable[Path], output: Path, suite: str, component: str,
 
 
 def rollback(previous: Path, output: Path, fingerprint: str) -> Path | None:
+    with publication_lock(output):
+        return _rollback_locked(previous, output, fingerprint)
+
+
+def _rollback_locked(previous: Path, output: Path, fingerprint: str) -> Path | None:
     fingerprint = require_fingerprint(fingerprint)
     output = output.absolute()
     previous = previous.absolute()
@@ -512,7 +585,7 @@ def rollback(previous: Path, output: Path, fingerprint: str) -> Path | None:
         raise RepoError("signed Release is missing Date or Valid-Until")
     release.write_text("\n".join(refreshed) + "\n", encoding="utf-8")
     sign_release(release, fingerprint, keyring, signer_fingerprints)
-    return publish(previous, output)
+    return _publish_locked(previous, output)
 
 
 def main(argv: list[str] | None = None) -> int:
