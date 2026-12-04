@@ -262,6 +262,32 @@ class UbuntuIsoLayerTests(unittest.TestCase):
                 with self.assertRaisesRegex(layers.IsoSourceError, "changed BIOS/UEFI boot choices"):
                     layers.compare_boot_catalogs(original, repacked)
 
+    def test_boot_catalog_allows_only_xorriso_uefi_partition_alignment_padding(self):
+        original = self.root / "boot-before.txt"
+        repacked = self.root / "boot-after.txt"
+        report = (
+            "El Torito catalog  : 1625  1\n"
+            "El Torito cat path : /boot.catalog\n"
+            "El Torito boot img :   1  BIOS  y   none  0x0000  0x00 {bios_size:>5}  3040\n"
+            "El Torito boot img :   2  UEFI  y   none  0x0000  0x00 {uefi_size:>5}  74\n"
+        )
+        original.write_text(report.format(uefi_size=10296, bios_size=4), encoding="utf-8")
+
+        repacked.write_text(report.format(uefi_size=12288, bios_size=4), encoding="utf-8")
+        layers.compare_boot_catalogs(original, repacked)
+
+        for invalid_size in (10297, 14336):
+            with self.subTest(invalid_size=invalid_size):
+                repacked.write_text(
+                    report.format(uefi_size=invalid_size, bios_size=4), encoding="utf-8"
+                )
+                with self.assertRaisesRegex(layers.IsoSourceError, "changed BIOS/UEFI boot choices"):
+                    layers.compare_boot_catalogs(original, repacked)
+
+        repacked.write_text(report.format(uefi_size=10296, bios_size=8), encoding="utf-8")
+        with self.assertRaisesRegex(layers.IsoSourceError, "changed BIOS/UEFI boot choices"):
+            layers.compare_boot_catalogs(original, repacked)
+
     def test_boot_catalog_requires_one_bios_and_one_uefi_entry(self):
         report = self.root / "boot-report.txt"
         report.write_text(

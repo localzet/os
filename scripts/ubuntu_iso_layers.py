@@ -214,11 +214,40 @@ def boot_catalog_signature(path: str | Path) -> tuple[str, tuple[tuple, ...]]:
 def compare_boot_catalogs(original: str | Path, repacked: str | Path) -> None:
     before = boot_catalog_signature(original)
     after = boot_catalog_signature(repacked)
-    if before != after:
+    if before == after:
+        return
+
+    same_except_uefi_alignment = (
+        before[0] == after[0]
+        and len(before[1]) == len(after[1])
+        and all(
+            old[:6] + old[7:] == new[:6] + new[7:]
+            and _uefi_load_size_after_alignment(old, new)
+            for old, new in zip(before[1], after[1])
+        )
+    )
+    if not same_except_uefi_alignment:
         raise IsoSourceError(
             "Repacked ISO changed BIOS/UEFI boot choices. "
             f"Original={before!r}; repacked={after!r}"
         )
+
+
+def _uefi_load_size_after_alignment(before: tuple, after: tuple) -> bool:
+    if before[6] == after[6]:
+        return True
+    if before[1] != "UEFI":
+        return False
+    try:
+        original_size = int(before[6])
+        repacked_size = int(after[6])
+    except (TypeError, ValueError):
+        return False
+    if original_size <= 1:
+        return False
+    # xorriso partition_cyl_align=all pads an appended EFI partition to this boundary.
+    expected_size = ((original_size + 2047) // 2048) * 2048
+    return repacked_size == expected_size
 
 
 def _main() -> None:
