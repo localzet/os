@@ -15,8 +15,13 @@
 - [x] Read-only SSD inventory, stable identity and layout revalidation.
 - [x] Current-checkout BIOS and UEFI install smoke, unchanged second disk, and standalone boot. Run `47167886970` passed install/reboot for both firmware modes from dedicated virtual SSDs; the non-target sentinel hash remained unchanged.
 - [ ] Interactive candidate with exact-image install and authenticated desktop test.
+- [ ] Safe Calamares integration with stable target identity checked before
+  any partition or bootloader write; current staging files do not provide this.
 - [ ] Physical dedicated-SSD validation, installer failure recovery and installed-system update testing.
 - [ ] License/source inventory, signed artifacts and release documentation.
+- [x] Local signed APT repository builder with local APT, tamper-rejection and
+  previous-publication tests; deployment, key provisioning and installed-OS
+  update remain open ([APT repository status](APT-REPOSITORY.md)).
 - [ ] Secure Boot, encryption and wider installation options.
 
 ## P2 — coherent desktop
