@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -9,6 +10,51 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class UbuntuIsoOverlayTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("xorriso"), "xorriso is required for this ISO command regression")
+    def test_xorriso_rm_delimiters_keep_following_map_commands_out_of_removal_list(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            old_root = base / "minimal.squashfs"
+            old_locale = base / "minimal.ru.squashfs"
+            new_root = base / "localzet.squashfs"
+            source_iso = base / "source.iso"
+            result_iso = base / "result.iso"
+            for path, content in (
+                (old_root, "old root"),
+                (old_locale, "old locale"),
+                (new_root, "new Localzet"),
+            ):
+                path.write_text(content, encoding="utf-8")
+            subprocess.run(
+                [
+                    "xorriso", "-outdev", str(source_iso),
+                    "-map", str(old_root), "/casper/minimal.squashfs",
+                    "-map", str(old_locale), "/casper/minimal.ru.squashfs",
+                    "-commit", "-end",
+                ],
+                check=True, capture_output=True, text=True,
+            )
+
+            subprocess.run(
+                [
+                    "xorriso", "-indev", str(source_iso), "-outdev", str(result_iso),
+                    "-overwrite", "on",
+                    "-rm", "/casper/minimal.squashfs", "--",
+                    "-rm", "/casper/minimal.ru.squashfs", "--",
+                    "-map", str(new_root), "/casper/localzet.squashfs",
+                    "-commit", "-end",
+                ],
+                check=True, capture_output=True, text=True,
+            )
+            listing = subprocess.run(
+                ["xorriso", "-indev", str(result_iso), "-find", "/", "-type", "f"],
+                check=True, capture_output=True, text=True,
+            ).stdout
+
+            self.assertIn("/casper/localzet.squashfs", listing)
+            self.assertNotIn("/casper/minimal.squashfs", listing)
+            self.assertNotIn("/casper/minimal.ru.squashfs", listing)
+
     def run_assembler_with_mocked_base(self, iso_files):
         temporary = tempfile.TemporaryDirectory()
         base = Path(temporary.name)
@@ -247,6 +293,7 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn('casper_layer=localzet.squashfs', assembler)
         self.assertIn('if [[ "$live_layer" == "$source_layer" ]]', assembler)
         self.assertIn('casper_map_args+=( -map', assembler)
+        self.assertIn('remove_args+=( -rm "$path" -- )', assembler)
         self.assertIn('"layerfs-path=$casper_layer"', assembler)
         self.assertIn('-extract /casper/initrd "$stage/base-initrd"', assembler)
         self.assertIn('[[ -s "$stage/base-initrd" ]]', assembler)

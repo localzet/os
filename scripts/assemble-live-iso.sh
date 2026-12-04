@@ -163,7 +163,8 @@ if [[ -n "$base" ]]; then
     while IFS= read -r entry; do
         path="${entry#\'}"
         path="${path%\'}"
-        [[ "$path" == /casper/*.squashfs ]] && remove_args+=( -rm "$path" )
+        # -rm consumes a variable-length argument list until its `--` delimiter.
+        [[ "$path" == /casper/*.squashfs ]] && remove_args+=( -rm "$path" -- )
     done < "$stage/base-files.txt"
 
     # Casper uses the Localzet live layer; Subiquity installs the Localzet root image.
