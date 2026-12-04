@@ -38,6 +38,18 @@ jobs:
         run: |
           set -euxo pipefail
           exec > >(tee -a "$RUNNER_TEMP/calamares-fetch.log") 2>&1
+          report_fetch_failure() {
+            status=$?
+            {
+              echo '## Calamares source/dependency failure details'
+              echo '```text'
+              grep -Ei '^(E:|Err:|W:|dpkg: error|unable to locate|temporary failure|sub-process)' \
+                "$RUNNER_TEMP/calamares-fetch.log" | tail -n 30 || tail -n 30 "$RUNNER_TEMP/calamares-fetch.log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit "$status"
+          }
+          trap report_fetch_failure ERR
           mkdir -p "$RUNNER_TEMP/calamares-build"
           cd "$RUNNER_TEMP/calamares-build"
           apt-get source calamares
