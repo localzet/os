@@ -245,7 +245,8 @@ diff --git a/modules/partition/core/PartitionCoreModule.cpp b/modules/partition/
 index d92c66f..f4ccc32 100644
 --- a/modules/partition/core/PartitionCoreModule.cpp
 +++ b/modules/partition/core/PartitionCoreModule.cpp
-@@ -60,0 +61 @@
+@@ -60,0 +61,2 @@
++#include "JobQueue.h"
 +#include <QCryptographicHash>
 @@ -61,0 +63,2 @@
 +#include <QFile>
