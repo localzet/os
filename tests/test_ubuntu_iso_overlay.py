@@ -86,6 +86,7 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn('[[ "${LOCALZET_BASE_ISO_VERIFIED:-}" == 1 ]]', builder)
         self.assertIn('[[ -f "$base_iso" && ! -L "$base_iso" && -r "$base_iso" ]]', builder)
         self.assertIn('tools=(xorriso dpkg-deb chroot systemctl python3 mount umount mountpoint cp)', builder)
+        self.assertIn('tools=(mmdebstrap dpkg-deb chroot systemctl mount umount)', builder)
         self.assertIn('python3 "$helper" layers "$install_sources" "$build/base-files.txt" --locale ru', builder)
         self.assertIn('mount -t overlay overlay', builder)
         self.assertIn('expected Ubuntu 26.04 (resolute)', builder)
@@ -118,18 +119,30 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
             desktop_deb.write_bytes(b"test package")
             (stub_bin / "chroot").write_text(
                 "#!/bin/sh\n"
-                "if [ \"$2\" = lsinitramfs ]; then printf '%s\\n' scripts/casper; fi\n"
+                "printf 'chroot %s\\n' \"$*\" >> \"$COMMAND_LOG\"\n"
+                "if [ \"$2\" = update-initramfs ] && [ \"${FAIL_UPDATE_INITRAMFS:-0}\" = 1 ]; then exit 7; fi\n"
                 "exit 0\n",
                 encoding="utf-8",
             )
             (stub_bin / "systemctl").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-            for stub in (stub_bin / "chroot", stub_bin / "systemctl"):
+            for name in ("mount", "umount"):
+                (stub_bin / name).write_text(
+                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$MOUNT_LOG\"\n"
+                    "if [ \"$1\" = \"${FAIL_UNMOUNT_TARGET:-/no-match}\" ]; then exit 9; fi\n"
+                    "exit 0\n",
+                    encoding="utf-8",
+                )
+            for stub in (stub_bin / "chroot", stub_bin / "systemctl", stub_bin / "mount", stub_bin / "umount"):
                 stub.chmod(0o755)
 
+            command_log = base / "commands.log"
+            mount_log = base / "mounts.log"
             env = os.environ.copy()
             env.update(
                 {
                     "PATH": f"{stub_bin}:{env['PATH']}",
+                    "COMMAND_LOG": str(command_log),
+                    "MOUNT_LOG": str(mount_log),
                     "LOCALZET_REPO": str(ROOT),
                     "LOCALZET_DESKTOP_DEB": str(desktop_deb),
                 }
@@ -151,6 +164,27 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
             self.assertIn('accent-color: "#5799f5"', whitelabel)
             self.assertIn('elevated-button-color: "#5799f5"', whitelabel)
             self.assertIn('elevated-button-text-color: "#091120"', whitelabel)
+            mounted = mount_log.read_text(encoding="utf-8")
+            self.assertIn("--bind /dev", mounted)
+            self.assertIn("-t proc proc", mounted)
+            self.assertIn("-t sysfs sysfs", mounted)
+            self.assertIn("-t tmpfs -o mode=755 tmpfs", mounted)
+            self.assertIn("update-initramfs -u -k all", command_log.read_text(encoding="utf-8"))
+
+            failing_env = env | {
+                "FAIL_UPDATE_INITRAMFS": "1",
+                "FAIL_UNMOUNT_TARGET": str(rootfs / "run"),
+            }
+            failed = subprocess.run(
+                ["bash", str(ROOT / "packaging/live/customize-rootfs.sh"), str(rootfs)],
+                env=failing_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(failed.returncode, 7, failed.stdout + failed.stderr)
+            self.assertIn("Failed to unmount rootfs runtime filesystems", failed.stderr)
+            self.assertIn(str(rootfs / "run"), failed.stderr)
 
     def test_assembler_rejects_missing_base_iso_and_requires_official_casper_paths(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -211,6 +245,9 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn('python3 "$helper" patch-grub', assembler)
         self.assertIn('layerfs-path=localzet.live.squashfs', assembler)
         self.assertIn('/casper/localzet.live.squashfs', assembler)
+        self.assertIn('-extract /casper/initrd "$stage/base-initrd"', assembler)
+        self.assertIn('[[ -s "$stage/base-initrd" ]]', assembler)
+        self.assertIn('[[ "$path" == /casper/*.squashfs ]]', assembler)
         self.assertNotIn('/casper/filesystem.squashfs', assembler)
 
 

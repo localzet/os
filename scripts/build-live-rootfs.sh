@@ -22,7 +22,7 @@ if [[ -n "$base_iso" ]]; then
     base_iso="$(realpath -e -- "$base_iso")"
     tools=(xorriso dpkg-deb chroot systemctl python3 mount umount mountpoint cp)
 else
-    tools=(mmdebstrap dpkg-deb chroot systemctl)
+    tools=(mmdebstrap dpkg-deb chroot systemctl mount umount)
     keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
     [[ -r "$keyring" ]] || { echo "Missing Ubuntu archive keyring" >&2; exit 2; }
 fi

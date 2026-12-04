@@ -57,16 +57,21 @@ kernels=("$root"/boot/vmlinuz-*)
 kernel="${kernels[0]}"
 release="${kernel##*/vmlinuz-}"
 initrd="$root/boot/initrd.img-$release"
-[[ -f "$kernel" && ! -L "$kernel" && -f "$initrd" && ! -L "$initrd" ]] || {
-    echo "Kernel/initramfs missing or symlinked" >&2; exit 2;
+[[ -f "$kernel" && ! -L "$kernel" ]] || {
+    echo "Kernel missing or symlinked" >&2; exit 2;
 }
+if [[ -z "$base" && ( ! -f "$initrd" || -L "$initrd" ) ]]; then
+    echo "Kernel/initramfs missing or symlinked" >&2; exit 2;
+fi
 
 mkdir -p -- "$(dirname "$out")"
 stage="$(mktemp -d -- "$(dirname "$out")/.localzet-iso.XXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT
 mkdir -p "$stage/tree/casper" "$stage/tree/boot/grub" "$stage/tree/.disk"
 install -m 0644 "$kernel" "$stage/tree/casper/vmlinuz"
-install -m 0644 "$initrd" "$stage/tree/casper/initrd"
+if [[ -z "$base" ]]; then
+    install -m 0644 "$initrd" "$stage/tree/casper/initrd"
+fi
 install -m 0644 "$repo/packaging/live/grub.cfg" "$stage/tree/boot/grub/grub.cfg"
 if [[ "${LOCALZET_INSTALL_TEST:-0}" == 1 ]]; then
     [[ -f "$root/usr/lib/localzet/vm-install-test.sh" ]]
@@ -97,6 +102,8 @@ if [[ -n "$base" ]]; then
     done
     xorriso -osirrox on -indev "$base" \
         -extract /casper/install-sources.yaml "$stage/base-install-sources.yaml" \
+        -extract /casper/vmlinuz "$stage/base-vmlinuz" \
+        -extract /casper/initrd "$stage/base-initrd" \
         -extract /boot/grub/grub.cfg "$stage/base-grub.cfg" -end \
         > "$stage/extract-metadata.log" 2>&1 || {
             cat "$stage/extract-metadata.log" >&2; echo "Cannot read Ubuntu ISO metadata" >&2; exit 2;
@@ -120,6 +127,9 @@ if [[ -n "$base" ]]; then
         > "$stage/kernel-check.log" 2>&1 || { cat "$stage/kernel-check.log" >&2; exit 2; }
     cmp -s "$kernel" "$stage/base-vmlinuz" || {
         echo "Rootfs kernel differs from Ubuntu ISO casper/vmlinuz" >&2; exit 2;
+    }
+    [[ -s "$stage/base-initrd" ]] || {
+        echo "Ubuntu ISO Casper initrd is empty" >&2; exit 2;
     }
 
     # Preserve upstream checksums and add the Localzet source and boot configuration.

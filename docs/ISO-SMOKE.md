@@ -75,6 +75,7 @@ shutdown, including on timeout; CI uploads it when available. No screenshot is
 proof of successful boot by itself.
 
 Early boot debugging also mirrors GRUB output to serial and selects explicit
-QEMU CPU models (host for KVM, max for TCG). The build checks that the generated
-initramfs actually contains the Casper boot script. These checks address
-possible early boot failures; they do not prove the cause of earlier timeouts.
+QEMU CPU models (host for KVM, max for TCG). The installed root gets a Dracut-
+generated initramfs with runtime filesystems mounted in chroot; Live boot retains
+the Ubuntu Desktop ISO's verified Casper initrd. BIOS and UEFI runtime tests
+validate the assembled boot path.
