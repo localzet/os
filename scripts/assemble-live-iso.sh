@@ -186,16 +186,8 @@ if [[ -n "$base" ]]; then
             cat "$stage/repack.log" >&2; echo "Failed to update Ubuntu ISO" >&2; exit 2;
         }
     xorriso -indev "$stage/image.iso" -report_el_torito plain > "$stage/boot-catalog.txt" 2>&1
-    if ! grep -q 'BIOS' "$stage/boot-catalog.txt" || ! grep -q 'UEFI' "$stage/boot-catalog.txt"; then
-        echo "Repacked ISO lost BIOS or UEFI boot entries" >&2; exit 2;
-    fi
-    for report in "$stage/base-boot-catalog.txt" "$stage/boot-catalog.txt"; do
-        awk '/^El Torito (cat path|boot img|img path|img opts)/ { if ($3 == "boot" && $4 == "img") $NF = ""; print }' \
-            "$report" > "$report.entries"
-    done
-    cmp -s "$stage/base-boot-catalog.txt.entries" "$stage/boot-catalog.txt.entries" || {
-        echo "Repacked ISO changed BIOS/UEFI boot entries" >&2; exit 2;
-    }
+    python3 "$helper" compare-boot-catalogs \
+        "$stage/base-boot-catalog.txt" "$stage/boot-catalog.txt"
     # Confirm the installer source and Casper boot configuration survived repacking.
     xorriso -indev "$stage/image.iso" -osirrox on -extract /casper/install-sources.yaml \
         "$stage/install-sources.yaml" > "$stage/metadata-check.log" 2>&1 || {

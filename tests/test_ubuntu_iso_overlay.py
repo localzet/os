@@ -10,6 +10,56 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class UbuntuIsoOverlayTests(unittest.TestCase):
+    @unittest.skipUnless(
+        shutil.which("xorriso") and shutil.which("grub-mkrescue"),
+        "xorriso and GRUB are required for the El Torito replay regression",
+    )
+    def test_xorriso_boot_catalog_comparison_survives_repacking_bios_and_uefi(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            tree = base / "tree"
+            (tree / "boot/grub").mkdir(parents=True)
+            (tree / "boot/grub/grub.cfg").write_text(
+                'set timeout=1\nmenuentry "test" { echo test }\n', encoding="utf-8"
+            )
+            source_iso = base / "source.iso"
+            result_iso = base / "result.iso"
+            report_before = base / "before.txt"
+            report_after = base / "after.txt"
+            added = base / "added-file"
+            added.write_text("test", encoding="utf-8")
+            subprocess.run(
+                ["grub-mkrescue", "-o", str(source_iso), str(tree)],
+                check=True, capture_output=True, text=True,
+            )
+
+            def write_report(image, target):
+                with target.open("w", encoding="utf-8") as output:
+                    subprocess.run(
+                        ["xorriso", "-indev", str(image), "-report_el_torito", "plain"],
+                        check=True, stdout=output, stderr=subprocess.DEVNULL,
+                    )
+
+            write_report(source_iso, report_before)
+            subprocess.run(
+                [
+                    "xorriso", "-indev", str(source_iso), "-outdev", str(result_iso),
+                    "-boot_image", "any", "replay", "-boot_image", "any",
+                    "partition_cyl_align=all", "-overwrite", "on", "-map", str(added),
+                    "/added-file", "-commit", "-end",
+                ],
+                check=True, capture_output=True, text=True,
+            )
+            write_report(result_iso, report_after)
+
+            subprocess.run(
+                [
+                    "python3", str(ROOT / "scripts/ubuntu_iso_layers.py"),
+                    "compare-boot-catalogs", str(report_before), str(report_after),
+                ],
+                check=True, capture_output=True, text=True,
+            )
+
     @unittest.skipUnless(shutil.which("xorriso"), "xorriso is required for this ISO command regression")
     def test_xorriso_removal_commands_do_not_consume_following_map_operations(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -300,6 +350,8 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn('casper_map_args+=( -map', assembler)
         self.assertIn('printf -- "-rm \'%s\'\\n" "$path" >> "$remove_commands"', assembler)
         self.assertIn('-options_from_file "$remove_commands"', assembler)
+        self.assertIn('compare-boot-catalogs', assembler)
+        self.assertNotIn('Repacked ISO changed BIOS/UEFI boot entries', assembler)
         self.assertIn('"layerfs-path=$casper_layer"', assembler)
         self.assertIn('-extract /casper/initrd "$stage/base-initrd"', assembler)
         self.assertIn('[[ -s "$stage/base-initrd" ]]', assembler)

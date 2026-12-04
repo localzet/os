@@ -228,6 +228,52 @@ class UbuntuIsoLayerTests(unittest.TestCase):
         self.assertEqual(patched.count("layerfs-path="), 1)
         self.assertNotIn("layerfs-path=ubuntu.live.squashfs", patched)
 
+    def test_boot_catalog_signature_ignores_regenerated_addresses_but_keeps_choices(self):
+        original = self.root / "boot-before.txt"
+        repacked = self.root / "boot-after.txt"
+        report = (
+            "El Torito catalog  : 1625  1\n"
+            "El Torito cat path : /boot.catalog\n"
+            "El Torito boot img :   1  BIOS  y   none  0x0000  0x00      4        {bios_lba}\n"
+            "El Torito boot img :   2  UEFI  y   none  0x0000  0x00   5760          {uefi_lba}\n"
+            "El Torito img path :   1  /boot/grub/i386-pc/eltorito.img\n"
+            "El Torito img opts :   1  boot-info-table grub2-boot-info\n"
+            "El Torito img path :   2  /efi.img\n"
+        )
+        original.write_text(report.format(bios_lba=3040, uefi_lba=74), encoding="utf-8")
+        repacked.write_text(report.format(bios_lba=3072, uefi_lba=106), encoding="utf-8")
+
+        layers.compare_boot_catalogs(original, repacked)
+
+        repacked.write_text(
+            report.format(bios_lba=3072, uefi_lba=106).replace("/efi.img", "/efi-other.img"),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(layers.IsoSourceError, "changed BIOS/UEFI boot choices"):
+            layers.compare_boot_catalogs(original, repacked)
+
+        invalid_choices = (
+            report.format(bios_lba=3072, uefi_lba=106).replace("0x00   5760", "0x00   4096"),
+            report.format(bios_lba=3072, uefi_lba=106).replace("UEFI  y   none", "UEFI  n   none"),
+        )
+        for invalid in invalid_choices:
+            with self.subTest(invalid=invalid):
+                repacked.write_text(invalid, encoding="utf-8")
+                with self.assertRaisesRegex(layers.IsoSourceError, "changed BIOS/UEFI boot choices"):
+                    layers.compare_boot_catalogs(original, repacked)
+
+    def test_boot_catalog_requires_one_bios_and_one_uefi_entry(self):
+        report = self.root / "boot-report.txt"
+        report.write_text(
+            "El Torito catalog  : 1625  1\n"
+            "El Torito cat path : /boot.catalog\n"
+            "El Torito boot img :   1  BIOS  y   none  0x0000  0x00      4        3040\n"
+            "El Torito img path :   1  /boot/grub/i386-pc/eltorito.img\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(layers.IsoSourceError, "exactly one BIOS and one UEFI"):
+            layers.boot_catalog_signature(report)
+
 
 if __name__ == "__main__":
     unittest.main()
