@@ -36,6 +36,8 @@ jobs:
           sudo apt-get update
       - name: Fetch exact Ubuntu Calamares source and build dependencies
         run: |
+          set -euxo pipefail
+          exec > >(tee -a "$RUNNER_TEMP/calamares-fetch.log") 2>&1
           mkdir -p "$RUNNER_TEMP/calamares-build"
           cd "$RUNNER_TEMP/calamares-build"
           apt-get source calamares
@@ -54,6 +56,14 @@ jobs:
           patch_root="$(realpath "$patch_root")"
           printf '%s\n' "$source_dir" > "$RUNNER_TEMP/calamares-source-dir"
           printf '%s\n' "$patch_root" > "$RUNNER_TEMP/calamares-patch-root"
+      - name: Upload source fetch log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: calamares-source-fetch-log
+          path: ${{ runner.temp }}/calamares-fetch.log
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Apply Localzet guard and build Debian binaries
         run: |
           source_dir="$(cat "$RUNNER_TEMP/calamares-source-dir")"
