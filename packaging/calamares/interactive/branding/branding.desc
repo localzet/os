@@ -1,0 +1,23 @@
+---
+componentName: localzet-experimental
+welcomeStyleCalamares: false
+windowExpanding: normal
+windowSize: 900px,600px
+windowPlacement: center
+sidebar: widget
+navigation: widget
+strings:
+  productName: Localzet OS
+  shortProductName: Localzet
+  version: Experimental
+  shortVersion: Experimental
+  versionedName: Localzet OS Experimental
+  shortVersionedName: Localzet OS
+  bootloaderEntryName: Localzet
+  productUrl: ""
+  supportUrl: ""
+  knownIssuesUrl: ""
+  releaseNotesUrl: ""
+  donateUrl: ""
+images:
+  productWelcome: localzet-symbol.svg

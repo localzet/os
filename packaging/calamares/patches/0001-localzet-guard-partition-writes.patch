@@ -1,0 +1,486 @@
+diff --git a/modules/bootloader/main.py b/modules/bootloader/main.py
+index 0a9e965..5dabe6e 100644
+--- a/modules/bootloader/main.py
++++ b/modules/bootloader/main.py
+@@ -23,0 +24 @@ import fileinput
++import hashlib
+@@ -26,0 +28 @@ import shutil
++import stat
+@@ -48,0 +51,66 @@ def pretty_name():
++def _localzet_sysfs_device(device_path):
++    device_stat = os.stat(device_path)
++    if not stat.S_ISBLK(device_stat.st_mode):
++        raise ValueError("boot target is not a block device")
++    major = os.major(device_stat.st_rdev)
++    minor = os.minor(device_stat.st_rdev)
++    sysfs_path = os.path.realpath("/sys/dev/block/{:d}:{:d}".format(major, minor))
++    if not sysfs_path or not os.path.isdir(sysfs_path):
++        raise ValueError("boot target has no sysfs device path")
++    return sysfs_path, major, minor
++
++
++def _localzet_disk_identity(device_path):
++    sysfs_path, major, minor = _localzet_sysfs_device(device_path)
++    def read_attribute(name):
++        try:
++            with open(os.path.join(sysfs_path, "device", name), "rb") as attribute:
++                return attribute.read().strip()
++        except OSError:
++            return b""
++
++    serial = read_attribute("serial")
++    wwid = read_attribute("wwid")
++    if not serial and not wwid:
++        raise ValueError("boot target has no readable serial or WWID")
++    identity = (os.fsencode(device_path) + b"\n" + str(major).encode() + b":"
++                + str(minor).encode() + b"\n" + os.fsencode(sysfs_path) + b"\n"
++                + serial + b"\n" + wwid)
++    return hashlib.sha256(identity).hexdigest(), sysfs_path
++
++
++def _localzet_partition_on_target(partition_path, target_sysfs):
++    partition_sysfs, _major, _minor = _localzet_sysfs_device(partition_path)
++    if not os.path.exists(os.path.join(partition_sysfs, "partition")):
++        return False
++    return os.path.dirname(partition_sysfs) == target_sysfs
++
++
++def _localzet_verify_install_targets():
++    gs = libcalamares.globalstorage
++    target_device = gs.value("localzetTargetDisk")
++    expected_identity = gs.value("localzetTargetIdentity")
++    if not target_device or not expected_identity:
++        raise ValueError("Localzet target identity was not recorded before installation")
++
++    current_identity, target_sysfs = _localzet_disk_identity(target_device)
++    if current_identity != expected_identity:
++        raise ValueError("selected disk serial/WWID changed during installation")
++
++    partitions = gs.value("partitions") or []
++    roots = [p for p in partitions if p.get("mountPoint") == "/"]
++    if len(roots) != 1 or not _localzet_partition_on_target(roots[0]["device"], target_sysfs):
++        raise ValueError("root filesystem is not on the selected installation disk")
++
++    firmware_type = gs.value("firmwareType")
++    if firmware_type == "efi":
++        efi_mount = gs.value("efiSystemPartition")
++        esps = [p for p in partitions if p.get("mountPoint") == efi_mount]
++        if len(esps) != 1 or not _localzet_partition_on_target(esps[0]["device"], target_sysfs):
++            raise ValueError("EFI System Partition is not uniquely located on the selected disk")
++    else:
++        bootloader = gs.value("bootLoader")
++        if not bootloader or not _localzet_sysfs_device(bootloader.get("installPath", ""))[0] == target_sysfs:
++            raise ValueError("BIOS bootloader target is not the selected installation disk")
++
++
+@@ -510,0 +579 @@ def install_clr_boot_manager():
++    _localzet_verify_install_targets()
+@@ -532,0 +602 @@ def install_systemd_boot(efi_directory):
++    _localzet_verify_install_targets()
+@@ -589,0 +660 @@ def run_grub_mkconfig(partitions, output_file):
++    _localzet_verify_install_targets()
+@@ -608,0 +680 @@ def run_grub_install(fw_type, partitions, efi_directory):
++    _localzet_verify_install_targets()
+@@ -661,0 +734 @@ def install_grub(efi_directory, fw_type):
++    _localzet_verify_install_targets()
+@@ -722,0 +796 @@ def install_secureboot(efi_directory):
++    _localzet_verify_install_targets()
+@@ -820,0 +895 @@ def install_refind(efi_directory):
++    _localzet_verify_install_targets()
+@@ -847,0 +923 @@ def prepare_bootloader(fw_type):
++    _localzet_verify_install_targets()
+@@ -925,0 +1002 @@ def run():
++        _localzet_verify_install_targets()
+@@ -926,0 +1004,8 @@ def run():
++    except ValueError as e:
++        libcalamares.utils.warning("Localzet refused to install the bootloader: " + str(e))
++        return (_("Unsafe bootloader target"),
++                _("The selected disk or its root/EFI partition changed. No bootloader write was started."))
++    except (OSError, KeyError) as e:
++        libcalamares.utils.warning("Localzet could not verify the bootloader target: " + str(e))
++        return (_("Unsafe bootloader target"),
++                _("The selected disk could not be verified. No bootloader write was started."))
+diff --git a/modules/bootloader/tests/CMakeTests.txt b/modules/bootloader/tests/CMakeTests.txt
+index e135292..8627081 100644
+--- a/modules/bootloader/tests/CMakeTests.txt
++++ b/modules/bootloader/tests/CMakeTests.txt
+@@ -10,0 +11,6 @@ add_test(
++
++add_test(
++    NAME test-localzet-target-guard
++    COMMAND env PYTHONPATH=.: python3 ${CMAKE_CURRENT_LIST_DIR}/test-localzet-target-guard.py
++    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
++)
+diff --git a/modules/bootloader/tests/test-localzet-target-guard.py b/modules/bootloader/tests/test-localzet-target-guard.py
+new file mode 100644
+index 0000000..309a4ea
+--- /dev/null
++++ b/modules/bootloader/tests/test-localzet-target-guard.py
+@@ -0,0 +1,81 @@
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""Localzet boot-target assertions for the constrained disk install path."""
++import libcalamares
++
++
++class GlobalStorage:
++    def __init__(self, values):
++        self.values = values
++
++    def value(self, key):
++        return self.values.get(key)
++
++
++libcalamares.globalstorage = GlobalStorage({})
++from src.modules.bootloader import main
++
++
++def verify(values, identity=("digest", "/sys/target"), partition_map=None, boot_path=None):
++    libcalamares.globalstorage = GlobalStorage(values)
++    main._localzet_disk_identity = lambda _path: identity
++    if partition_map is not None:
++        main._localzet_partition_on_target = partition_map
++    if boot_path is not None:
++        main._localzet_sysfs_device = boot_path
++    main._localzet_verify_install_targets()
++
++
++base = {
++    "localzetTargetDisk": "/dev/sda",
++    "localzetTargetIdentity": "digest",
++    "firmwareType": "efi",
++    "efiSystemPartition": "/boot/efi",
++    "partitions": [
++        {"device": "/dev/sda2", "mountPoint": "/"},
++        {"device": "/dev/sda1", "mountPoint": "/boot/efi"},
++    ],
++}
++verify(base, partition_map=lambda _path, _target: True)
++
++try:
++    verify(base, identity=("changed", "/sys/target"), partition_map=lambda _path, _target: True)
++    raise AssertionError("changed disk identity was accepted")
++except ValueError:
++    pass
++
++try:
++    verify(base, partition_map=lambda path, _target: path != "/dev/sda1")
++    raise AssertionError("ESP on a secondary disk was accepted")
++except ValueError:
++    pass
++
++bios = dict(base)
++bios["firmwareType"] = "bios"
++bios["bootLoader"] = {"installPath": "/dev/sdb"}
++bios["partitions"] = [{"device": "/dev/sda2", "mountPoint": "/"}]
++try:
++    verify(bios,
++           partition_map=lambda _path, _target: True,
++           boot_path=lambda _path: ("/sys/other", 8, 16))
++    raise AssertionError("BIOS bootloader on a secondary disk was accepted")
++except ValueError:
++    pass
++
++wrong_root = dict(base)
++wrong_root["partitions"] = [
++    {"device": "/dev/sdb2", "mountPoint": "/"},
++    {"device": "/dev/sda1", "mountPoint": "/boot/efi"},
++]
++try:
++    verify(wrong_root, partition_map=lambda path, _target: path != "/dev/sdb2")
++    raise AssertionError("root partition on a secondary disk was accepted")
++except ValueError:
++    pass
++
++missing_identity = dict(base)
++missing_identity["localzetTargetIdentity"] = None
++try:
++    verify(missing_identity, partition_map=lambda _path, _target: True)
++    raise AssertionError("missing target identity was accepted")
++except ValueError:
++    pass
+diff --git a/modules/partition/PartitionViewStep.cpp b/modules/partition/PartitionViewStep.cpp
+index f356c71..1aeedad 100644
+--- a/modules/partition/PartitionViewStep.cpp
++++ b/modules/partition/PartitionViewStep.cpp
+@@ -39,0 +40 @@
++#include <QCheckBox>
+@@ -305,0 +307,10 @@ PartitionViewStep::createSummaryWidget() const
++        const QString serial = info.serial.isEmpty() ? tr( "unavailable" ) : info.serial;
++        const QString wwid = info.wwid.isEmpty() ? tr( "unavailable" ) : info.wwid;
++        auto* identityLabel = new QLabel;
++        identityLabel->setTextFormat( Qt::PlainText );
++        identityLabel->setWordWrap( true );
++        identityLabel->setText( tr( "Target disk: %1\nModel: %2\nSerial: %3\nWWID: %4\n"
++                                    "The partition preview below shows the changes planned for this disk." )
++                                    .arg( info.deviceNode, info.deviceName, serial, wwid ) );
++        formLayout->addRow( identityLabel );
++
+@@ -359,0 +371,25 @@ PartitionViewStep::createSummaryWidget() const
++    auto* confirmation = new QCheckBox;
++    confirmation->setObjectName( QStringLiteral( "localzetTargetEraseConfirmation" ) );
++    const bool oneTarget = list.length() == 1;
++    const QString targetName = oneTarget ? list.first().deviceName : tr( "multiple disks" );
++    const QString targetNode = oneTarget ? list.first().deviceNode : QString();
++    const QString targetSerial = oneTarget && !list.first().serial.isEmpty()
++        ? list.first().serial
++        : tr( "unavailable" );
++    const QString targetWwid = oneTarget && !list.first().wwid.isEmpty()
++        ? list.first().wwid
++        : tr( "unavailable" );
++    const bool stableIdentityAvailable = oneTarget
++        && ( !list.first().serial.isEmpty() || !list.first().wwid.isEmpty() );
++    confirmation->setEnabled( stableIdentityAvailable );
++    if ( stableIdentityAvailable )
++    {
++        confirmation->setText( tr( "I understand that the installation will erase disk %1 (%2), "
++                                   "serial %3, WWID %4." )
++                                   .arg( targetNode, targetName, targetSerial, targetWwid ) );
++    }
++    else
++    {
++        confirmation->setText( tr( "Installation is blocked: one disk with a readable serial or WWID is required." ) );
++    }
++    formLayout->addRow( confirmation );
+diff --git a/modules/partition/core/PartitionCoreModule.cpp b/modules/partition/core/PartitionCoreModule.cpp
+index d92c66f..f4ccc32 100644
+--- a/modules/partition/core/PartitionCoreModule.cpp
++++ b/modules/partition/core/PartitionCoreModule.cpp
+@@ -60,0 +61 @@
++#include <QCryptographicHash>
+@@ -61,0 +63,2 @@
++#include <QFile>
++#include <QFileInfo>
+@@ -65,0 +69,4 @@
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
++#include <utility>
++
+@@ -69,0 +77,100 @@ using Calamares::Partition::PartitionIterator;
++static QByteArray
++readSysfsAttribute( const QString& path )
++{
++    QFile file( path );
++    if ( !file.open( QIODevice::ReadOnly ) )
++    {
++        return {};
++    }
++    return file.readAll().trimmed();
++}
++
++static QString
++diskSysfsPath( const QString& deviceNode )
++{
++    struct stat status;
++    const QByteArray node = QFile::encodeName( deviceNode );
++    if ( ::stat( node.constData(), &status ) != 0 || !S_ISBLK( status.st_mode ) )
++    {
++        return {};
++    }
++    const QString sysfsLink = QStringLiteral( "/sys/dev/block/%1:%2" )
++                                  .arg( major( status.st_rdev ) )
++                                  .arg( minor( status.st_rdev ) );
++    return QFileInfo( sysfsLink ).canonicalFilePath();
++}
++
++static QByteArray
++diskAttribute( const QString& deviceNode, const QString& attribute )
++{
++    const QString sysfsDevice = diskSysfsPath( deviceNode );
++    if ( sysfsDevice.isEmpty() )
++    {
++        return {};
++    }
++    return readSysfsAttribute( sysfsDevice + QStringLiteral( "/device/" ) + attribute );
++}
++
++static QByteArray
++diskIdentity( const QString& deviceNode )
++{
++    struct stat status;
++    const QByteArray node = QFile::encodeName( deviceNode );
++    if ( ::stat( node.constData(), &status ) != 0 || !S_ISBLK( status.st_mode ) )
++    {
++        return {};
++    }
++
++    const QString sysfsDevice = diskSysfsPath( deviceNode );
++    if ( sysfsDevice.isEmpty() )
++    {
++        return {};
++    }
++
++    const QByteArray serial = diskAttribute( deviceNode, QStringLiteral( "serial" ) );
++    const QByteArray wwid = diskAttribute( deviceNode, QStringLiteral( "wwid" ) );
++    if ( serial.isEmpty() && wwid.isEmpty() )
++    {
++        return {};
++    }
++
++    const QByteArray identity = node + '\n' + QByteArray::number( major( status.st_rdev ) ) + ':'
++        + QByteArray::number( minor( status.st_rdev ) ) + '\n' + QFile::encodeName( sysfsDevice ) + '\n'
++        + serial + '\n' + wwid;
++    return QCryptographicHash::hash( identity, QCryptographicHash::Sha256 );
++}
++
++class TargetIdentityGuardJob final : public Calamares::Job
++{
++public:
++    TargetIdentityGuardJob( QString deviceNode, QByteArray expectedIdentity, QString failure = {} )
++        : m_deviceNode( std::move( deviceNode ) )
++        , m_expectedIdentity( std::move( expectedIdentity ) )
++        , m_failure( std::move( failure ) )
++    {
++    }
++
++    QString prettyName() const override { return tr( "Verifying target disk identity…", "@status" ); }
++    QString prettyStatusMessage() const override { return prettyName(); }
++
++    Calamares::JobResult exec() override
++    {
++        if ( !m_failure.isEmpty() )
++        {
++            return Calamares::JobResult::error( tr( "Unsafe install target" ), m_failure );
++        }
++        if ( m_expectedIdentity.isEmpty() || diskIdentity( m_deviceNode ) != m_expectedIdentity )
++        {
++            return Calamares::JobResult::error(
++                tr( "Target disk changed" ),
++                tr( "The selected disk identity is missing or changed. No further partition operation was started." ) );
++        }
++        return Calamares::JobResult::ok();
++    }
++
++private:
++    QString m_deviceNode;
++    QByteArray m_expectedIdentity;
++    QString m_failure;
++};
++
+@@ -134,0 +242,3 @@ struct PartitionCoreModule::DeviceInfo
++    const QByteArray targetIdentity;
++    const QByteArray serial;
++    const QByteArray wwid;
+@@ -205,0 +316,3 @@ PartitionCoreModule::DeviceInfo::DeviceInfo( Device* _device )
++    , targetIdentity( diskIdentity( _device->deviceNode() ) )
++    , serial( diskAttribute( _device->deviceNode(), QStringLiteral( "serial" ) ) )
++    , wwid( diskAttribute( _device->deviceNode(), QStringLiteral( "wwid" ) ) )
+@@ -651,0 +765,42 @@ PartitionCoreModule::jobs( const Config* config ) const
++    const DeviceInfo* target = nullptr;
++    int dirtyDeviceCount = 0;
++    QString targetFailure;
++    for ( const auto* info : m_deviceInfos )
++    {
++        if ( !info->isDirty() )
++        {
++            continue;
++        }
++        ++dirtyDeviceCount;
++        if ( info->device->type() != Device::Type::Disk_Device )
++        {
++            targetFailure = QStringLiteral( "Only one physical disk may be modified in this installer." );
++            break;
++        }
++        target = info;
++    }
++    if ( targetFailure.isEmpty() && dirtyDeviceCount != 1 )
++    {
++        targetFailure = QStringLiteral( "Select exactly one physical target disk before continuing." );
++    }
++    if ( targetFailure.isEmpty() && target && target->targetIdentity.isEmpty() )
++    {
++        targetFailure = QStringLiteral( "The selected disk has no readable stable serial or WWID." );
++    }
++    if ( target && targetFailure.isEmpty() )
++    {
++        auto* storage = Calamares::JobQueue::instance()->globalStorage();
++        storage->insert( "localzetTargetDisk", target->device->deviceNode() );
++        storage->insert( "localzetTargetIdentity", QString::fromLatin1( target->targetIdentity.toHex() ) );
++    }
++    if ( targetFailure.isEmpty() && target && !m_bootLoaderInstallPath.isEmpty()
++         && m_bootLoaderInstallPath != target->device->deviceNode() )
++    {
++        targetFailure = QStringLiteral( "The bootloader target must be the same physical disk as the partition target." );
++    }
++    if ( !targetFailure.isEmpty() )
++    {
++        lst << Calamares::job_ptr( new TargetIdentityGuardJob( {}, {}, targetFailure ) );
++        return lst;
++    }
++
+@@ -666,0 +822,5 @@ PartitionCoreModule::jobs( const Config* config ) const
++    if ( target )
++    {
++        lst << Calamares::job_ptr(
++            new TargetIdentityGuardJob( target->device->deviceNode(), target->targetIdentity ) );
++    }
+@@ -678,0 +839,2 @@ PartitionCoreModule::jobs( const Config* config ) const
++            lst << Calamares::job_ptr(
++                new TargetIdentityGuardJob( info->device->deviceNode(), info->targetIdentity ) );
+@@ -691 +853,9 @@ PartitionCoreModule::jobs( const Config* config ) const
+-        lst << info->jobs();
++        if ( info == target )
++        {
++            for ( const auto& job : info->jobs() )
++            {
++                lst << Calamares::job_ptr(
++                    new TargetIdentityGuardJob( info->device->deviceNode(), info->targetIdentity ) );
++                lst << job;
++            }
++        }
+@@ -1208,0 +1379,2 @@ PartitionCoreModule::createSummaryInfo() const
++        summaryInfo.serial = QString::fromLatin1( deviceInfo->serial );
++        summaryInfo.wwid = QString::fromLatin1( deviceInfo->wwid );
+diff --git a/modules/summary/SummaryPage.cpp b/modules/summary/SummaryPage.cpp
+index 41881e4..aa86241 100644
+--- a/modules/summary/SummaryPage.cpp
++++ b/modules/summary/SummaryPage.cpp
+@@ -26,0 +27 @@
++#include <QCheckBox>
+@@ -130,0 +132 @@ SummaryPage::buildWidgets( Config* config, SummaryViewStep* viewstep )
++    m_localzetConfirmation.clear();
+@@ -150,0 +153,9 @@ SummaryPage::buildWidgets( Config* config, SummaryViewStep* viewstep )
++        if ( widget )
++        {
++            auto* confirmation = widget->findChild< QCheckBox* >( QStringLiteral( "localzetTargetEraseConfirmation" ) );
++            if ( confirmation )
++            {
++                m_localzetConfirmation = confirmation;
++                connect( confirmation, &QCheckBox::toggled, viewstep, &Calamares::ViewStep::nextStatusChanged );
++            }
++        }
+@@ -175,0 +187,13 @@ SummaryPage::cleanup()
++    m_localzetConfirmation.clear();
++}
++
++bool
++SummaryPage::localzetConfirmationRequired() const
++{
++    return !m_localzetConfirmation.isNull();
++}
++
++bool
++SummaryPage::localzetConfirmed() const
++{
++    return m_localzetConfirmation && m_localzetConfirmation->isEnabled() && m_localzetConfirmation->isChecked();
+diff --git a/modules/summary/SummaryPage.h b/modules/summary/SummaryPage.h
+index 9976020..5ec86a3 100644
+--- a/modules/summary/SummaryPage.h
++++ b/modules/summary/SummaryPage.h
+@@ -14,0 +15 @@
++#include <QPointer>
+@@ -20,0 +22 @@ class QLabel;
++class QCheckBox;
+@@ -53,0 +56,2 @@ public:
++    bool localzetConfirmationRequired() const;
++    bool localzetConfirmed() const;
+@@ -58,0 +63 @@ private:
++    QPointer< QCheckBox > m_localzetConfirmation;
+diff --git a/modules/summary/SummaryViewStep.cpp b/modules/summary/SummaryViewStep.cpp
+index 9d63d0d..ac0018b 100644
+--- a/modules/summary/SummaryViewStep.cpp
++++ b/modules/summary/SummaryViewStep.cpp
+@@ -52 +52 @@ SummaryViewStep::isNextEnabled() const
+-    return true;
++    return !m_widget->localzetConfirmationRequired() || m_widget->localzetConfirmed();
+@@ -88,0 +89 @@ SummaryViewStep::onActivate()
++    emit nextStatusChanged( isNextEnabled() );

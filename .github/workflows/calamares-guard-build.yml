@@ -1,0 +1,71 @@
+name: Calamares target guard build
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'packaging/calamares/patches/**'
+      - '.github/workflows/calamares-guard-build.yml'
+  pull_request:
+    paths:
+      - 'packaging/calamares/patches/**'
+      - '.github/workflows/calamares-guard-build.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable source packages
+        run: |
+          sudo python3 - <<'PY'
+          from pathlib import Path
+          changed = False
+          for path in Path('/etc/apt/sources.list.d').glob('*.sources'):
+              text = path.read_text()
+              if 'resolute' not in text or 'URIs:' not in text:
+                  continue
+              updated = text.replace('Types: deb\n', 'Types: deb deb-src\n')
+              if updated != text:
+                  path.write_text(updated)
+                  changed = True
+          if not changed:
+              raise SystemExit('Ubuntu Resolute deb822 source stanza not found')
+          PY
+          sudo apt-get update
+      - name: Fetch exact Ubuntu Calamares source and build dependencies
+        run: |
+          mkdir -p "$RUNNER_TEMP/calamares-build"
+          cd "$RUNNER_TEMP/calamares-build"
+          apt-get source calamares
+          sudo apt-get build-dep -y calamares
+          source_dir="$(find . -maxdepth 3 -type f -path '*/debian/control' -print -quit | xargs dirname)"
+          test -n "$source_dir"
+          if test -f "$source_dir/src/modules/partition/core/PartitionCoreModule.cpp"; then
+            patch_root="$source_dir/src"
+          elif test -f "$source_dir/modules/partition/core/PartitionCoreModule.cpp"; then
+            patch_root="$source_dir"
+          else
+            echo 'Calamares partition source path was not found' >&2
+            exit 1
+          fi
+          source_dir="$(realpath "$source_dir")"
+          patch_root="$(realpath "$patch_root")"
+          printf '%s\n' "$source_dir" > "$RUNNER_TEMP/calamares-source-dir"
+          printf '%s\n' "$patch_root" > "$RUNNER_TEMP/calamares-patch-root"
+      - name: Apply Localzet guard and build Debian binaries
+        run: |
+          source_dir="$(cat "$RUNNER_TEMP/calamares-source-dir")"
+          patch_root="$(cat "$RUNNER_TEMP/calamares-patch-root")"
+          patch --dry-run -d "$patch_root" -p1 < "$GITHUB_WORKSPACE/packaging/calamares/patches/0001-localzet-guard-partition-writes.patch"
+          patch -d "$patch_root" -p1 < "$GITHUB_WORKSPACE/packaging/calamares/patches/0001-localzet-guard-partition-writes.patch"
+          cd "$source_dir"
+          dpkg-buildpackage --build=binary --no-sign --jobs=2
+      - name: Upload patched binary packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: calamares-target-guard-debs
+          path: ${{ runner.temp }}/calamares-build/*.deb
+          if-no-files-found: error
+          retention-days: 7
