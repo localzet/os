@@ -430,6 +430,13 @@ index d92c66f..f4ccc32 100644
 @@ -1208,0 +1379,2 @@ PartitionCoreModule::createSummaryInfo() const
 +        summaryInfo.serial = QString::fromLatin1( deviceInfo->serial );
 +        summaryInfo.wwid = QString::fromLatin1( deviceInfo->wwid );
+diff --git a/modules/partition/core/PartitionCoreModule.h b/modules/partition/core/PartitionCoreModule.h
+index 9d1c211..a785f42 100644
+--- a/modules/partition/core/PartitionCoreModule.h
++++ b/modules/partition/core/PartitionCoreModule.h
+@@ -84,0 +85,2 @@
++        QString serial;
++        QString wwid;
 diff --git a/modules/summary/SummaryPage.cpp b/modules/summary/SummaryPage.cpp
 index 41881e4..aa86241 100644
 --- a/modules/summary/SummaryPage.cpp
