@@ -37,27 +37,34 @@ It includes the extension, Settings, module manifests and wallpaper, but does
 not enable the extension, configure GDM, build a Live root or install a bootloader.
 Keep the Live readiness service separate from the persistent desktop package.
 
-## Experimental end-to-end build
+## Disposable ISO build paths
 
-Run only in a disposable amd64 Ubuntu build VM. The first run can consume
-substantial disk space; use a new directory with at least 35 GiB free.
-This is a Live-only developer image, **not an installer**.
+Run only in a disposable amd64 Ubuntu build VM. The Ubuntu Desktop path keeps
+Canonical's Casper, Subiquity, bootstrap UI, boot metadata, and the original
+Live-only layer. It resolves the selected layered install source, composes its
+SquashFS layers, adds the Localzet package, then emits one `fsimage` source for
+Subiquity and a matching Casper live layer. The assembler removes unused
+upstream root layers to avoid shipping duplicate root filesystems. It requires
+the caller to verify the official ISO signature and checksum; the boolean
+environment marker is not itself proof of that verification.
 
 ```sh
 sudo apt-get update
-sudo apt-get install mmdebstrap ubuntu-keyring squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools
-sudo env LOCALZET_DISPOSABLE_VM=1 bash scripts/build-live-rootfs.sh /var/tmp/localzet-root
-sudo bash scripts/assemble-live-iso.sh /var/tmp/localzet-root /var/tmp/localzet-dev.iso
+sudo apt-get install xorriso squashfs-tools grub-common grub-pc-bin grub-efi-amd64-bin mtools python3-yaml
+sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_BASE_ISO_VERIFIED=1 \
+  LOCALZET_BASE_ISO=/path/to/verified-ubuntu-26.04-desktop-amd64.iso \
+  bash scripts/build-live-rootfs.sh /var/tmp/localzet-root
+sudo bash scripts/assemble-live-iso.sh /var/tmp/localzet-root \
+  /var/tmp/localzet-desktop.iso /path/to/verified-ubuntu-26.04-desktop-amd64.iso
 ```
 
-The bootstrap uses signed Ubuntu Resolute release, updates and security
-archives, not a frozen snapshot. It installs the local desktop DEB, Russian
-and English locales, GNOME 50, Casper, the kernel and the readiness service.
-The ISO uses GRUB BIOS and UEFI boot entries, with Russian selected by default.
-No physical disks are accessed for installation. Secure Boot, graphical
-rendering, localization coverage, actual boot and device installation are
-not proven by successful ISO assembly. Do not publish as a release until the
-firmware smoke tests and licensing/security review pass.
+`LOCALZET_BASE_ISO_VERIFIED=1` is an explicit caller assertion; use it only
+after `gpgv` validation of Ubuntu's signed checksum file and a matching ISO
+SHA-256. The remote workflow performs both checks. The two-argument builder
+path uses `mmdebstrap` and remains useful for private smoke images, but is not
+the Ubuntu Desktop installer distribution path. Neither assembly nor firmware
+smoke alone confirms a usable install; keep the image experimental until BIOS,
+UEFI, interactive installation, installed boot, and graphical checks pass.
 
 ## Boot troubleshooting
 

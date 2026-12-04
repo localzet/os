@@ -76,21 +76,42 @@ else
     [[ ! -e "$root/usr/lib/localzet/vm-install-test.sh" ]]
     printf 'Localzet OS development Live amd64\n' > "$stage/tree/.disk/info"
 fi
-dpkg-query --admindir="$root/var/lib/dpkg" -W -f='${Package} ${Version}\n' > "$stage/tree/casper/filesystem.manifest"
-mksquashfs "$root" "$stage/tree/casper/filesystem.squashfs" -noappend -comp zstd -one-file-system
-du -sb "$root" | cut -f1 > "$stage/tree/casper/filesystem.size"
+if [[ -n "$base" ]]; then
+    source_name=localzet
+else
+    source_name=filesystem
+fi
+dpkg-query --admindir="$root/var/lib/dpkg" -W -f='${Package} ${Version}\n' > "$stage/tree/casper/$source_name.manifest"
+mksquashfs "$root" "$stage/tree/casper/$source_name.squashfs" -noappend -comp zstd -one-file-system
+du -sb "$root" | cut -f1 > "$stage/tree/casper/$source_name.size"
 
 if [[ -n "$base" ]]; then
-    # Verify required Ubuntu Desktop paths without extracting its large SquashFS.
+    # Keep Ubuntu's installer and BIOS/UEFI boot layout; replace only source metadata.
     xorriso -indev "$base" -find / -type f > "$stage/base-files.txt" 2> "$stage/base-list.log" || {
         cat "$stage/base-list.log" >&2; echo "Cannot inspect base ISO" >&2; exit 2;
     }
-    for path in /casper/filesystem.squashfs /casper/filesystem.manifest /casper/filesystem.size \
-                /casper/install-sources.yaml /md5sum.txt /casper/vmlinuz /casper/initrd; do
+    for path in /casper/install-sources.yaml /md5sum.txt /casper/vmlinuz /casper/initrd /boot/grub/grub.cfg; do
         grep -Fqx "'$path'" "$stage/base-files.txt" || {
             echo "Base ISO is missing required Ubuntu Desktop path: $path" >&2; exit 2;
         }
     done
+    xorriso -osirrox on -indev "$base" \
+        -extract /casper/install-sources.yaml "$stage/base-install-sources.yaml" \
+        -extract /boot/grub/grub.cfg "$stage/base-grub.cfg" -end \
+        > "$stage/extract-metadata.log" 2>&1 || {
+            cat "$stage/extract-metadata.log" >&2; echo "Cannot read Ubuntu ISO metadata" >&2; exit 2;
+        }
+    helper="$repo/scripts/ubuntu_iso_layers.py"
+    live_layer="$(python3 "$helper" live-layer "$stage/base-install-sources.yaml" "$stage/base-files.txt")"
+    xorriso -osirrox on -indev "$base" \
+        -extract "/casper/$live_layer" "$stage/tree/casper/localzet.live.squashfs" -end \
+        > "$stage/extract-live-layer.log" 2>&1 || {
+            cat "$stage/extract-live-layer.log" >&2; echo "Cannot extract Ubuntu Casper live layer" >&2; exit 2;
+        }
+    image_size="$(cat "$stage/tree/casper/localzet.size")"
+    python3 "$helper" rewrite "$stage/base-install-sources.yaml" \
+        "$stage/tree/casper/install-sources.yaml" "$image_size"
+    python3 "$helper" patch-grub "$stage/base-grub.cfg" "$stage/tree/boot/grub/grub.cfg"
     xorriso -indev "$base" -report_el_torito plain > "$stage/base-boot-catalog.txt" 2>&1
     if ! grep -q 'BIOS' "$stage/base-boot-catalog.txt" || ! grep -q 'UEFI' "$stage/base-boot-catalog.txt"; then
         echo "Base ISO does not expose both BIOS and UEFI boot entries" >&2; exit 2;
@@ -101,24 +122,36 @@ if [[ -n "$base" ]]; then
         echo "Rootfs kernel differs from Ubuntu ISO casper/vmlinuz" >&2; exit 2;
     }
 
-    # Preserve the upstream checksum manifest except entries for replaced files.
+    # Preserve upstream checksums and add the Localzet source and boot configuration.
     xorriso -osirrox on -indev "$base" -extract /md5sum.txt "$stage/base-md5sum.txt" \
         > "$stage/extract.log" 2>&1 || { cat "$stage/extract.log" >&2; exit 2; }
-    awk '$2 !~ /^\.\/casper\/filesystem\.(squashfs|manifest|size)$/ && $2 !~ /^casper\/filesystem\.(squashfs|manifest|size)$/ { print }' \
+    awk '$2 !~ /^\.\/casper\/install-sources\.yaml$/ && $2 !~ /^casper\/install-sources\.yaml$/ && $2 !~ /^\.\/boot\/grub\/grub\.cfg$/ && $2 !~ /^boot\/grub\/grub\.cfg$/ && $2 !~ /^\.?\/?casper\/[^/]+\.squashfs$/ { print }' \
         "$stage/base-md5sum.txt" > "$stage/tree/md5sum.txt"
     : > "$stage/updated-checksums.txt"
-    for path in casper/filesystem.squashfs casper/filesystem.manifest casper/filesystem.size; do
+    for path in casper/localzet.squashfs casper/localzet.live.squashfs casper/localzet.manifest \
+                casper/localzet.size casper/install-sources.yaml boot/grub/grub.cfg; do
         printf '%s  ./%s\n' "$(md5sum "$stage/tree/$path" | cut -d ' ' -f1)" "$path" >> "$stage/updated-checksums.txt"
     done
     cat "$stage/updated-checksums.txt" >> "$stage/tree/md5sum.txt"
     (cd "$stage/tree" && md5sum -c "$stage/updated-checksums.txt" --quiet)
 
-    # Replay the original boot layout and replace only live rootfs metadata.
+    # Remove unused upstream root layers to avoid shipping duplicate root filesystems.
+    remove_args=()
+    while IFS= read -r entry; do
+        path="${entry#\'}"
+        path="${path%\'}"
+        [[ "$path" == /casper/*.squashfs ]] && remove_args+=( -rm "$path" )
+    done < "$stage/base-files.txt"
+
+    # Casper uses the Localzet live layer; Subiquity installs the Localzet root image.
     xorriso -indev "$base" -outdev "$stage/image.iso" -boot_image any replay \
-        -boot_image any partition_cyl_align=all -overwrite on \
-        -map "$stage/tree/casper/filesystem.squashfs" /casper/filesystem.squashfs \
-        -map "$stage/tree/casper/filesystem.manifest" /casper/filesystem.manifest \
-        -map "$stage/tree/casper/filesystem.size" /casper/filesystem.size \
+        -boot_image any partition_cyl_align=all -overwrite on "${remove_args[@]}" \
+        -map "$stage/tree/casper/localzet.squashfs" /casper/localzet.squashfs \
+        -map "$stage/tree/casper/localzet.live.squashfs" /casper/localzet.live.squashfs \
+        -map "$stage/tree/casper/localzet.manifest" /casper/localzet.manifest \
+        -map "$stage/tree/casper/localzet.size" /casper/localzet.size \
+        -map "$stage/tree/casper/install-sources.yaml" /casper/install-sources.yaml \
+        -map "$stage/tree/boot/grub/grub.cfg" /boot/grub/grub.cfg \
         -map "$stage/tree/md5sum.txt" /md5sum.txt -commit -end > "$stage/repack.log" 2>&1 || {
             cat "$stage/repack.log" >&2; echo "Failed to update Ubuntu ISO" >&2; exit 2;
         }
@@ -133,17 +166,20 @@ if [[ -n "$base" ]]; then
     cmp -s "$stage/base-boot-catalog.txt.entries" "$stage/boot-catalog.txt.entries" || {
         echo "Repacked ISO changed BIOS/UEFI boot entries" >&2; exit 2;
     }
-    # Confirm installer metadata remains byte-for-byte unchanged.
-    xorriso -osirrox on -indev "$base" -extract /casper/install-sources.yaml \
-        "$stage/base-install-sources.yaml" > "$stage/metadata-base.log" 2>&1 || {
-        cat "$stage/metadata-base.log" >&2; echo "Cannot read base installer metadata" >&2; exit 2;
-    }
+    # Confirm the installer source and Casper boot configuration survived repacking.
     xorriso -indev "$stage/image.iso" -osirrox on -extract /casper/install-sources.yaml \
         "$stage/install-sources.yaml" > "$stage/metadata-check.log" 2>&1 || {
         cat "$stage/metadata-check.log" >&2; echo "Repacked ISO lost installer metadata" >&2; exit 2;
     }
-    cmp -s "$stage/base-install-sources.yaml" "$stage/install-sources.yaml" || {
-        echo "Repacked ISO changed installer metadata" >&2; exit 2;
+    cmp -s "$stage/tree/casper/install-sources.yaml" "$stage/install-sources.yaml" || {
+        echo "Repacked ISO installer source differs from the prepared Localzet source" >&2; exit 2;
+    }
+    xorriso -osirrox on -indev "$stage/image.iso" -extract /boot/grub/grub.cfg \
+        "$stage/grub-check.cfg" > "$stage/grub-check.log" 2>&1 || {
+            cat "$stage/grub-check.log" >&2; echo "Repacked ISO lost GRUB configuration" >&2; exit 2;
+        }
+    grep -Fq 'layerfs-path=localzet.live.squashfs' "$stage/grub-check.cfg" || {
+        echo "Repacked GRUB configuration does not select the Localzet live layer" >&2; exit 2;
     }
 else
     # Legacy two-input path retained for isolated tests; production builds pass an Ubuntu ISO.

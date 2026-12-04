@@ -20,7 +20,7 @@ if [[ -n "$base_iso" ]]; then
         echo "Base ISO must be a readable regular file" >&2; exit 2;
     }
     base_iso="$(realpath -e -- "$base_iso")"
-    tools=(xorriso unsquashfs dpkg-deb chroot systemctl)
+    tools=(xorriso dpkg-deb chroot systemctl python3 mount umount mountpoint cp)
 else
     tools=(mmdebstrap dpkg-deb chroot systemctl)
     keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
@@ -30,28 +30,68 @@ for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 2; }
 done
 build="$(mktemp -d)"
-trap 'rm -rf -- "$build"' EXIT
+layer_mounts=()
+overlay_mount=""
+cleanup_build() {
+    set +e
+    if [[ -n "$overlay_mount" ]] && mountpoint -q "$overlay_mount"; then
+        umount "$overlay_mount"
+    fi
+    for ((index=${#layer_mounts[@]}-1; index>=0; index--)); do
+        mountpoint -q "${layer_mounts[$index]}" && umount "${layer_mounts[$index]}"
+    done
+    rm -rf -- "$build"
+}
+trap cleanup_build EXIT
 export LOCALZET_REPO="$repo"
 export LOCALZET_PACKAGE_VERSION=0.1.0~dev1
 bash "$repo/scripts/build-desktop-deb.sh" "$build"
 export LOCALZET_DESKTOP_DEB="$build/localzet-desktop_${LOCALZET_PACKAGE_VERSION}_all.deb"
 mkdir -p "$(dirname "$root")"
 if [[ -n "$base_iso" ]]; then
-    squashfs="$build/filesystem.squashfs"
     install_sources="$build/install-sources.yaml"
     xorriso -osirrox on -indev "$base_iso" \
-        -extract /casper/filesystem.squashfs "$squashfs" \
         -extract /casper/install-sources.yaml "$install_sources" -end
-    [[ -s "$squashfs" && -s "$install_sources" ]] || {
-        echo "Ubuntu Desktop ISO is missing Casper filesystem or install sources" >&2; exit 2;
+    [[ -s "$install_sources" ]] || {
+        echo "Ubuntu Desktop ISO is missing Casper install sources" >&2; exit 2;
     }
-    grep -q '[^[:space:]]' "$install_sources" || {
-        echo "Casper install-sources.yaml is empty" >&2; exit 2;
+    xorriso -indev "$base_iso" -find / -type f > "$build/base-files.txt" 2> "$build/base-list.log" || {
+        cat "$build/base-list.log" >&2; echo "Cannot inspect Ubuntu ISO files" >&2; exit 2;
     }
-    unsquashfs -s "$squashfs" >/dev/null || {
-        echo "Casper filesystem.squashfs is corrupt or unsupported" >&2; exit 2;
-    }
-    unsquashfs -no-progress -d "$root" "$squashfs"
+    helper="$repo/scripts/ubuntu_iso_layers.py"
+    python3 "$helper" layers "$install_sources" "$build/base-files.txt" --locale ru > "$build/install-layers.txt"
+    mapfile -t install_layers < "$build/install-layers.txt"
+    [[ ${#install_layers[@]} -gt 0 ]] || { echo "Ubuntu install source has no filesystem layers" >&2; exit 2; }
+    extract_args=()
+    for layer in "${install_layers[@]}"; do
+        extract_args+=( -extract "/casper/$layer" "$build/$layer" )
+    done
+    xorriso -osirrox on -indev "$base_iso" "${extract_args[@]}" -end
+
+    lower_dirs=()
+    for index in "${!install_layers[@]}"; do
+        layer_mount="$build/mount-$index"
+        mkdir -p "$layer_mount"
+        mount -t squashfs -o loop,ro "$build/${install_layers[$index]}" "$layer_mount"
+        layer_mounts+=("$layer_mount")
+        lower_dirs+=("$layer_mount")
+    done
+    for ((left=0, right=${#lower_dirs[@]}-1; left<right; left++, right--)); do
+        swap="${lower_dirs[$left]}"
+        lower_dirs[left]="${lower_dirs[right]}"
+        lower_dirs[right]="$swap"
+    done
+    overlay_mount="$build/merged"
+    mkdir -p "$root" "$overlay_mount" "$build/upper" "$build/work"
+    lowerdir="$(IFS=:; printf '%s' "${lower_dirs[*]}")"
+    mount -t overlay overlay -o "lowerdir=$lowerdir,upperdir=$build/upper,workdir=$build/work" "$overlay_mount"
+    cp -a --reflink=auto "$overlay_mount/." "$root/"
+    umount "$overlay_mount"
+    overlay_mount=""
+    for ((index=${#layer_mounts[@]}-1; index>=0; index--)); do
+        umount "${layer_mounts[$index]}"
+    done
+    layer_mounts=()
     source_os_release="$root/usr/lib/os-release"
     [[ -f "$source_os_release" ]] || source_os_release="$root/etc/os-release"
     if [[ ! -r "$source_os_release" ]] || \

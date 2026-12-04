@@ -85,8 +85,9 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn('LOCALZET_BASE_ISO_VERIFIED:-', builder)
         self.assertIn('[[ "${LOCALZET_BASE_ISO_VERIFIED:-}" == 1 ]]', builder)
         self.assertIn('[[ -f "$base_iso" && ! -L "$base_iso" && -r "$base_iso" ]]', builder)
-        self.assertIn('tools=(xorriso unsquashfs dpkg-deb chroot systemctl)', builder)
-        self.assertIn('unsquashfs -s "$squashfs"', builder)
+        self.assertIn('tools=(xorriso dpkg-deb chroot systemctl python3 mount umount mountpoint cp)', builder)
+        self.assertIn('python3 "$helper" layers "$install_sources" "$build/base-files.txt" --locale ru', builder)
+        self.assertIn('mount -t overlay overlay', builder)
         self.assertIn('expected Ubuntu 26.04 (resolute)', builder)
 
     def test_customizer_writes_desktop_provision_whitelabel(self):
@@ -173,22 +174,22 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
 
         assembler = (ROOT / "scripts/assemble-live-iso.sh").read_text(encoding="utf-8")
         for path in (
-            "/casper/filesystem.squashfs",
-            "/casper/filesystem.manifest",
-            "/casper/filesystem.size",
             "/casper/install-sources.yaml",
+            "/casper/localzet.squashfs",
+            "/casper/localzet.live.squashfs",
             "/md5sum.txt",
+            "/boot/grub/grub.cfg",
         ):
             with self.subTest(path=path):
                 self.assertIn(path, assembler)
         self.assertIn('grep -Fqx "\'$path\'" "$stage/base-files.txt"', assembler)
 
         required = (
-            "'/casper/filesystem.squashfs'\n"
-            "'/casper/filesystem.manifest'\n"
-            "'/casper/filesystem.size'\n"
             "'/casper/install-sources.yaml.backup'\n"
             "'/md5sum.txt'\n"
+            "'/casper/vmlinuz'\n"
+            "'/casper/initrd'\n"
+            "'/boot/grub/grub.cfg'\n"
         )
         temporary, result = self.run_assembler_with_mocked_base(required)
         try:
@@ -198,16 +199,19 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         finally:
             temporary.cleanup()
 
-    def test_assembler_replays_original_boot_images_and_preserves_installer_metadata(self):
+    def test_assembler_replays_original_boot_images_and_rewrites_installer_metadata(self):
         assembler = (ROOT / "scripts/assemble-live-iso.sh").read_text(encoding="utf-8")
 
         self.assertIn("-boot_image any replay", assembler)
-        self.assertIn("/casper/filesystem.squashfs", assembler)
-        self.assertIn("/casper/filesystem.manifest", assembler)
-        self.assertIn("/casper/filesystem.size", assembler)
+        self.assertIn("/casper/localzet.squashfs", assembler)
+        self.assertIn("/casper/localzet.manifest", assembler)
+        self.assertIn("/casper/localzet.size", assembler)
         self.assertIn("/md5sum.txt", assembler)
-        self.assertIn("/casper/install-sources.yaml", assembler)
-        self.assertIn('cmp -s "$stage/base-install-sources.yaml" "$stage/install-sources.yaml"', assembler)
+        self.assertIn('python3 "$helper" rewrite', assembler)
+        self.assertIn('python3 "$helper" patch-grub', assembler)
+        self.assertIn('layerfs-path=localzet.live.squashfs', assembler)
+        self.assertIn('/casper/localzet.live.squashfs', assembler)
+        self.assertNotIn('/casper/filesystem.squashfs', assembler)
 
 
 if __name__ == "__main__":

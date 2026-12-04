@@ -1,0 +1,197 @@
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import ubuntu_iso_layers as layers
+
+
+class UbuntuIsoLayerTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.metadata = self.root / "install-sources.yaml"
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def write_metadata(self, source=None, extra_sources=None):
+        if source is None:
+            source = {"default": True, "type": "fsimage-layered", "path": "ubuntu.squashfs"}
+        document = {"version": 1, "kernel": {"path": "casper/vmlinuz"}, "sources": [source]}
+        if extra_sources:
+            document["sources"].extend(extra_sources)
+        self.metadata.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+        return document
+
+    def test_load_install_source_selects_only_default_layered_source(self):
+        expected = {"default": True, "type": "fsimage-layered", "path": "ubuntu.squashfs"}
+        self.write_metadata(
+            {"default": False, "type": "fsimage", "path": "recovery.squashfs"},
+            [expected],
+        )
+
+        self.assertEqual(layers.load_install_source(self.metadata), expected)
+
+    def test_load_install_source_rejects_missing_multiple_or_unsupported_defaults(self):
+        cases = (
+            ([{"default": False, "type": "fsimage-layered", "path": "ubuntu.squashfs"}], "exactly one"),
+            (
+                [
+                    {"default": True, "type": "fsimage-layered", "path": "ubuntu.squashfs"},
+                    {"default": True, "type": "fsimage-layered", "path": "other.squashfs"},
+                ],
+                "exactly one",
+            ),
+            ([{"default": True, "type": "fsimage", "path": "ubuntu.squashfs"}], "Unsupported"),
+        )
+        for sources, message in cases:
+            with self.subTest(sources=sources):
+                self.metadata.write_text(yaml.safe_dump({"sources": sources}), encoding="utf-8")
+                with self.assertRaisesRegex(layers.IsoSourceError, message):
+                    layers.load_install_source(self.metadata)
+
+    def test_load_install_source_rejects_unsafe_or_non_squashfs_paths(self):
+        invalid_paths = (
+            "",
+            ".",
+            "..",
+            "../ubuntu.squashfs",
+            "/casper/ubuntu.squashfs",
+            "casper/ubuntu.squashfs",
+            "ubuntu.squashfs/child",
+            "ubuntu.img",
+            "ubuntu.squashfs?download=1",
+            r"..\ubuntu.squashfs",
+        )
+        for path in invalid_paths:
+            with self.subTest(path=path):
+                self.write_metadata({"default": True, "type": "fsimage-layered", "path": path})
+                with self.assertRaises(layers.IsoSourceError):
+                    layers.load_install_source(self.metadata)
+
+    def test_layer_paths_resolve_each_prefix_and_optional_available_russian_layer(self):
+        source = {"path": "ubuntu.base.2026.squashfs"}
+        available = {
+            "casper/ubuntu.squashfs",
+            "casper/ubuntu.base.squashfs",
+            "casper/ubuntu.base.2026.squashfs",
+            "casper/ubuntu.base.2026.ru.squashfs",
+        }
+
+        self.assertEqual(
+            layers.layer_paths(source, available),
+            [
+                "ubuntu.squashfs",
+                "ubuntu.base.squashfs",
+                "ubuntu.base.2026.squashfs",
+                "ubuntu.base.2026.ru.squashfs",
+            ],
+        )
+        self.assertEqual(
+            layers.layer_paths(source, available - {"casper/ubuntu.base.2026.ru.squashfs"}),
+            ["ubuntu.squashfs", "ubuntu.base.squashfs", "ubuntu.base.2026.squashfs"],
+        )
+
+    def test_layer_paths_fail_when_any_install_prefix_is_unavailable(self):
+        with self.assertRaisesRegex(layers.IsoSourceError, "ubuntu.base.squashfs"):
+            layers.layer_paths(
+                {"path": "ubuntu.base.2026.squashfs"},
+                {"ubuntu.squashfs", "ubuntu.base.2026.squashfs"},
+            )
+
+    def test_live_layer_path_is_derived_and_must_exist(self):
+        source = {"path": "ubuntu.base.2026.squashfs"}
+        expected = "ubuntu.base.2026.live.squashfs"
+
+        self.assertEqual(layers.live_layer_path(source, {"casper/" + expected}), expected)
+        with self.assertRaisesRegex(layers.IsoSourceError, "Live overlay layer missing"):
+            layers.live_layer_path(source, {"ubuntu.base.2026.squashfs"})
+
+    def test_rewrite_keeps_kernel_and_version_and_replaces_sources_with_localzet_default(self):
+        original = self.write_metadata(
+            {"default": True, "type": "fsimage-layered", "path": "ubuntu.squashfs"},
+            [{"default": False, "type": "fsimage", "path": "recovery.squashfs"}],
+        )
+        output = self.root / "rewritten.yaml"
+
+        layers.rewrite_install_sources(self.metadata, output, 987654)
+        rewritten = yaml.safe_load(output.read_text(encoding="utf-8"))
+
+        self.assertEqual(rewritten["kernel"], original["kernel"])
+        self.assertEqual(rewritten["version"], original["version"])
+        self.assertEqual(len(rewritten["sources"]), 1)
+        self.assertEqual(
+            {key: rewritten["sources"][0][key] for key in ("default", "path", "size", "type")},
+            {"default": True, "path": "localzet.squashfs", "size": 987654, "type": "fsimage"},
+        )
+        self.assertEqual(rewritten["sources"][0]["id"], "localzet-desktop")
+
+    def test_rewrite_rejects_nonpositive_image_size_without_output(self):
+        self.write_metadata()
+        output = self.root / "rewritten.yaml"
+
+        with self.assertRaisesRegex(layers.IsoSourceError, "positive"):
+            layers.rewrite_install_sources(self.metadata, output, 0)
+        self.assertFalse(output.exists())
+
+    def test_patch_grub_updates_each_casper_linux_line_once_and_is_idempotent(self):
+        source = self.root / "grub.cfg"
+        output = self.root / "patched.cfg"
+        source.write_text(
+            "menuentry 'Desktop' {\n"
+            "  linux /casper/vmlinuz boot=casper quiet ---\n"
+            "  linuxefi /casper/vmlinuz boot=casper maybe-ubiquity ---\n"
+            "  initrd /casper/initrd\n"
+            "}\n",
+            encoding="utf-8",
+        )
+
+        layers.patch_grub_config(source, output)
+        once = output.read_text(encoding="utf-8")
+        layers.patch_grub_config(output, output)
+        twice = output.read_text(encoding="utf-8")
+
+        self.assertEqual(twice, once)
+        for line in twice.splitlines():
+            if line.lstrip().startswith(("linux ", "linuxefi ")) and "boot=casper" in line:
+                self.assertEqual(line.count("layerfs-path=localzet.live.squashfs"), 1)
+        self.assertEqual(twice.count("layerfs-path=localzet.live.squashfs"), 2)
+        self.assertNotIn("layerfs-path", next(line for line in twice.splitlines() if "initrd " in line))
+
+    def test_patch_grub_fails_closed_without_casper_linux_entry(self):
+        source = self.root / "grub.cfg"
+        output = self.root / "patched.cfg"
+        source.write_text(
+            "linux /casper/vmlinuz quiet ---\n"
+            "initrd /casper/initrd\n",
+            encoding="utf-8",
+        )
+
+        with self.assertRaisesRegex(layers.IsoSourceError, "no Linux boot=casper"):
+            layers.patch_grub_config(source, output)
+        self.assertFalse(output.exists())
+
+    def test_patch_grub_replaces_conflicting_existing_layer_path(self):
+        source = self.root / "grub.cfg"
+        output = self.root / "patched.cfg"
+        source.write_text(
+            "linux /casper/vmlinuz boot=casper layerfs-path=ubuntu.live.squashfs ---\n",
+            encoding="utf-8",
+        )
+
+        layers.patch_grub_config(source, output)
+        patched = output.read_text(encoding="utf-8")
+
+        self.assertIn("layerfs-path=localzet.live.squashfs", patched)
+        self.assertEqual(patched.count("layerfs-path="), 1)
+        self.assertNotIn("layerfs-path=ubuntu.live.squashfs", patched)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,6 +6,7 @@ on:
       - '.github/workflows/live-iso.yml'
       - 'scripts/build-live-rootfs.sh'
       - 'scripts/assemble-live-iso.sh'
+      - 'scripts/ubuntu_iso_layers.py'
       - 'scripts/build-desktop-deb.sh'
       - 'scripts/qemu-iso-smoke.py'
       - 'scripts/qemu-live-visual.py'
@@ -39,14 +40,14 @@ jobs:
       - name: Install source validation dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-pil python3-numpy
+          sudo apt-get install -y python3-pil python3-numpy python3-yaml
       - name: Validate source before expensive build
         run: |
           make test
           for script in scripts/build-live-rootfs.sh scripts/assemble-live-iso.sh packaging/live/customize-rootfs.sh; do
             bash -n "$script"
           done
-          python3 -m py_compile scripts/qemu-iso-smoke.py scripts/qemu-live-visual.py scripts/gnome-visual-test-agent.py scripts/qemu_serial.py scripts/qemu_accel.py scripts/qemu-install-smoke.py scripts/live-appearance-verify.py scripts/gnome-icon-resolution-smoke.py scripts/gnome-shell-log-smoke.py packaging/live/localzet-live-ready.py
+          python3 -m py_compile scripts/qemu-iso-smoke.py scripts/qemu-live-visual.py scripts/gnome-visual-test-agent.py scripts/qemu_serial.py scripts/qemu_accel.py scripts/qemu-install-smoke.py scripts/live-appearance-verify.py scripts/gnome-icon-resolution-smoke.py scripts/gnome-shell-log-smoke.py scripts/ubuntu_iso_layers.py packaging/live/localzet-live-ready.py
       - name: Install build tools
         run: |
           # This job never uses the bundled mobile, .NET, Haskell, or Swift SDKs.
@@ -57,7 +58,7 @@ jobs:
           available_kib="$(df --output=avail "$RUNNER_TEMP" | tail -n 1 | tr -d ' ')"
           test "$available_kib" -ge 40000000
           sudo apt-get update
-          sudo apt-get install -y acl curl gpgv mmdebstrap ubuntu-keyring squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf python3-pil python3-numpy tesseract-ocr
+          sudo apt-get install -y acl curl gpgv mmdebstrap ubuntu-keyring squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf python3-pil python3-numpy python3-yaml tesseract-ocr
           df -h
           available_kib="$(df --output=avail "$RUNNER_TEMP" | tail -n 1 | tr -d ' ')"
           test "$available_kib" -ge 32000000

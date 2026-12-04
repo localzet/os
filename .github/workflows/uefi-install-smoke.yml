@@ -11,6 +11,7 @@ on:
       - '.github/workflows/uefi-install-smoke.yml'
       - 'scripts/build-live-rootfs.sh'
       - 'scripts/assemble-live-iso.sh'
+      - 'scripts/ubuntu_iso_layers.py'
       - 'packaging/live/**'
 permissions:
   contents: read
@@ -26,14 +27,14 @@ jobs:
       - name: Install visual test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-pil python3-numpy
+          sudo apt-get install -y python3-pil python3-numpy python3-yaml
       - name: Validate scripts
         run: |
           make test
           for script in scripts/build-live-rootfs.sh scripts/assemble-live-iso.sh packaging/live/customize-rootfs.sh packaging/installer/*.sh; do
             bash -n "$script"
           done
-          python3 -m py_compile scripts/qemu-install-smoke.py scripts/qemu_accel.py
+          python3 -m py_compile scripts/qemu-install-smoke.py scripts/qemu_accel.py scripts/ubuntu_iso_layers.py
       - name: Install build dependencies
         run: |
           sudo apt-get update

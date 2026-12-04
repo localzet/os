@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Resolve and rewrite Ubuntu Desktop layered ISO source metadata."""
+
+from __future__ import annotations
+
+import argparse
+import re
+from pathlib import Path, PurePosixPath
+from typing import Iterable
+
+import yaml
+
+
+class IsoSourceError(ValueError):
+    pass
+
+
+def _read_yaml(path: str | Path) -> dict:
+    try:
+        value = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise IsoSourceError(f"Cannot read installer source metadata: {exc}") from exc
+    if not isinstance(value, dict) or not isinstance(value.get("sources"), list):
+        raise IsoSourceError("Installer source metadata must contain a sources list")
+    return value
+
+
+def _source_path(source: dict) -> str:
+    value = source.get("path")
+    if not isinstance(value, str):
+        raise IsoSourceError("Default installer source has no path")
+    path = PurePosixPath(value)
+    if (
+        path.is_absolute()
+        or len(path.parts) != 1
+        or path.name != value
+        or value in {"", ".", ".."}
+        or not re.fullmatch(r"[A-Za-z0-9._-]+\.squashfs", value)
+    ):
+        raise IsoSourceError(f"Unsafe installer source path: {value!r}")
+    return value
+
+
+def load_install_source(path: str | Path) -> dict:
+    document = _read_yaml(path)
+    defaults = [entry for entry in document["sources"] if isinstance(entry, dict) and entry.get("default") is True]
+    if len(defaults) != 1:
+        raise IsoSourceError(f"Expected exactly one default install source, found {len(defaults)}")
+    source = defaults[0]
+    if source.get("type") != "fsimage-layered":
+        raise IsoSourceError(f"Unsupported default install source type: {source.get('type')!r}")
+    source = dict(source)
+    source["path"] = _source_path(source)
+    return source
+
+
+def _available(paths: Iterable[str]) -> set[str]:
+    result = set()
+    for path in paths:
+        normalized = str(path).strip().strip("'").lstrip("/")
+        if normalized and "/" not in normalized:
+            result.add(normalized)
+        elif normalized.startswith("casper/") and normalized.count("/") == 1:
+            result.add(normalized.removeprefix("casper/"))
+    return result
+
+
+def layer_paths(source: dict, available_paths: Iterable[str], locale: str = "ru") -> list[str]:
+    path = _source_path(source)
+    stem = path.removesuffix(".squashfs")
+    parts = stem.split(".")
+    if any(not part or part in {".", ".."} for part in parts):
+        raise IsoSourceError(f"Invalid layered source name: {path!r}")
+    layers = [".".join(parts[:index]) + ".squashfs" for index in range(1, len(parts) + 1)]
+    available = _available(available_paths)
+    missing = [layer for layer in layers if layer not in available]
+    if missing:
+        raise IsoSourceError(f"Install source layers missing from ISO: {', '.join(missing)}")
+    if locale:
+        if not re.fullmatch(r"[a-z0-9-]+", locale):
+            raise IsoSourceError(f"Invalid locale layer: {locale!r}")
+        locale_layer = f"{stem}.{locale}.squashfs"
+        if locale_layer in available and locale_layer not in layers:
+            layers.append(locale_layer)
+    return layers
+
+
+def live_layer_path(source: dict, available_paths: Iterable[str]) -> str:
+    path = _source_path(source)
+    candidate = path.removesuffix(".squashfs") + ".live.squashfs"
+    if candidate not in _available(available_paths):
+        raise IsoSourceError(f"Live overlay layer missing from ISO: {candidate}")
+    return candidate
+
+
+def rewrite_install_sources(source_yaml: str | Path, output_yaml: str | Path, image_size: int) -> None:
+    if image_size <= 0:
+        raise IsoSourceError("Localzet image size must be positive")
+    document = _read_yaml(source_yaml)
+    source = load_install_source(source_yaml)
+    entry = {
+        "default": True,
+        "description": {
+            "en": "The complete Localzet OS desktop.",
+            "ru": "Полная настольная система Localzet OS.",
+        },
+        "id": "localzet-desktop",
+        "name": {"en": "Localzet OS", "ru": "Localzet OS"},
+        "path": "localzet.squashfs",
+        "size": image_size,
+        "type": "fsimage",
+    }
+    result = {key: value for key, value in document.items() if key not in {"sources", "version"}}
+    if "version" in document:
+        result["version"] = document["version"]
+    result["sources"] = [entry]
+    Path(output_yaml).write_text(yaml.safe_dump(result, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+def patch_grub_config(source: str | Path, destination: str | Path) -> None:
+    try:
+        text = Path(source).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise IsoSourceError(f"Cannot read GRUB configuration: {exc}") from exc
+    changed = 0
+    output = []
+    for line in text.splitlines(keepends=True):
+        if re.match(r"^\s*linux(?:efi)?\s", line) and re.search(r"(?<!\S)boot=casper(?:\s|$)", line):
+            layer_params = re.findall(r"(?<!\S)layerfs-path=[^\s]+", line)
+            if len(layer_params) > 1:
+                raise IsoSourceError("GRUB Linux entry contains duplicate layerfs-path parameters")
+            if layer_params:
+                if layer_params[0] != "layerfs-path=localzet.live.squashfs":
+                    line = line.replace(layer_params[0], "layerfs-path=localzet.live.squashfs", 1)
+            else:
+                line = re.sub(r"(?<!\S)boot=casper", "boot=casper layerfs-path=localzet.live.squashfs", line, count=1)
+            changed += 1
+        output.append(line)
+    if changed == 0:
+        raise IsoSourceError("GRUB config has no Linux boot=casper entry to patch")
+    Path(destination).write_text("".join(output), encoding="utf-8")
+
+
+def _main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    layers_parser = subparsers.add_parser("layers")
+    layers_parser.add_argument("metadata")
+    layers_parser.add_argument("file_list")
+    layers_parser.add_argument("--locale", default="ru")
+    live_parser = subparsers.add_parser("live-layer")
+    live_parser.add_argument("metadata")
+    live_parser.add_argument("file_list")
+    rewrite_parser = subparsers.add_parser("rewrite")
+    rewrite_parser.add_argument("metadata")
+    rewrite_parser.add_argument("output")
+    rewrite_parser.add_argument("image_size", type=int)
+    grub_parser = subparsers.add_parser("patch-grub")
+    grub_parser.add_argument("source")
+    grub_parser.add_argument("output")
+    args = parser.parse_args()
+    try:
+        if args.command == "layers":
+            source = load_install_source(args.metadata)
+            paths = Path(args.file_list).read_text(encoding="utf-8").splitlines()
+            print("\n".join(layer_paths(source, paths, args.locale)))
+        elif args.command == "live-layer":
+            source = load_install_source(args.metadata)
+            paths = Path(args.file_list).read_text(encoding="utf-8").splitlines()
+            print(live_layer_path(source, paths))
+        elif args.command == "rewrite":
+            rewrite_install_sources(args.metadata, args.output, args.image_size)
+        else:
+            patch_grub_config(args.source, args.output)
+    except (IsoSourceError, OSError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    _main()
