@@ -76,12 +76,40 @@ jobs:
           retention-days: 7
       - name: Apply Localzet guard and build Debian binaries
         run: |
+          set -euxo pipefail
+          exec > >(tee -a "$RUNNER_TEMP/calamares-build.log") 2>&1
+          report_build_failure() {
+            status=$?
+            details="$(grep -Ei '(error:|fatal error:|undefined reference|dpkg-buildpackage: error|CMake Error|No such file or directory)' \
+              "$RUNNER_TEMP/calamares-build.log" | tail -n 12 | tr '\n' ' ')"
+            if test -z "$details"; then
+              details="$(tail -n 12 "$RUNNER_TEMP/calamares-build.log" | tr '\n' ' ')"
+            fi
+            details="$(printf '%s' "$details" | sed -e 's/%/%25/g' -e 's/::/%3A%3A/g' -e 's/\r/%0D/g')"
+            {
+              echo '## Calamares compile failure details'
+              echo '```text'
+              printf '%s\n' "$details"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Calamares compile failure::$details"
+            exit "$status"
+          }
+          trap report_build_failure ERR
           source_dir="$(cat "$RUNNER_TEMP/calamares-source-dir")"
           patch_root="$(cat "$RUNNER_TEMP/calamares-patch-root")"
           patch --dry-run -d "$patch_root" -p1 < "$GITHUB_WORKSPACE/packaging/calamares/patches/0001-localzet-guard-partition-writes.patch"
           patch -d "$patch_root" -p1 < "$GITHUB_WORKSPACE/packaging/calamares/patches/0001-localzet-guard-partition-writes.patch"
           cd "$source_dir"
           dpkg-buildpackage --build=binary --no-sign --jobs=2
+      - name: Upload Calamares build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: calamares-build-log
+          path: ${{ runner.temp }}/calamares-build.log
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload patched binary packages
         uses: actions/upload-artifact@v4
         with:
