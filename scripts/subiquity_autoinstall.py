@@ -65,6 +65,11 @@ def patch_grub_for_autoinstall(source: Path, destination: Path) -> None:
     destination.write_text("".join(result), encoding="utf-8")
 
 
+def contains_nocloud_seed(listing: str) -> bool:
+    """Return whether an xorriso root listing contains an existing seed file."""
+    return any(re.search(r"(?:^|\s)/nocloud/", line) for line in listing.splitlines())
+
+
 def prepare_autoinstall_iso(source_iso: Path, output_iso: Path, scratch: Path) -> None:
     """Copy an ISO and inject a serial-pinned, test-only Subiquity seed."""
     tree = scratch / "nocloud"
@@ -80,10 +85,10 @@ def prepare_autoinstall_iso(source_iso: Path, output_iso: Path, scratch: Path) -
     patch_grub_for_autoinstall(scratch / "source-grub.cfg", grub)
     # Refuse to overwrite any existing cloud-init seed in the source ISO.
     listing = subprocess.run(
-        ["xorriso", "-indev", str(source_iso), "-find", "/nocloud", "-type", "f"],
+        ["xorriso", "-indev", str(source_iso), "-find", "/", "-type", "f"],
         check=True, capture_output=True, text=True,
     ).stdout
-    if listing.strip():
+    if contains_nocloud_seed(listing):
         raise ValueError("Source ISO already contains /nocloud files")
     password = secrets.token_urlsafe(32)
     hashed = subprocess.run(

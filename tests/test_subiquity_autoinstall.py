@@ -8,7 +8,8 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from subiquity_autoinstall import (  # noqa: E402
-    KEEP_SERIAL, TARGET_SERIAL, build_user_data, patch_grub_for_autoinstall,
+    KEEP_SERIAL, TARGET_SERIAL, build_user_data, contains_nocloud_seed,
+    patch_grub_for_autoinstall,
 )
 
 
@@ -16,6 +17,12 @@ HASH = "$6$testsalt$" + "a" * 86
 
 
 class SubiquityAutoinstallTests(unittest.TestCase):
+    def test_existing_nocloud_seed_detection_requires_the_exact_directory(self):
+        self.assertTrue(contains_nocloud_seed("0 0 42 /nocloud/user-data\n"))
+        self.assertFalse(contains_nocloud_seed("0 0 42 /casper/nocloud/user-data\n"))
+        self.assertFalse(contains_nocloud_seed("0 0 42 /nocloud-backup/user-data\n"))
+        self.assertFalse(contains_nocloud_seed(""))
+
     def test_autoinstall_is_pinned_to_localzet_and_target_serial(self):
         document = yaml.safe_load(build_user_data(HASH))
         config = document["autoinstall"]
