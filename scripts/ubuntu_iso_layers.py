@@ -88,9 +88,12 @@ def layer_paths(source: dict, available_paths: Iterable[str], locale: str = "ru"
 def live_layer_path(source: dict, available_paths: Iterable[str]) -> str:
     path = _source_path(source)
     candidate = path.removesuffix(".squashfs") + ".live.squashfs"
-    if candidate not in _available(available_paths):
-        raise IsoSourceError(f"Live overlay layer missing from ISO: {candidate}")
-    return candidate
+    available = _available(available_paths)
+    if candidate in available:
+        return candidate
+    if path in available:
+        return path
+    raise IsoSourceError(f"Casper root layer missing from ISO: expected {candidate} or {path}")
 
 
 def rewrite_install_sources(source_yaml: str | Path, output_yaml: str | Path, image_size: int) -> None:
@@ -117,7 +120,12 @@ def rewrite_install_sources(source_yaml: str | Path, output_yaml: str | Path, im
     Path(output_yaml).write_text(yaml.safe_dump(result, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
 
-def patch_grub_config(source: str | Path, destination: str | Path) -> None:
+def patch_grub_config(
+    source: str | Path, destination: str | Path,
+    layer_path: str = "localzet.live.squashfs",
+) -> None:
+    if not re.fullmatch(r"[A-Za-z0-9._-]+\.squashfs", layer_path):
+        raise IsoSourceError(f"Unsafe Casper layer path: {layer_path!r}")
     try:
         text = Path(source).read_text(encoding="utf-8")
     except OSError as exc:
@@ -130,10 +138,14 @@ def patch_grub_config(source: str | Path, destination: str | Path) -> None:
             if len(layer_params) > 1:
                 raise IsoSourceError("GRUB Linux entry contains duplicate layerfs-path parameters")
             if layer_params:
-                if layer_params[0] != "layerfs-path=localzet.live.squashfs":
-                    line = line.replace(layer_params[0], "layerfs-path=localzet.live.squashfs", 1)
+                replacement = f"layerfs-path={layer_path}"
+                if layer_params[0] != replacement:
+                    line = line.replace(layer_params[0], replacement, 1)
             else:
-                line = re.sub(r"(?<!\S)boot=casper", "boot=casper layerfs-path=localzet.live.squashfs", line, count=1)
+                line = re.sub(
+                    r"(?<!\S)boot=casper",
+                    f"boot=casper layerfs-path={layer_path}", line, count=1,
+                )
             changed += 1
         output.append(line)
     if changed == 0:
@@ -151,6 +163,8 @@ def _main() -> None:
     live_parser = subparsers.add_parser("live-layer")
     live_parser.add_argument("metadata")
     live_parser.add_argument("file_list")
+    source_parser = subparsers.add_parser("source-path")
+    source_parser.add_argument("metadata")
     rewrite_parser = subparsers.add_parser("rewrite")
     rewrite_parser.add_argument("metadata")
     rewrite_parser.add_argument("output")
@@ -158,6 +172,7 @@ def _main() -> None:
     grub_parser = subparsers.add_parser("patch-grub")
     grub_parser.add_argument("source")
     grub_parser.add_argument("output")
+    grub_parser.add_argument("--layer", default="localzet.live.squashfs")
     args = parser.parse_args()
     try:
         if args.command == "layers":
@@ -170,8 +185,10 @@ def _main() -> None:
             print(live_layer_path(source, paths))
         elif args.command == "rewrite":
             rewrite_install_sources(args.metadata, args.output, args.image_size)
+        elif args.command == "source-path":
+            print(load_install_source(args.metadata)["path"])
         else:
-            patch_grub_config(args.source, args.output)
+            patch_grub_config(args.source, args.output, args.layer)
     except (IsoSourceError, OSError) as exc:
         parser.error(str(exc))
 

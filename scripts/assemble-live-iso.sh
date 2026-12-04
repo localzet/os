@@ -110,15 +110,21 @@ if [[ -n "$base" ]]; then
         }
     helper="$repo/scripts/ubuntu_iso_layers.py"
     live_layer="$(python3 "$helper" live-layer "$stage/base-install-sources.yaml" "$stage/base-files.txt")"
-    xorriso -osirrox on -indev "$base" \
-        -extract "/casper/$live_layer" "$stage/tree/casper/localzet.live.squashfs" -end \
-        > "$stage/extract-live-layer.log" 2>&1 || {
-            cat "$stage/extract-live-layer.log" >&2; echo "Cannot extract Ubuntu Casper live layer" >&2; exit 2;
-        }
+    source_layer="$(python3 "$helper" source-path "$stage/base-install-sources.yaml")"
+    casper_layer=localzet.live.squashfs
+    if [[ "$live_layer" == "$source_layer" ]]; then
+        casper_layer=localzet.squashfs
+    else
+        xorriso -osirrox on -indev "$base" \
+            -extract "/casper/$live_layer" "$stage/tree/casper/$casper_layer" -end \
+            > "$stage/extract-live-layer.log" 2>&1 || {
+                cat "$stage/extract-live-layer.log" >&2; echo "Cannot extract Ubuntu Casper live leaf" >&2; exit 2;
+            }
+    fi
     image_size="$(cat "$stage/tree/casper/localzet.size")"
     python3 "$helper" rewrite "$stage/base-install-sources.yaml" \
         "$stage/tree/casper/install-sources.yaml" "$image_size"
-    python3 "$helper" patch-grub "$stage/base-grub.cfg" "$stage/tree/boot/grub/grub.cfg"
+    python3 "$helper" patch-grub "$stage/base-grub.cfg" "$stage/tree/boot/grub/grub.cfg" --layer "$casper_layer"
     xorriso -indev "$base" -report_el_torito plain > "$stage/base-boot-catalog.txt" 2>&1
     if ! grep -q 'BIOS' "$stage/base-boot-catalog.txt" || ! grep -q 'UEFI' "$stage/base-boot-catalog.txt"; then
         echo "Base ISO does not expose both BIOS and UEFI boot entries" >&2; exit 2;
@@ -138,12 +144,18 @@ if [[ -n "$base" ]]; then
     awk '$2 !~ /^\.\/casper\/install-sources\.yaml$/ && $2 !~ /^casper\/install-sources\.yaml$/ && $2 !~ /^\.\/boot\/grub\/grub\.cfg$/ && $2 !~ /^boot\/grub\/grub\.cfg$/ && $2 !~ /^\.?\/?casper\/[^/]+\.squashfs$/ { print }' \
         "$stage/base-md5sum.txt" > "$stage/tree/md5sum.txt"
     : > "$stage/updated-checksums.txt"
-    for path in casper/localzet.squashfs casper/localzet.live.squashfs casper/localzet.manifest \
-                casper/localzet.size casper/install-sources.yaml boot/grub/grub.cfg; do
+    checksum_paths=(casper/localzet.squashfs casper/localzet.manifest casper/localzet.size \
+                    casper/install-sources.yaml boot/grub/grub.cfg)
+    [[ "$casper_layer" == localzet.squashfs ]] || checksum_paths+=("casper/$casper_layer")
+    for path in "${checksum_paths[@]}"; do
         printf '%s  ./%s\n' "$(md5sum "$stage/tree/$path" | cut -d ' ' -f1)" "$path" >> "$stage/updated-checksums.txt"
     done
     cat "$stage/updated-checksums.txt" >> "$stage/tree/md5sum.txt"
     (cd "$stage/tree" && md5sum -c "$stage/updated-checksums.txt" --quiet)
+    casper_map_args=()
+    if [[ "$casper_layer" != localzet.squashfs ]]; then
+        casper_map_args+=( -map "$stage/tree/casper/$casper_layer" "/casper/$casper_layer" )
+    fi
 
     # Remove unused upstream root layers to avoid shipping duplicate root filesystems.
     remove_args=()
@@ -157,10 +169,10 @@ if [[ -n "$base" ]]; then
     xorriso -indev "$base" -outdev "$stage/image.iso" -boot_image any replay \
         -boot_image any partition_cyl_align=all -overwrite on "${remove_args[@]}" \
         -map "$stage/tree/casper/localzet.squashfs" /casper/localzet.squashfs \
-        -map "$stage/tree/casper/localzet.live.squashfs" /casper/localzet.live.squashfs \
         -map "$stage/tree/casper/localzet.manifest" /casper/localzet.manifest \
         -map "$stage/tree/casper/localzet.size" /casper/localzet.size \
         -map "$stage/tree/casper/install-sources.yaml" /casper/install-sources.yaml \
+        "${casper_map_args[@]}" \
         -map "$stage/tree/boot/grub/grub.cfg" /boot/grub/grub.cfg \
         -map "$stage/tree/md5sum.txt" /md5sum.txt -commit -end > "$stage/repack.log" 2>&1 || {
             cat "$stage/repack.log" >&2; echo "Failed to update Ubuntu ISO" >&2; exit 2;
@@ -188,7 +200,7 @@ if [[ -n "$base" ]]; then
         "$stage/grub-check.cfg" > "$stage/grub-check.log" 2>&1 || {
             cat "$stage/grub-check.log" >&2; echo "Repacked ISO lost GRUB configuration" >&2; exit 2;
         }
-    grep -Fq 'layerfs-path=localzet.live.squashfs' "$stage/grub-check.cfg" || {
+    grep -Fq "layerfs-path=$casper_layer" "$stage/grub-check.cfg" || {
         echo "Repacked GRUB configuration does not select the Localzet live layer" >&2; exit 2;
     }
 else

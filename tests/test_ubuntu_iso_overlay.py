@@ -210,7 +210,6 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         for path in (
             "/casper/install-sources.yaml",
             "/casper/localzet.squashfs",
-            "/casper/localzet.live.squashfs",
             "/md5sum.txt",
             "/boot/grub/grub.cfg",
         ):
@@ -243,8 +242,10 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn("/md5sum.txt", assembler)
         self.assertIn('python3 "$helper" rewrite', assembler)
         self.assertIn('python3 "$helper" patch-grub', assembler)
-        self.assertIn('layerfs-path=localzet.live.squashfs', assembler)
-        self.assertIn('/casper/localzet.live.squashfs', assembler)
+        self.assertIn('casper_layer=localzet.squashfs', assembler)
+        self.assertIn('if [[ "$live_layer" == "$source_layer" ]]', assembler)
+        self.assertIn('casper_map_args+=( -map', assembler)
+        self.assertIn('"layerfs-path=$casper_layer"', assembler)
         self.assertIn('-extract /casper/initrd "$stage/base-initrd"', assembler)
         self.assertIn('[[ -s "$stage/base-initrd" ]]', assembler)
         self.assertIn('[[ "$path" == /casper/*.squashfs ]]', assembler)

@@ -38,6 +38,14 @@ class UbuntuIsoLayerTests(unittest.TestCase):
 
         self.assertEqual(layers.load_install_source(self.metadata), expected)
 
+    def test_source_path_cli_returns_the_default_install_layer(self):
+        self.write_metadata({"default": True, "type": "fsimage-layered", "path": "minimal.squashfs"})
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/ubuntu_iso_layers.py"), "source-path", str(self.metadata)],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(result.stdout.strip(), "minimal.squashfs")
+
     def test_load_install_source_rejects_missing_multiple_or_unsupported_defaults(self):
         cases = (
             ([{"default": False, "type": "fsimage-layered", "path": "ubuntu.squashfs"}], "exactly one"),
@@ -110,8 +118,25 @@ class UbuntuIsoLayerTests(unittest.TestCase):
         expected = "ubuntu.base.2026.live.squashfs"
 
         self.assertEqual(layers.live_layer_path(source, {"casper/" + expected}), expected)
-        with self.assertRaisesRegex(layers.IsoSourceError, "Live overlay layer missing"):
-            layers.live_layer_path(source, {"ubuntu.base.2026.squashfs"})
+        self.assertEqual(layers.live_layer_path(source, {"ubuntu.base.2026.squashfs"}), source["path"])
+        with self.assertRaisesRegex(layers.IsoSourceError, "Casper root layer missing"):
+            layers.live_layer_path(source, {"unrelated.squashfs"})
+
+    def test_patch_grub_accepts_a_single_casper_root_layer(self):
+        source = self.root / "grub.cfg"
+        output = self.root / "patched.cfg"
+        source.write_text("linux /casper/vmlinuz boot=casper quiet\n", encoding="utf-8")
+
+        layers.patch_grub_config(source, output, "localzet.squashfs")
+
+        self.assertIn("layerfs-path=localzet.squashfs", output.read_text(encoding="utf-8"))
+
+    def test_patch_grub_rejects_unsafe_casper_layer_names(self):
+        source = self.root / "grub.cfg"
+        output = self.root / "patched.cfg"
+        source.write_text("linux /casper/vmlinuz boot=casper\n", encoding="utf-8")
+        with self.assertRaisesRegex(layers.IsoSourceError, "Unsafe Casper layer path"):
+            layers.patch_grub_config(source, output, "../root.squashfs")
 
     def test_rewrite_keeps_kernel_and_version_and_replaces_sources_with_localzet_default(self):
         original = self.write_metadata(

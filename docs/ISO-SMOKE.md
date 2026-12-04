@@ -41,10 +41,12 @@ Keep the Live readiness service separate from the persistent desktop package.
 
 Run only in a disposable amd64 Ubuntu build VM. The Ubuntu Desktop path keeps
 Canonical's Casper, Subiquity, bootstrap UI, boot metadata, and the original
-Live-only layer. It resolves the selected layered install source, composes its
-SquashFS layers, adds the Localzet package, then emits one `fsimage` source for
-Subiquity and a matching Casper live layer. The assembler removes unused
-upstream root layers to avoid shipping duplicate root filesystems. It requires
+Live boot path. It resolves the selected layered install source and composes its
+SquashFS layers before adding Localzet. When the verified base ISO has a
+dedicated Casper live leaf, that leaf is retained alongside the Localzet root;
+when it does not, Casper boots the complete Localzet root as a single layer.
+Subiquity receives one `fsimage` source in either case. The assembler removes
+unused upstream root layers to avoid shipping duplicate root filesystems. It requires
 the caller to verify the official ISO signature and checksum; the boolean
 environment marker is not itself proof of that verification.
 
