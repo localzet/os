@@ -103,8 +103,7 @@ if [[ -n "$base" ]]; then
     xorriso -osirrox on -indev "$base" \
         -extract /casper/install-sources.yaml "$stage/base-install-sources.yaml" \
         -extract /casper/vmlinuz "$stage/base-vmlinuz" \
-        -extract /casper/initrd "$stage/base-initrd" \
-        -extract /boot/grub/grub.cfg "$stage/base-grub.cfg" -end \
+        -extract /casper/initrd "$stage/base-initrd" -end \
         > "$stage/extract-metadata.log" 2>&1 || {
             cat "$stage/extract-metadata.log" >&2; echo "Cannot read Ubuntu ISO metadata" >&2; exit 2;
         }
@@ -124,7 +123,9 @@ if [[ -n "$base" ]]; then
     image_size="$(cat "$stage/tree/casper/localzet.size")"
     python3 "$helper" rewrite "$stage/base-install-sources.yaml" \
         "$stage/tree/casper/install-sources.yaml" "$image_size"
-    python3 "$helper" patch-grub "$stage/base-grub.cfg" "$stage/tree/boot/grub/grub.cfg" --layer "$casper_layer"
+    # Patch our Localzet boot entries; upstream installer GRUB has a different purpose.
+    python3 "$helper" patch-grub "$stage/tree/boot/grub/grub.cfg" \
+        "$stage/tree/boot/grub/grub.cfg" --layer "$casper_layer"
     xorriso -indev "$base" -report_el_torito plain > "$stage/base-boot-catalog.txt" 2>&1
     if ! grep -q 'BIOS' "$stage/base-boot-catalog.txt" || ! grep -q 'UEFI' "$stage/base-boot-catalog.txt"; then
         echo "Base ISO does not expose both BIOS and UEFI boot entries" >&2; exit 2;

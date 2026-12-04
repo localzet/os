@@ -132,6 +132,16 @@ class UbuntuIsoLayerTests(unittest.TestCase):
 
         self.assertIn("layerfs-path=localzet.squashfs", output.read_text(encoding="utf-8"))
 
+    def test_patch_localzet_grub_config_selects_requested_casper_layer(self):
+        source = ROOT / "packaging/live/grub.cfg"
+        output = self.root / "patched-localzet-grub.cfg"
+
+        layers.patch_grub_config(source, output, "localzet.squashfs")
+
+        patched = output.read_text(encoding="utf-8")
+        self.assertEqual(patched.count("layerfs-path=localzet.squashfs"), 2)
+        self.assertNotIn("layerfs-path=localzet.live.squashfs", patched)
+
     def test_patch_grub_rejects_unsafe_casper_layer_names(self):
         source = self.root / "grub.cfg"
         output = self.root / "patched.cfg"
