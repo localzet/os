@@ -1,6 +1,23 @@
 name: Installation smoke (BIOS and UEFI)
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'packaging/installer/**'
+      - 'scripts/qemu-install-smoke.py'
+      - 'scripts/qemu-subiquity-install-smoke.py'
+      - 'scripts/subiquity_autoinstall.py'
+      - 'scripts/qemu_accel.py'
+      - 'tests/test_qemu_install_smoke.py'
+      - 'tests/test_subiquity_autoinstall.py'
+      - 'tests/test_installer_staging.py'
+      - '.github/workflows/uefi-install-smoke.yml'
+      - 'scripts/build-live-rootfs.sh'
+      - 'scripts/assemble-live-iso.sh'
+      - 'scripts/ubuntu_iso_layers.py'
+      - 'packaging/live/**'
+      - 'docs/INSTALLER-SSD-SAFETY.md'
   pull_request:
     paths:
       - 'packaging/installer/**'
@@ -9,6 +26,7 @@ on:
       - 'scripts/subiquity_autoinstall.py'
       - 'scripts/qemu_accel.py'
       - 'tests/test_qemu_install_smoke.py'
+      - 'tests/test_subiquity_autoinstall.py'
       - 'tests/test_installer_staging.py'
       - '.github/workflows/uefi-install-smoke.yml'
       - 'scripts/build-live-rootfs.sh'
@@ -79,6 +97,8 @@ jobs:
           rm -f -- "$LOCALZET_BASE_ISO" "$RUNNER_TEMP/ubuntu-SHA256SUMS" \
             "$RUNNER_TEMP/ubuntu-SHA256SUMS.gpg" "$RUNNER_TEMP/ubuntu-signature.status"
       - name: Run real Ubuntu Subiquity install and independent boot (UEFI)
+        id: uefi
+        continue-on-error: true
         run: |
           python3 scripts/qemu-subiquity-install-smoke.py dist/localzet-subiquity-test.iso \
             --firmware uefi \
@@ -87,11 +107,20 @@ jobs:
             --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd \
             --logs dist/subiquity-logs-uefi
       - name: Run real Ubuntu Subiquity install and independent boot (BIOS)
+        id: bios
         run: |
           python3 scripts/qemu-subiquity-install-smoke.py dist/localzet-subiquity-test.iso \
             --firmware bios \
             --accel "$LOCALZET_QEMU_ACCEL" \
             --logs dist/subiquity-logs-bios
+      - name: Require both firmware install results
+        if: always()
+        env:
+          UEFI_RESULT: ${{ steps.uefi.outcome }}
+          BIOS_RESULT: ${{ steps.bios.outcome }}
+        run: |
+          [[ "$UEFI_RESULT" == success ]] || { echo "UEFI install failed: $UEFI_RESULT" >&2; exit 1; }
+          [[ "$BIOS_RESULT" == success ]] || { echo "BIOS install failed: $BIOS_RESULT" >&2; exit 1; }
       - name: Upload install evidence (never test ISO or disks)
         if: always()
         uses: actions/upload-artifact@v4

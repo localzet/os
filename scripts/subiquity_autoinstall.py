@@ -54,7 +54,7 @@ def patch_grub_for_autoinstall(source: Path, destination: Path) -> None:
                 raise ValueError("Ubuntu GRUB entry already has an autoinstall data source")
             line = re.sub(
                 r"(?<!\S)boot=casper",
-                r"boot=casper console=tty0 console=ttyS0,115200n8 autoinstall 'ds=nocloud;s=/cdrom/nocloud/'",
+                r"boot=casper console=tty0 console=ttyS0,115200n8 autoinstall",
                 line,
                 count=1,
             )
@@ -70,8 +70,17 @@ def contains_nocloud_seed(listing: str) -> bool:
     return any(re.search(r"(?:^|\s)/nocloud/", line) for line in listing.splitlines())
 
 
-def prepare_autoinstall_iso(source_iso: Path, output_iso: Path, scratch: Path) -> None:
-    """Copy an ISO and inject a serial-pinned, test-only Subiquity seed."""
+def build_cidata_seed_iso(seed_dir: Path, seed_iso: Path) -> None:
+    subprocess.run(
+        ["xorriso", "-as", "mkisofs", "-output", str(seed_iso),
+         "-volid", "CIDATA", "-joliet", "-rock", str(seed_dir)],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+
+
+def prepare_autoinstall_iso(source_iso: Path, output_iso: Path, seed_iso: Path,
+                            scratch: Path) -> None:
+    """Build test-only autoinstall media and a discoverable CIDATA seed ISO."""
     tree = scratch / "nocloud"
     tree.mkdir()
     grub = scratch / "grub.cfg"
@@ -100,20 +109,16 @@ def prepare_autoinstall_iso(source_iso: Path, output_iso: Path, scratch: Path) -
     hashed = ""
     (tree / "meta-data").write_text("instance-id: localzet-subiquity-test\n", encoding="utf-8")
     checksums = [line for line in md5.read_text(encoding="utf-8").splitlines()
-                 if not re.search(r"\s+\./(?:boot/grub/grub\.cfg|nocloud/)", line)]
+                 if not re.search(r"\s+\./boot/grub/grub\.cfg", line)]
     import hashlib
-    for path in (grub, tree / "user-data", tree / "meta-data"):
-        rel = "boot/grub/grub.cfg" if path == grub else f"nocloud/{path.name}"
-        checksums.append(f"{hashlib.md5(path.read_bytes()).hexdigest()}  ./{rel}")
+    checksums.append(f"{hashlib.md5(grub.read_bytes()).hexdigest()}  ./boot/grub/grub.cfg")
     md5.write_text("\n".join(checksums) + "\n", encoding="utf-8")
+    build_cidata_seed_iso(tree, seed_iso)
     subprocess.run(
         ["xorriso", "-indev", str(source_iso), "-outdev", str(output_iso),
          "-boot_image", "any", "replay", "-overwrite", "on",
          "-map", str(grub), "/boot/grub/grub.cfg",
          "-map", str(md5), "/md5sum.txt",
-         "-mkdir", "/nocloud",
-         "-map", str(tree / "user-data"), "/nocloud/user-data",
-         "-map", str(tree / "meta-data"), "/nocloud/meta-data",
          "-commit", "-end"],
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )

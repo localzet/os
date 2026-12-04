@@ -25,7 +25,7 @@ def sha256(path: Path) -> str:
 
 
 def vm_command(args, iso: Path, target: Path, keep: Path | None,
-               scratch: Path, label: str) -> list[str]:
+               scratch: Path, label: str, seed: Path | None = None) -> list[str]:
     cmd = ["qemu-system-x86_64", "-machine", "q35", "-accel", args.accel,
            "-cpu", "host" if args.accel == "kvm" else "max", "-m", "6144",
            "-smp", "2", "-nic", "none", "-vga", "virtio", "-display", "none",
@@ -35,6 +35,9 @@ def vm_command(args, iso: Path, target: Path, keep: Path | None,
         shutil.copyfile(args.ovmf_vars, vars_path)
         cmd += ["-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf_code}",
                 "-drive", f"if=pflash,format=raw,file={vars_path}"]
+    if seed is not None:
+        cmd += ["-drive", f"if=none,id=seed,file={seed},format=raw,readonly=on",
+                "-device", "virtio-blk-pci,drive=seed"]
     cmd += ["-drive", f"if=none,id=target,file={target},format=raw",
             "-device", f"virtio-blk-pci,drive=target,serial={TARGET_SERIAL}"]
     if keep is not None:
@@ -111,7 +114,8 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="localzet-subiquity-") as temp:
         scratch = Path(temp)
         autoinstall_iso = scratch / "localzet-autoinstall-test.iso"
-        prepare_autoinstall_iso(args.iso, autoinstall_iso, scratch)
+        seed_iso = scratch / "localzet-nocloud-seed.iso"
+        prepare_autoinstall_iso(args.iso, autoinstall_iso, seed_iso, scratch)
         target = scratch / "install-target.raw"
         keep = scratch / "must-remain-unchanged.raw"
         with target.open("xb") as stream:
@@ -121,7 +125,8 @@ def main() -> int:
                 stream.write(os.urandom(1024**2))
         before = sha256(keep)
         serial_path = args.logs / "subiquity-install.serial.log"
-        run_guest(args, vm_command(args, autoinstall_iso, target, keep, scratch, "subiquity-install"),
+        run_guest(args, vm_command(args, autoinstall_iso, target, keep, scratch,
+                                   "subiquity-install", seed_iso),
                   serial_path, b"LOCALZET_AUTOINSTALL_LATE_COMMANDS_DONE", "subiquity-install",
                   args.install_timeout, wait_for_shutdown=True)
         after = sha256(keep)

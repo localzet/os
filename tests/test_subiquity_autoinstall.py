@@ -1,16 +1,25 @@
 """Contracts for the isolated Ubuntu Desktop installer smoke."""
+import importlib.util
 import sys
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from subiquity_autoinstall import (  # noqa: E402
-    KEEP_SERIAL, TARGET_SERIAL, build_user_data, contains_nocloud_seed,
+    KEEP_SERIAL, TARGET_SERIAL, build_cidata_seed_iso, build_user_data, contains_nocloud_seed,
     patch_grub_for_autoinstall,
 )
+spec = importlib.util.spec_from_file_location(
+    "qemu_subiquity_install_smoke",
+    Path(__file__).resolve().parents[1] / "scripts" / "qemu-subiquity-install-smoke.py",
+)
+assert spec and spec.loader
+qemu_smoke = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(qemu_smoke)
 
 
 HASH = "$6$testsalt$" + "a" * 86
@@ -38,7 +47,7 @@ class SubiquityAutoinstallTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_user_data("not-a-hash")
 
-    def test_grub_autoinstall_source_preserves_exact_cloud_init_argument(self):
+    def test_grub_enables_autoinstall_without_path_based_datasource(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "source.cfg"
             target = Path(directory) / "target.cfg"
@@ -46,7 +55,41 @@ class SubiquityAutoinstallTests(unittest.TestCase):
             patch_grub_for_autoinstall(source, target)
             result = target.read_text()
         self.assertIn("console=tty0 console=ttyS0,115200n8", result)
-        self.assertIn("autoinstall 'ds=nocloud;s=/cdrom/nocloud/'", result)
+        self.assertIn("autoinstall", result)
+        self.assertNotIn("ds=nocloud", result)
+
+    def test_cidata_seed_iso_uses_cloud_init_discovery_label(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            seed_dir = root / "seed"
+            seed_dir.mkdir()
+            seed_iso = root / "seed.iso"
+            with patch("subiquity_autoinstall.subprocess.run") as run:
+                build_cidata_seed_iso(seed_dir, seed_iso)
+        command = run.call_args.args[0]
+        self.assertEqual(command[:6], [
+            "xorriso", "-as", "mkisofs", "-output", str(seed_iso), "-volid",
+        ])
+        self.assertIn("CIDATA", command)
+        self.assertIn(str(seed_dir), command)
+
+    def test_seed_device_is_attached_read_only_only_during_install(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = type("Args", (), {
+                "accel": "kvm", "firmware": "bios", "logs": root,
+            })()
+            common = (args, root / "install.iso", root / "target.raw",
+                      root / "keep.raw", root, "subiquity-install")
+            install = qemu_smoke.vm_command(*common, root / "seed.iso")
+            boot = qemu_smoke.vm_command(
+                args, root / "installed.iso", root / "target.raw", None,
+                root, "installed-boot",
+            )
+        seed_drive = f"if=none,id=seed,file={root / 'seed.iso'},format=raw,readonly=on"
+        self.assertIn(seed_drive, install)
+        self.assertIn("virtio-blk-pci,drive=seed", install)
+        self.assertFalse(any("id=seed" in value for value in boot))
 
     def test_grub_patch_rejects_double_injection_and_missing_live_entry(self):
         with tempfile.TemporaryDirectory() as directory:
