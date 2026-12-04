@@ -47,6 +47,31 @@ class UbuntuIsoLayerTests(unittest.TestCase):
         )
         self.assertEqual(result.stdout.strip(), "minimal.squashfs")
 
+    def test_visual_kernel_parameter_is_appended_only_to_live_entries_and_is_idempotent(self):
+        source = self.root / "grub.cfg"
+        output = self.root / "patched.cfg"
+        source.write_text(
+            "menuentry 'live' {\n"
+            " linux /casper/vmlinuz boot=casper quiet ---\n"
+            " initrd /casper/initrd\n"
+            "}\nmenuentry 'installed' {\n linux /vmlinuz root=/dev/sda\n}\n",
+            encoding="utf-8",
+        )
+        layers.append_kernel_parameter(source, output, "localzet.visual-test=1")
+        layers.append_kernel_parameter(output, output, "localzet.visual-test=1")
+        result = output.read_text(encoding="utf-8")
+        self.assertEqual(result.count("localzet.visual-test=1"), 1)
+        self.assertIn("boot=casper localzet.visual-test=1 quiet", result)
+        self.assertIn("linux /vmlinuz root=/dev/sda", result)
+
+    def test_visual_kernel_parameter_requires_live_entry_and_safe_token(self):
+        source = self.root / "grub.cfg"
+        source.write_text("linux /vmlinuz root=/dev/sda\n", encoding="utf-8")
+        with self.assertRaisesRegex(layers.IsoSourceError, "no Linux boot=casper"):
+            layers.append_kernel_parameter(source, self.root / "out.cfg", "localzet.visual-test=1")
+        with self.assertRaisesRegex(layers.IsoSourceError, "Invalid GRUB kernel parameter"):
+            layers.append_kernel_parameter(source, self.root / "out.cfg", "x=1 quiet ---")
+
     def test_load_install_source_rejects_missing_multiple_or_unsupported_defaults(self):
         cases = (
             ([{"default": False, "type": "fsimage-layered", "path": "ubuntu.squashfs"}], "exactly one"),

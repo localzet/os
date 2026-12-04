@@ -28,8 +28,11 @@ def active_vt_number() -> int | None:
 
 
 def readiness() -> int | str:
-    if "boot=casper" not in Path("/proc/cmdline").read_text().split():
+    cmdline = Path("/proc/cmdline").read_text().split()
+    if "boot=casper" not in cmdline:
         return "not-casper"
+    if "localzet.visual-test=1" not in cmdline:
+        return "not-visual-test"
     if run("findmnt", "-n", "-o", "FSTYPE", "/") != "overlay":
         return "root-not-overlay"
     identity = Path("/etc/os-release").read_text().splitlines()

@@ -73,6 +73,11 @@ if [[ -z "$base" ]]; then
     install -m 0644 "$initrd" "$stage/tree/casper/initrd"
 fi
 install -m 0644 "$repo/packaging/live/grub.cfg" "$stage/tree/boot/grub/grub.cfg"
+if [[ -f "$root/usr/lib/localzet/localzet-visual-test-mode" ]]; then
+    python3 "$repo/scripts/ubuntu_iso_layers.py" append-kernel-parameter \
+        "$stage/tree/boot/grub/grub.cfg" "$stage/tree/boot/grub/grub.cfg" \
+        localzet.visual-test=1
+fi
 if [[ "${LOCALZET_INSTALL_TEST:-0}" == 1 ]]; then
     [[ -f "$root/usr/lib/localzet/vm-install-test.sh" ]]
     sed -i 's/boot=casper /boot=casper localzet.install-test=1 /g' "$stage/tree/boot/grub/grub.cfg"
@@ -126,6 +131,11 @@ if [[ -n "$base" ]]; then
     # Patch our Localzet boot entries; upstream installer GRUB has a different purpose.
     python3 "$helper" patch-grub "$stage/tree/boot/grub/grub.cfg" \
         "$stage/tree/boot/grub/grub.cfg" --layer "$casper_layer"
+    if [[ -f "$root/usr/lib/localzet/localzet-visual-test-mode" ]]; then
+        python3 "$helper" append-kernel-parameter \
+            "$stage/tree/boot/grub/grub.cfg" "$stage/tree/boot/grub/grub.cfg" \
+            localzet.visual-test=1
+    fi
     xorriso -indev "$base" -report_el_torito plain > "$stage/base-boot-catalog.txt" 2>&1
     if ! grep -q 'BIOS' "$stage/base-boot-catalog.txt" || ! grep -q 'UEFI' "$stage/base-boot-catalog.txt"; then
         echo "Base ISO does not expose both BIOS and UEFI boot entries" >&2; exit 2;

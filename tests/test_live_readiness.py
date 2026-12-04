@@ -14,6 +14,18 @@ spec.loader.exec_module(probe)
 
 
 class LiveReadinessTests(unittest.TestCase):
+    def test_live_readiness_and_visual_agent_units_require_visual_boot_flag(self):
+        root = SOURCE.parents[2]
+        for unit in (
+            "packaging/live/localzet-live-ready.service",
+            "packaging/live/localzet-visual-test-agent.service",
+        ):
+            with self.subTest(unit=unit):
+                self.assertIn(
+                    "ConditionKernelCommandLine=localzet.visual-test=1",
+                    (root / unit).read_text(encoding="utf-8"),
+                )
+
     def test_ready_serial_messages_terminate_an_existing_console_prompt(self):
         vt_marker, ready_marker = probe.serial_ready_messages(2)
         serial = b"Ubuntu ttyS0 login: " + vt_marker + ready_marker
@@ -28,7 +40,7 @@ class LiveReadinessTests(unittest.TestCase):
 
         def read_text(path):
             if str(path) == "/proc/cmdline":
-                return "boot=casper"
+                return "boot=casper localzet.visual-test=1"
             if str(path) == "/etc/os-release":
                 return "ID=localzet"
             if str(path) == "/sys/class/tty/tty0/active":
@@ -70,6 +82,11 @@ class LiveReadinessTests(unittest.TestCase):
 
     def test_real_local_session_without_desktop_metadata(self):
         self.assertEqual(self.check_session(self.properties()), 9)
+
+    def test_readiness_probe_is_opt_in_for_visual_test_boots(self):
+        with patch.object(probe, "Path") as path_type:
+            path_type.return_value.read_text.return_value = "boot=casper"
+            self.assertEqual(probe.readiness(), "not-visual-test")
 
     def test_graphical_vt_comes_from_active_logind_session(self):
         self.assertEqual(self.check_session(self.properties(VTNr="7")), 7)

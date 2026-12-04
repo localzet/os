@@ -1,6 +1,7 @@
 [Unit]
 Description=Localzet isolated visual test control channel
 ConditionKernelCommandLine=boot=casper
+ConditionKernelCommandLine=localzet.visual-test=1
 ConditionPathExists=/usr/lib/localzet/gnome-visual-test-agent.py
 Requires=localzet-live-ready.service
 After=localzet-live-ready.service
