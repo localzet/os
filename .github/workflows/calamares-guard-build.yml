@@ -51,8 +51,9 @@ jobs:
           set -euxo pipefail
           exec > >(tee -a "$RUNNER_TEMP/calamares-fetch.log") 2>&1
           cd "$RUNNER_TEMP/calamares-build"
-          source_dir="$(find . -maxdepth 3 -type f -path '*/debian/control' -print -quit | xargs dirname)"
-          test -n "$source_dir"
+          control_file="$(find . -maxdepth 3 -type f -path '*/debian/control' -print -quit)"
+          test -n "$control_file"
+          source_dir="$(dirname "$(dirname "$control_file")")"
           if test -f "$source_dir/src/modules/partition/core/PartitionCoreModule.cpp"; then
             patch_root="$source_dir/src"
           elif test -f "$source_dir/modules/partition/core/PartitionCoreModule.cpp"; then
