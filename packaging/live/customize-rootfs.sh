@@ -170,3 +170,11 @@ if [[ "${LOCALZET_INSTALL_TEST:-0}" == 1 ]]; then
     done
     systemctl --root="$root" enable localzet-install-test.service
 fi
+
+# Add only a post-install probe to disposable Subiquity test images.
+if [[ "${LOCALZET_AUTOINSTALL_TEST:-0}" == 1 ]]; then
+    install -D -m 0644 "$LOCALZET_REPO/packaging/installer/vm-installed-ready.sh" \
+        "$root/usr/lib/localzet/vm-installed-ready.sh"
+    install -D -m 0644 "$LOCALZET_REPO/packaging/installer/localzet-installed-test.service" \
+        "$root/usr/lib/systemd/system/localzet-installed-test.service"
+fi

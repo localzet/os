@@ -1,0 +1,114 @@
+"""Build disposable-VM autoinstall media for the Ubuntu Desktop installer."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+import secrets
+import subprocess
+
+import yaml
+
+
+TARGET_SERIAL = "LZ_INSTALL_TARGET"
+KEEP_SERIAL = "LZ_KEEP_DISK"
+
+
+def build_user_data(password_hash: str) -> str:
+    if not re.fullmatch(r"\$6\$[A-Za-z0-9./]{1,16}\$[A-Za-z0-9./]{86}", password_hash):
+        raise ValueError("Expected an SHA-512 crypt password hash")
+    config = {
+        "autoinstall": {
+            "version": 1,
+            "source": {"id": "localzet-desktop"},
+            "locale": "en_US.UTF-8",
+            "keyboard": {"layout": "us"},
+            "identity": {
+                "hostname": "localzet-test",
+                "username": "localzet-test",
+                "password": password_hash,
+            },
+            "storage": {
+                "layout": {
+                    "name": "direct",
+                    "match": {"serial": TARGET_SERIAL},
+                }
+            },
+            "late-commands": [
+                "curtin in-target --target=/target -- systemctl enable localzet-installed-test.service",
+                "echo LOCALZET_AUTOINSTALL_LATE_COMMANDS_DONE > /dev/ttyS0",
+            ],
+            "shutdown": "poweroff",
+        }
+    }
+    return "#cloud-config\n" + yaml.safe_dump(config, sort_keys=False)
+
+
+def patch_grub_for_autoinstall(source: Path, destination: Path) -> None:
+    text = source.read_text(encoding="utf-8")
+    result: list[str] = []
+    count = 0
+    for line in text.splitlines(keepends=True):
+        if re.match(r"^\s*linux(?:efi)?\s", line) and re.search(r"(?<!\S)boot=casper(?:\s|$)", line):
+            if "autoinstall" in line or "ds=nocloud" in line:
+                raise ValueError("Ubuntu GRUB entry already has an autoinstall data source")
+            line = re.sub(
+                r"(?<!\S)boot=casper",
+                r"boot=casper console=tty0 console=ttyS0,115200n8 autoinstall 'ds=nocloud;s=/cdrom/nocloud/'",
+                line,
+                count=1,
+            )
+            count += 1
+        result.append(line)
+    if count == 0:
+        raise ValueError("Ubuntu GRUB config has no boot=casper Linux entry")
+    destination.write_text("".join(result), encoding="utf-8")
+
+
+def prepare_autoinstall_iso(source_iso: Path, output_iso: Path, scratch: Path) -> None:
+    """Copy an ISO and inject a serial-pinned, test-only Subiquity seed."""
+    tree = scratch / "nocloud"
+    tree.mkdir()
+    grub = scratch / "grub.cfg"
+    md5 = scratch / "md5sum.txt"
+    subprocess.run(
+        ["xorriso", "-osirrox", "on", "-indev", str(source_iso),
+         "-extract", "/boot/grub/grub.cfg", str(scratch / "source-grub.cfg"),
+         "-extract", "/md5sum.txt", str(md5), "-end"],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    patch_grub_for_autoinstall(scratch / "source-grub.cfg", grub)
+    # Refuse to overwrite any existing cloud-init seed in the source ISO.
+    listing = subprocess.run(
+        ["xorriso", "-indev", str(source_iso), "-find", "/nocloud", "-type", "f"],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    if listing.strip():
+        raise ValueError("Source ISO already contains /nocloud files")
+    password = secrets.token_urlsafe(32)
+    hashed = subprocess.run(
+        ["openssl", "passwd", "-6", "-stdin"], input=password + "\n",
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    password = ""
+    (tree / "user-data").write_text(build_user_data(hashed), encoding="utf-8")
+    hashed = ""
+    (tree / "meta-data").write_text("instance-id: localzet-subiquity-test\n", encoding="utf-8")
+    checksums = [line for line in md5.read_text(encoding="utf-8").splitlines()
+                 if not re.search(r"\s+\./(?:boot/grub/grub\.cfg|nocloud/)", line)]
+    import hashlib
+    for path in (grub, tree / "user-data", tree / "meta-data"):
+        rel = "boot/grub/grub.cfg" if path == grub else f"nocloud/{path.name}"
+        checksums.append(f"{hashlib.md5(path.read_bytes()).hexdigest()}  ./{rel}")
+    md5.write_text("\n".join(checksums) + "\n", encoding="utf-8")
+    subprocess.run(
+        ["xorriso", "-indev", str(source_iso), "-outdev", str(output_iso),
+         "-boot_image", "any", "replay", "-overwrite", "on",
+         "-map", str(grub), "/boot/grub/grub.cfg",
+         "-map", str(md5), "/md5sum.txt",
+         "-mkdir", "/nocloud",
+         "-map", str(tree / "user-data"), "/nocloud/user-data",
+         "-map", str(tree / "meta-data"), "/nocloud/meta-data",
+         "-commit", "-end"],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )

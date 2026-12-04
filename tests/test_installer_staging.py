@@ -51,6 +51,12 @@ class InstallerStagingTests(unittest.TestCase):
         builder = (ROOT / "scripts/build-live-rootfs.sh").read_text()
         self.assertIn("grub-pc-bin", builder)
 
+    def test_test_only_subiquity_probe_is_never_enabled_by_live_build_default(self):
+        customizer = (ROOT / "packaging/live/customize-rootfs.sh").read_text()
+        self.assertIn('if [[ "${LOCALZET_AUTOINSTALL_TEST:-0}" == 1 ]]', customizer)
+        self.assertIn("localzet-installed-test.service", customizer)
+        self.assertNotIn("LOCALZET_AUTOINSTALL_TEST=1", (ROOT / ".github/workflows/live-iso.yml").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

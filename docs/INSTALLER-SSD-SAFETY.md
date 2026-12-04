@@ -1,6 +1,6 @@
 # Localzet OS — dedicated SSD installer safety contract
 
-**Status: installer integration in progress; current Live ISO is not installable.**
+**Status: Ubuntu Desktop Bootstrap/Subiquity is retained in the experimental layered ISO. Release acceptance is still blocked on the disposable BIOS/UEFI tests and review of the actual interactive disk-confirmation flow.**
 
 The final Localzet OS must install to an explicitly chosen **separate physical SSD** from a signed, verified USB installation medium. Do not expose an "Install" button in the Live ISO until this contract has been tested in QEMU with multiple virtual disks, UEFI and BIOS modes, reboot, updates and failure recovery.
 
@@ -12,7 +12,7 @@ The Calamares patch under \`packaging/calamares/\` is an experimental source-bui
 
 Ubuntu Desktop Bootstrap and Subiquity still need Localzet-specific target-identity review and disposable-VM acceptance. A familiar upstream UI does not itself prove the Localzet disk safety contract below. Do not expose an install entry in a release image until the chosen target, full plan, cancellation behavior, untouched control disk, and standalone boot have been observed in the required VM matrix.
 
-## Required sequence (not yet implemented)
+## Required sequence before any physical release
 
 1. Boot the signed installation ISO in UEFI or BIOS and make a **separate backup**.
 2. Show all physical disks by persistent ID (WWN/serial), size, model, topology and current partitions; highlight every mounted and system disk.
@@ -20,7 +20,7 @@ Ubuntu Desktop Bootstrap and Subiquity still need Localzet-specific target-ident
 4. Require explicit selection of the dedicated SSD. Re-read its WWN/serial, partitions and mount state immediately before any write.
 5. If multiple physical disks exist, display clearly which will be **untouched**. For an EFI install, never silently write the bootloader or ESP to another disk.
 6. Show a complete dry-run partition/format/bootloader plan, with irreversible data-loss warning. Ask for a final deliberate confirmation that identifies the selected disk.
-7. Only after independent preflight, full Subiquity storage-plan review and final confirmation may any write occur.
+7. Only after independent preflight, full Subiquity storage-plan review and final confirmation may any write occur. CI autoinstall bypasses this interactive contract and is restricted to freshly generated QEMU files.
 8. GPT + EFI System Partition + ext4 (or selected Btrfs) root. Secure Boot, encryption, dual-boot and reuse of existing ESPs need **separate** validated flows.
 9. Installed user must have a real password, no Live autologin, no passwordless sudo and no serial debug service.
 10. Verify the resulting SSD boots standalone, **with the other virtual disks absent**. Confirm GNOME login, networking, updates, reboot and logout.
@@ -42,6 +42,19 @@ Ubuntu Desktop Bootstrap and Subiquity still need Localzet-specific target-ident
 | UEFI and BIOS | Both independently tested |
 | Installer network offline | Clear error or supported offline installation |
 | SSD size below minimum or read-only | Blocked |
+
+## Disposable Subiquity smoke
+
+The installation workflow builds a private Ubuntu 26.04-based test image and
+injects a NoCloud seed only into a temporary copy. Its autoinstall config names
+the `localzet-desktop` source and matches the target disk by the fixed QEMU
+serial `LZ_INSTALL_TARGET`. A second disk has a distinct serial and a retained
+before/after SHA-256. The workflow tests UEFI and BIOS, then boots the installed
+target with the ISO and control disk detached. The seed and test-only installed
+readiness service are absent from ordinary Live builds and from uploaded
+artifacts. This verifies the actual Subiquity storage/install path in a
+disposable VM; it does not replace visual review of the normal interactive
+installer or authorize erasing a physical disk.
 
 ## Read-only preflight
 
