@@ -1,12 +1,16 @@
 # Localzet OS — dedicated SSD installer safety contract
 
-**Status: design and read-only disk preflight only. This does not install an OS.**
+**Status: installer integration in progress; current Live ISO is not installable.**
 
 The final Localzet OS must install to an explicitly chosen **separate physical SSD** from a signed, verified USB installation medium. Do not expose an "Install" button in the Live ISO until this contract has been tested in QEMU with multiple virtual disks, UEFI and BIOS modes, reboot, updates and failure recovery.
 
 ## Intended installer
 
-Use the Ubuntu 26.04 Calamares 3.3.x package as a starting point, with independently versioned Localzet configuration in \`/etc/calamares\`. Never adopt a distribution's preconfigured partitioning, \`unpackfs\` or bootloader modules without reviewing every command and target path. Calamares' \`settings.conf\` and modules constitute the real installer; the preflight program in this repository cannot prevent Calamares from writing disks.
+Use the maintained Ubuntu Desktop Bootstrap interface with its Subiquity backend from the verified Ubuntu 26.04 Desktop ISO. Customize its supported white-label settings and the installed Localzet rootfs; preserve the upstream Casper install-source metadata and installer components. The old \`ubuntu-desktop-installer\` repository is archived; active development is in Ubuntu Desktop Provision.
+
+The Calamares patch under \`packaging/calamares/\` is an experimental source-build candidate only. It is not the product installer and must not be included in the Live ISO. Its identity checks run before separate KPMCore write jobs, so hotplug TOCTOU and complete EFI/BIOS write-path coverage remain unproven.
+
+Ubuntu Desktop Bootstrap and Subiquity still need Localzet-specific target-identity review and disposable-VM acceptance. A familiar upstream UI does not itself prove the Localzet disk safety contract below. Do not expose an install entry in a release image until the chosen target, full plan, cancellation behavior, untouched control disk, and standalone boot have been observed in the required VM matrix.
 
 ## Required sequence (not yet implemented)
 
@@ -16,7 +20,7 @@ Use the Ubuntu 26.04 Calamares 3.3.x package as a starting point, with independe
 4. Require explicit selection of the dedicated SSD. Re-read its WWN/serial, partitions and mount state immediately before any write.
 5. If multiple physical disks exist, display clearly which will be **untouched**. For an EFI install, never silently write the bootloader or ESP to another disk.
 6. Show a complete dry-run partition/format/bootloader plan, with irreversible data-loss warning. Ask for a final deliberate confirmation that identifies the selected disk.
-7. Only after independent preflight, full Calamares plan review and final confirmation may any write occur.
+7. Only after independent preflight, full Subiquity storage-plan review and final confirmation may any write occur.
 8. GPT + EFI System Partition + ext4 (or selected Btrfs) root. Secure Boot, encryption, dual-boot and reuse of existing ESPs need **separate** validated flows.
 9. Installed user must have a real password, no Live autologin, no passwordless sudo and no serial debug service.
 10. Verify the resulting SSD boots standalone, **with the other virtual disks absent**. Confirm GNOME login, networking, updates, reboot and logout.
@@ -47,7 +51,7 @@ The inspector runs \`lsblk --json --bytes\` without root or writes. It does **no
 PYTHONPATH=src python3 -m localzet.installer.preflight
 \`\`\`
 
-Its output is diagnostic only. Final disk safeguards must live in the actual installer, not merely in a launcher or script invoked once before Calamares starts.
+Its output is diagnostic only. Final disk safeguards must live in the actual installer, not merely in a launcher or script invoked once before Subiquity starts.
 
 ## Modules
 

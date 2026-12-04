@@ -49,22 +49,63 @@ jobs:
           python3 -m py_compile scripts/qemu-iso-smoke.py scripts/qemu-live-visual.py scripts/gnome-visual-test-agent.py scripts/qemu_serial.py scripts/qemu_accel.py scripts/qemu-install-smoke.py scripts/live-appearance-verify.py scripts/gnome-icon-resolution-smoke.py scripts/gnome-shell-log-smoke.py packaging/live/localzet-live-ready.py
       - name: Install build tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y acl mmdebstrap ubuntu-keyring squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf python3-pil python3-numpy tesseract-ocr
+          # This job never uses the bundled mobile, .NET, Haskell, or Swift SDKs.
+          # Remove only those image-provided toolchains from this disposable runner.
+          sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+          sudo apt-get clean
           df -h
+          available_kib="$(df --output=avail "$RUNNER_TEMP" | tail -n 1 | tr -d ' ')"
+          test "$available_kib" -ge 40000000
+          sudo apt-get update
+          sudo apt-get install -y acl curl gpgv mmdebstrap ubuntu-keyring squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf python3-pil python3-numpy tesseract-ocr
+          df -h
+          available_kib="$(df --output=avail "$RUNNER_TEMP" | tail -n 1 | tr -d ' ')"
+          test "$available_kib" -ge 32000000
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
           echo "LOCALZET_QEMU_ACCEL=kvm" >> "$GITHUB_ENV"
           ls -l /dev/kvm || true
+      - name: Download and verify Ubuntu Desktop source ISO
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          release=26.04.1
+          filename="ubuntu-${release}-desktop-amd64.iso"
+          base_url="https://releases.ubuntu.com/${release}"
+          sums="$RUNNER_TEMP/ubuntu-SHA256SUMS"
+          signature="$RUNNER_TEMP/ubuntu-SHA256SUMS.gpg"
+          iso="$RUNNER_TEMP/$filename"
+          curl --fail --location --retry 5 --retry-delay 2 --output "$sums" "$base_url/SHA256SUMS"
+          curl --fail --location --retry 5 --retry-delay 2 --output "$signature" "$base_url/SHA256SUMS.gpg"
+          gpgv --status-fd 1 --keyring /usr/share/keyrings/ubuntu-archive-keyring.gpg \
+            "$signature" "$sums" > "$RUNNER_TEMP/ubuntu-signature.status"
+          grep -Eq '^\[GNUPG:\] VALIDSIG (843938DF228D22F7B3742BC0D94AA3F0EFE21092|C5986B4F1257FFA86632CBA746181433FBB75451)( |$)' \
+            "$RUNNER_TEMP/ubuntu-signature.status"
+          iso_hash="$(awk -v wanted="$filename" '$2 == wanted || $2 == ("*" wanted) { print $1; count++ } END { if (count != 1) exit 1 }' "$sums")"
+          [[ "$iso_hash" =~ ^[[:xdigit:]]{64}$ ]]
+          curl --fail --location --retry 5 --retry-delay 2 --output "$iso" "$base_url/$filename"
+          printf '%s  %s\n' "$iso_hash" "$iso" | sha256sum --check --status
+          {
+            printf 'release=%s\n' "$release"
+            printf 'iso=%s\n' "$filename"
+            printf 'sha256=%s\n' "$iso_hash"
+            printf 'signing_fingerprints=843938DF228D22F7B3742BC0D94AA3F0EFE21092,C5986B4F1257FFA86632CBA746181433FBB75451\n'
+            cat "$RUNNER_TEMP/ubuntu-signature.status"
+          } > dist/ubuntu-source-verification.log
+          echo "LOCALZET_BASE_ISO=$iso" >> "$GITHUB_ENV"
       - name: Build experimental image
         id: build
         run: |
           set -o pipefail
+          export TMPDIR="$RUNNER_TEMP"
           mkdir -p dist
-          sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_LIVE_VISUAL_TEST=1 bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/localzet-root" 2>&1 | tee dist/rootfs-build.log
-          sudo bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/localzet-root" "$PWD/dist/localzet-dev.iso" 2>&1 | tee dist/iso-assemble.log
+          sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_LIVE_VISUAL_TEST=1 LOCALZET_BASE_ISO_VERIFIED=1 LOCALZET_BASE_ISO="$LOCALZET_BASE_ISO" bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/localzet-root" 2>&1 | tee dist/rootfs-build.log
+          sudo bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/localzet-root" "$PWD/dist/localzet-dev.iso" "$LOCALZET_BASE_ISO" 2>&1 | tee dist/iso-assemble.log
           (cd dist && sha256sum -c localzet-dev.iso.sha256)
+          sudo rm -rf -- "$RUNNER_TEMP/localzet-root"
+          rm -f -- "$LOCALZET_BASE_ISO" "$RUNNER_TEMP/ubuntu-SHA256SUMS" "$RUNNER_TEMP/ubuntu-SHA256SUMS.gpg" "$RUNNER_TEMP/ubuntu-signature.status"
+          df -h
       - name: BIOS smoke
         run: |
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
@@ -97,6 +138,7 @@ jobs:
           name: localzet-live-diagnostics
           path: |
             dist/*.log
+            dist/ubuntu-source-verification.log
           if-no-files-found: warn
           retention-days: 7
       - name: Upload GNOME framebuffer captures

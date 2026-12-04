@@ -1,0 +1,214 @@
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class UbuntuIsoOverlayTests(unittest.TestCase):
+    def run_assembler_with_mocked_base(self, iso_files):
+        temporary = tempfile.TemporaryDirectory()
+        base = Path(temporary.name)
+        source = base / "source"
+        scripts = source / "scripts"
+        modules = base / "grub-modules"
+        rootfs = base / "rootfs"
+        stub_bin = base / "bin"
+        for directory in (
+            scripts,
+            source / "packaging/live",
+            modules / "i386-pc",
+            modules / "x86_64-efi",
+            rootfs / "etc/systemd/system/graphical.target.wants",
+            rootfs / "etc",
+            rootfs / "usr/lib/localzet",
+            rootfs / "usr/lib",
+            rootfs / "var/lib/dpkg",
+            rootfs / "boot",
+            stub_bin,
+        ):
+            directory.mkdir(parents=True, exist_ok=True)
+        assembler = (ROOT / "scripts/assemble-live-iso.sh").read_text(encoding="utf-8")
+        assembler = assembler.replace("/usr/lib/grub/", f"{modules}/")
+        (scripts / "assemble-live-iso.sh").write_text(assembler, encoding="utf-8")
+        (source / "packaging/live/grub.cfg").write_text("", encoding="utf-8")
+        (rootfs / "etc/passwd").write_text("root:x:0:0:root:/root:/bin/bash\n", encoding="utf-8")
+        (rootfs / "etc/shadow").write_text("root:*:::::::\n", encoding="utf-8")
+        (rootfs / "usr/lib/os-release").write_text("ID=localzet\n", encoding="utf-8")
+        (rootfs / "usr/lib/localzet/localzet-live-ready.py").write_text("", encoding="utf-8")
+        (rootfs / "etc/systemd/system/graphical.target.wants/localzet-live-ready.service").symlink_to(
+            "/usr/lib/systemd/system/localzet-live-ready.service"
+        )
+        (rootfs / "boot/vmlinuz-test").write_bytes(b"kernel")
+        (rootfs / "boot/initrd.img-test").write_bytes(b"initrd")
+        (base / "ubuntu.iso").write_bytes(b"test ISO")
+        (stub_bin / "findmnt").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (stub_bin / "dpkg-query").write_text("#!/bin/sh\nprintf 'base-package 1\\n'\n", encoding="utf-8")
+        (stub_bin / "mksquashfs").write_text(
+            "#!/bin/sh\nprintf squashfs > \"$2\"\n", encoding="utf-8"
+        )
+        (stub_bin / "xorriso").write_text(
+            "#!/bin/sh\n"
+            "case \" $* \" in *' -find '*) printf '%s\\n' \"$MOCK_ISO_FILES\";; esac\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        for name in ("findmnt", "dpkg-query", "mksquashfs", "xorriso"):
+            (stub_bin / name).chmod(0o755)
+        for name in ("grub-mkrescue", "mformat"):
+            (stub_bin / name).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            (stub_bin / name).chmod(0o755)
+
+        env = os.environ.copy()
+        env.update({"PATH": f"{stub_bin}:{env['PATH']}", "MOCK_ISO_FILES": iso_files})
+        result = subprocess.run(
+            [
+                "bash",
+                str(scripts / "assemble-live-iso.sh"),
+                str(rootfs),
+                str(base / "out.iso"),
+                str(base / "ubuntu.iso"),
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return temporary, result
+
+    def test_rootfs_builder_rejects_unverified_and_unreadable_base_iso(self):
+        builder = (ROOT / "scripts/build-live-rootfs.sh").read_text(encoding="utf-8")
+
+        self.assertIn('LOCALZET_BASE_ISO_VERIFIED:-', builder)
+        self.assertIn('[[ "${LOCALZET_BASE_ISO_VERIFIED:-}" == 1 ]]', builder)
+        self.assertIn('[[ -f "$base_iso" && ! -L "$base_iso" && -r "$base_iso" ]]', builder)
+        self.assertIn('tools=(xorriso unsquashfs dpkg-deb chroot systemctl)', builder)
+        self.assertIn('unsquashfs -s "$squashfs"', builder)
+        self.assertIn('expected Ubuntu 26.04 (resolute)', builder)
+
+    def test_customizer_writes_desktop_provision_whitelabel(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            rootfs = base / "rootfs"
+            stub_bin = base / "bin"
+            rootfs.mkdir()
+            stub_bin.mkdir()
+            for path in (
+                "tmp",
+                "boot",
+                "etc/systemd/system",
+                "usr/lib/systemd/system",
+                "usr/share/themes/Localzet-Aurora-Blue/gtk-4.0",
+            ):
+                (rootfs / path).mkdir(parents=True, exist_ok=True)
+            (rootfs / "etc/passwd").write_text("root:x:0:0:root:/root:/bin/bash\n", encoding="utf-8")
+            (rootfs / "boot/initrd.img-test").write_bytes(b"initrd")
+            (rootfs / "usr/lib/systemd/system/gdm.service").write_text("", encoding="utf-8")
+            (rootfs / "etc/systemd/system/display-manager.service").symlink_to(
+                "/usr/lib/systemd/system/gdm.service"
+            )
+            (rootfs / "usr/share/themes/Localzet-Aurora-Blue/gtk-4.0/gtk.css").write_text(
+                "window { color: #5799f5; }\n", encoding="utf-8"
+            )
+            desktop_deb = base / "desktop.deb"
+            desktop_deb.write_bytes(b"test package")
+            (stub_bin / "chroot").write_text(
+                "#!/bin/sh\n"
+                "if [ \"$2\" = lsinitramfs ]; then printf '%s\\n' scripts/casper; fi\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            (stub_bin / "systemctl").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            for stub in (stub_bin / "chroot", stub_bin / "systemctl"):
+                stub.chmod(0o755)
+
+            env = os.environ.copy()
+            env.update(
+                {
+                    "PATH": f"{stub_bin}:{env['PATH']}",
+                    "LOCALZET_REPO": str(ROOT),
+                    "LOCALZET_DESKTOP_DEB": str(desktop_deb),
+                }
+            )
+            result = subprocess.run(
+                ["bash", str(ROOT / "packaging/live/customize-rootfs.sh"), str(rootfs)],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+            whitelabel = (rootfs / "usr/share/desktop-provision/whitelabel.yaml").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn('app-name: "Localzet OS"', whitelabel)
+            self.assertIn("mode: standard", whitelabel)
+            self.assertIn('accent-color: "#5799f5"', whitelabel)
+            self.assertIn('elevated-button-color: "#5799f5"', whitelabel)
+            self.assertIn('elevated-button-text-color: "#091120"', whitelabel)
+
+    def test_assembler_rejects_missing_base_iso_and_requires_official_casper_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            rootfs = base / "rootfs"
+            rootfs.mkdir()
+            result = subprocess.run(
+                [
+                    "bash",
+                    str(ROOT / "scripts/assemble-live-iso.sh"),
+                    str(rootfs),
+                    str(base / "out.iso"),
+                    str(base / "missing.iso"),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((base / "out.iso").exists())
+
+        assembler = (ROOT / "scripts/assemble-live-iso.sh").read_text(encoding="utf-8")
+        for path in (
+            "/casper/filesystem.squashfs",
+            "/casper/filesystem.manifest",
+            "/casper/filesystem.size",
+            "/casper/install-sources.yaml",
+            "/md5sum.txt",
+        ):
+            with self.subTest(path=path):
+                self.assertIn(path, assembler)
+        self.assertIn('grep -Fqx "\'$path\'" "$stage/base-files.txt"', assembler)
+
+        required = (
+            "'/casper/filesystem.squashfs'\n"
+            "'/casper/filesystem.manifest'\n"
+            "'/casper/filesystem.size'\n"
+            "'/casper/install-sources.yaml.backup'\n"
+            "'/md5sum.txt'\n"
+        )
+        temporary, result = self.run_assembler_with_mocked_base(required)
+        try:
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("/casper/install-sources.yaml", result.stderr)
+            self.assertFalse((Path(temporary.name) / "out.iso").exists())
+        finally:
+            temporary.cleanup()
+
+    def test_assembler_replays_original_boot_images_and_preserves_installer_metadata(self):
+        assembler = (ROOT / "scripts/assemble-live-iso.sh").read_text(encoding="utf-8")
+
+        self.assertIn("-boot_image any replay", assembler)
+        self.assertIn("/casper/filesystem.squashfs", assembler)
+        self.assertIn("/casper/filesystem.manifest", assembler)
+        self.assertIn("/casper/filesystem.size", assembler)
+        self.assertIn("/md5sum.txt", assembler)
+        self.assertIn("/casper/install-sources.yaml", assembler)
+        self.assertIn('cmp -s "$stage/base-install-sources.yaml" "$stage/install-sources.yaml"', assembler)
+
+
+if __name__ == "__main__":
+    unittest.main()

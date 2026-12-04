@@ -29,7 +29,7 @@
 | Shell launcher | Search, launch, keyboard focus, application categories, polished panel |
 | Desktop | Configurable dock, workspace overview, hotkeys and notifications |
 | Core apps | File manager integration, terminal, settings, monitor |
-| Install | Calamares integration, bootloader confined to selected SSD, standalone boot |
+| Install | Ubuntu Desktop Bootstrap/Subiquity integration, bootloader confined to selected SSD, standalone boot |
 | Release | Signed artifacts, checksum, BIOS/UEFI/Secure Boot handling and real hardware QA |
 
 ## Current native visual increment

@@ -21,6 +21,7 @@ status, no Live user, successful audit, GDM and a GNOME Shell process.
 The second probe verifies the greeter, not a successful authenticated desktop
 login. The test ISO and generated disks are never published by CI. Only logs
 are retained. A passing test is evidence of the specific virtual installation
-path, not authorization to use a physical drive. Calamares integration,
-interactive consent, stable real-device binding, authentication testing,
-encryption, Secure Boot and hardware coverage remain separate release gates.
+path, not authorization to use a physical drive. Bootstrap/Subiquity
+integration, interactive consent, stable real-device binding, authentication
+testing, encryption, Secure Boot and hardware coverage remain separate release
+gates.
