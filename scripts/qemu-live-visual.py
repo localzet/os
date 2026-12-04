@@ -386,7 +386,7 @@ def validate_icon_gallery_capture(
 def verify_popup_render(desktop: Path, popup_frame: Path, popup: str) -> dict:
     from PIL import Image, ImageChops
 
-    if popup not in {"launcher", "quick_settings"}:
+    if popup not in {"launcher", "quick_settings", "notification"}:
         raise ValueError(f"unsupported popup render check: {popup}")
     with Image.open(desktop) as base, Image.open(popup_frame) as opened:
         base_rgb = base.convert("RGB")
@@ -396,8 +396,14 @@ def verify_popup_render(desktop: Path, popup_frame: Path, popup: str) -> dict:
         width, height = base_rgb.size
         if popup == "launcher":
             region = (0, 32, min(width, 600), min(height, 900))
-        else:
+        elif popup == "quick_settings":
             region = (max(0, width - 600), 32, width, min(height, 700))
+        else:
+            center = width // 2
+            region = (
+                max(0, center - 360), 32,
+                min(width, center + 360), min(height, 260),
+            )
         difference = ImageChops.difference(
             base_rgb.crop(region), opened_rgb.crop(region),
         )
@@ -419,6 +425,29 @@ def verify_popup_render(desktop: Path, popup_frame: Path, popup: str) -> dict:
         "changed_pixel_ratio": round(ratio, 4),
         "ready": True,
     }
+
+
+def capture_notification_scene(
+    qmp: QMP,
+    agent: GuestControl,
+    output: Path,
+    theme: str,
+    name: str,
+    desktop_frame: Path,
+    records: list[dict],
+) -> dict:
+    # Dismiss unrelated startup banners before checking this notification.
+    press(qmp, "esc")
+    time.sleep(0.4)
+    agent.call("notify")
+    ready = agent.call("wait_popup", {"popup": "notification"})
+    record = capture(qmp, output, name, theme, records, ready)
+    record["popup_render"] = verify_popup_render(
+        desktop_frame, output / f"{name}.png", "notification",
+    )
+    press(qmp, "esc")
+    agent.call("desktop_ready")
+    return record
 
 
 def verify_terminal_palette_sample(
@@ -919,11 +948,10 @@ def capture_shell_scenes(
     agent.call("close_app", {"app": "terminal"})
     agent.call("desktop_ready")
 
-    agent.call("notify")
-    ready = agent.call("wait_popup", {"popup": "notification"})
-    capture(qmp, output, f"{theme}-notifications", theme, records, ready)
-    press(qmp, "esc")
-    agent.call("desktop_ready")
+    capture_notification_scene(
+        qmp, agent, output, theme, f"{theme}-notifications",
+        output / f"{theme}-desktop.png", records,
+    )
 
 
 def capture_display_scale_scenes(
@@ -999,11 +1027,10 @@ def capture_display_scale_scenes(
         agent.call("close_app", {"app": "terminal"})
         agent.call("desktop_ready")
 
-        agent.call("notify")
-        ready = agent.call("wait_popup", {"popup": "notification"})
-        capture(qmp, output, f"{prefix}-notifications", "blue", records, ready)
-        press(qmp, "esc")
-        agent.call("desktop_ready")
+        capture_notification_scene(
+            qmp, agent, output, "blue", f"{prefix}-notifications",
+            output / f"{prefix}-desktop.png", records,
+        )
     finally:
         restored = agent.call("restore_display_scale", timeout=30)
 

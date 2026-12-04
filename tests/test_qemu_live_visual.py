@@ -544,6 +544,74 @@ class QemuLiveVisualTests(unittest.TestCase):
         self.assertTrue(result["ready"])
         self.assertGreater(result["changed_pixel_ratio"], 0.05)
 
+    def test_notification_render_verification_requires_a_visible_banner(self):
+        from PIL import Image, ImageDraw
+
+        with tempfile.TemporaryDirectory() as directory:
+            desktop = Path(directory) / "desktop.png"
+            notification = Path(directory) / "notification.png"
+            Image.new("RGB", (1000, 800), (12, 24, 42)).save(desktop)
+            image = Image.new("RGB", (1000, 800), (12, 24, 42))
+            ImageDraw.Draw(image).rounded_rectangle(
+                (220, 38, 780, 210), radius=16, fill=(50, 70, 95),
+            )
+            image.save(notification)
+
+            result = visual_script.verify_popup_render(
+                desktop, notification, "notification",
+            )
+
+            self.assertEqual(result["region"], [140, 32, 860, 260])
+            self.assertGreater(result["changed_pixel_ratio"], 0.05)
+            with self.assertRaisesRegex(RuntimeError, "popup is absent"):
+                visual_script.verify_popup_render(desktop, desktop, "notification")
+
+    def test_notification_capture_dismisses_startup_banner_and_checks_frame(self):
+        events = []
+
+        class FakeAgent:
+            def call(self, operation, arguments=None):
+                events.append(("agent", operation, arguments))
+                if operation == "wait_popup":
+                    return {"ready": True, "source": "gnome-shell"}
+                return {"ready": True}
+
+        def fake_press(_qmp, key):
+            events.append(("press", key))
+
+        def fake_capture(_qmp, _output, name, _theme, _records, _ready):
+            events.append(("capture", name))
+            return {"file": f"{name}.png"}
+
+        def fake_verify(_desktop, _frame, popup):
+            events.append(("verify", popup))
+            return {"ready": True}
+
+        with (
+            patch.object(visual_script, "press", side_effect=fake_press),
+            patch.object(visual_script, "capture", side_effect=fake_capture),
+            patch.object(visual_script, "verify_popup_render", side_effect=fake_verify),
+            patch.object(visual_script.time, "sleep"),
+        ):
+            result = visual_script.capture_notification_scene(
+                object(), FakeAgent(), Path("out"), "blue", "blue-notifications",
+                Path("out/blue-desktop.png"), [],
+            )
+
+        self.assertEqual(
+            events,
+            [
+                ("press", "esc"),
+                ("agent", "notify", None),
+                ("agent", "wait_popup", {"popup": "notification"}),
+                ("capture", "blue-notifications"),
+                ("verify", "notification"),
+                ("press", "esc"),
+                ("agent", "desktop_ready", None),
+            ],
+        )
+        self.assertEqual(result["popup_render"], {"ready": True})
+
     def test_guest_wait_notification_requires_visible_header_and_body(self):
         with patch.object(visual_agent, "_accessible_nodes", return_value=[]), \
                 patch.object(visual_agent, "_showing_name_fragment", return_value=True):
