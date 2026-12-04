@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class UbuntuIsoOverlayTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("xorriso"), "xorriso is required for this ISO command regression")
-    def test_xorriso_rm_delimiters_keep_following_map_commands_out_of_removal_list(self):
+    def test_xorriso_removal_commands_do_not_consume_following_map_operations(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
             old_root = base / "minimal.squashfs"
@@ -19,6 +19,7 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
             new_root = base / "localzet.squashfs"
             source_iso = base / "source.iso"
             result_iso = base / "result.iso"
+            remove_commands = base / "remove-casper.xorriso"
             for path, content in (
                 (old_root, "old root"),
                 (old_locale, "old locale"),
@@ -34,13 +35,17 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
                 ],
                 check=True, capture_output=True, text=True,
             )
+            remove_commands.write_text(
+                "-rm '/casper/minimal.squashfs'\n"
+                "-rm '/casper/minimal.ru.squashfs'\n",
+                encoding="utf-8",
+            )
 
             subprocess.run(
                 [
                     "xorriso", "-indev", str(source_iso), "-outdev", str(result_iso),
                     "-overwrite", "on",
-                    "-rm", "/casper/minimal.squashfs", "--",
-                    "-rm", "/casper/minimal.ru.squashfs", "--",
+                    "-options_from_file", str(remove_commands),
                     "-map", str(new_root), "/casper/localzet.squashfs",
                     "-commit", "-end",
                 ],
@@ -293,7 +298,8 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn('casper_layer=localzet.squashfs', assembler)
         self.assertIn('if [[ "$live_layer" == "$source_layer" ]]', assembler)
         self.assertIn('casper_map_args+=( -map', assembler)
-        self.assertIn('remove_args+=( -rm "$path" -- )', assembler)
+        self.assertIn('printf -- "-rm \'%s\'\\n" "$path" >> "$remove_commands"', assembler)
+        self.assertIn('-options_from_file "$remove_commands"', assembler)
         self.assertIn('"layerfs-path=$casper_layer"', assembler)
         self.assertIn('-extract /casper/initrd "$stage/base-initrd"', assembler)
         self.assertIn('[[ -s "$stage/base-initrd" ]]', assembler)

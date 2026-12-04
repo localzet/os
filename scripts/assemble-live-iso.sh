@@ -159,17 +159,23 @@ if [[ -n "$base" ]]; then
     fi
 
     # Remove unused upstream root layers to avoid shipping duplicate root filesystems.
-    remove_args=()
+    remove_commands="$stage/remove-casper.xorriso"
+    : > "$remove_commands"
     while IFS= read -r entry; do
         path="${entry#\'}"
         path="${path%\'}"
-        # -rm consumes a variable-length argument list until its `--` delimiter.
-        [[ "$path" == /casper/*.squashfs ]] && remove_args+=( -rm "$path" -- )
+        if [[ "$path" == /casper/*.squashfs ]]; then
+            [[ "$path" =~ ^/casper/[A-Za-z0-9._-]+\.squashfs$ ]] || {
+                echo "Unsafe upstream Casper layer path: $path" >&2; exit 2;
+            }
+            printf -- "-rm '%s'\n" "$path" >> "$remove_commands"
+        fi
     done < "$stage/base-files.txt"
 
     # Casper uses the Localzet live layer; Subiquity installs the Localzet root image.
     xorriso -indev "$base" -outdev "$stage/image.iso" -boot_image any replay \
-        -boot_image any partition_cyl_align=all -overwrite on "${remove_args[@]}" \
+        -boot_image any partition_cyl_align=all -overwrite on \
+        -options_from_file "$remove_commands" \
         -map "$stage/tree/casper/localzet.squashfs" /casper/localzet.squashfs \
         -map "$stage/tree/casper/localzet.manifest" /casper/localzet.manifest \
         -map "$stage/tree/casper/localzet.size" /casper/localzet.size \
