@@ -34,26 +34,23 @@ jobs:
               raise SystemExit('Ubuntu Resolute deb822 source stanza not found')
           PY
           sudo apt-get update
-      - name: Fetch exact Ubuntu Calamares source and build dependencies
+      - name: Fetch exact Ubuntu Calamares source
         run: |
           set -euxo pipefail
           exec > >(tee -a "$RUNNER_TEMP/calamares-fetch.log") 2>&1
-          report_fetch_failure() {
-            status=$?
-            {
-              echo '## Calamares source/dependency failure details'
-              echo '```text'
-              grep -Ei '^(E:|Err:|W:|dpkg: error|unable to locate|temporary failure|sub-process)' \
-                "$RUNNER_TEMP/calamares-fetch.log" | tail -n 30 || tail -n 30 "$RUNNER_TEMP/calamares-fetch.log"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit "$status"
-          }
-          trap report_fetch_failure ERR
           mkdir -p "$RUNNER_TEMP/calamares-build"
           cd "$RUNNER_TEMP/calamares-build"
           apt-get source calamares
+      - name: Install Calamares build dependencies
+        run: |
+          set -euxo pipefail
+          exec > >(tee -a "$RUNNER_TEMP/calamares-fetch.log") 2>&1
           sudo apt-get build-dep -y calamares
+      - name: Locate patched source tree
+        run: |
+          set -euxo pipefail
+          exec > >(tee -a "$RUNNER_TEMP/calamares-fetch.log") 2>&1
+          cd "$RUNNER_TEMP/calamares-build"
           source_dir="$(find . -maxdepth 3 -type f -path '*/debian/control' -print -quit | xargs dirname)"
           test -n "$source_dir"
           if test -f "$source_dir/src/modules/partition/core/PartitionCoreModule.cpp"; then
