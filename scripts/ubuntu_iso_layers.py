@@ -198,13 +198,13 @@ def boot_catalog_signature(path: str | Path) -> tuple[str, tuple[tuple, ...]]:
     platforms = [entry.get("platform") for entry in entries.values()]
     if platforms.count("BIOS") != 1 or platforms.count("UEFI") != 1:
         raise IsoSourceError("El Torito report must contain exactly one BIOS and one UEFI image")
-    if any("path" not in entry for entry in entries.values()):
-        raise IsoSourceError("El Torito report contains a boot image with no image path")
+    if any("platform" not in entry for entry in entries.values()):
+        raise IsoSourceError("El Torito report contains an image path with no boot image")
     signature = tuple(
         (
             number, entry["platform"], entry["bootable"], entry["emulation"],
             entry["segment"], entry["hard_disk"], entry["load_size"],
-            entry["path"], entry.get("options", ""),
+            entry.get("path", ""), entry.get("options", ""),
         )
         for number, entry in sorted(entries.items())
     )

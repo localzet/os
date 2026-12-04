@@ -274,6 +274,25 @@ class UbuntuIsoLayerTests(unittest.TestCase):
         with self.assertRaisesRegex(layers.IsoSourceError, "exactly one BIOS and one UEFI"):
             layers.boot_catalog_signature(report)
 
+    def test_boot_catalog_accepts_an_unreported_image_path_only_when_both_reports_agree(self):
+        original = self.root / "boot-before.txt"
+        repacked = self.root / "boot-after.txt"
+        report = (
+            "El Torito catalog  : 1625  1\n"
+            "El Torito cat path : /boot.catalog\n"
+            "El Torito boot img :   1  BIOS  y   none  0x0000  0x00      4        3040\n"
+            "El Torito boot img :   2  UEFI  y   none  0x0000  0x00   5760          74\n"
+            "El Torito img path :   1  /boot/grub/i386-pc/eltorito.img\n"
+        )
+        original.write_text(report, encoding="utf-8")
+        repacked.write_text(report, encoding="utf-8")
+
+        layers.compare_boot_catalogs(original, repacked)
+
+        repacked.write_text(report + "El Torito img path :   2  /efi.img\n", encoding="utf-8")
+        with self.assertRaisesRegex(layers.IsoSourceError, "changed BIOS/UEFI boot choices"):
+            layers.compare_boot_catalogs(original, repacked)
+
 
 if __name__ == "__main__":
     unittest.main()
