@@ -123,11 +123,36 @@ jobs:
       - name: Run real Ubuntu Subiquity install and independent boot (BIOS)
         id: bios
         run: |
-          python3 scripts/qemu-subiquity-install-smoke.py dist/localzet-subiquity-test.iso \
-            --firmware bios \
-            --accel "$LOCALZET_QEMU_ACCEL" \
-            --kvm-acl-user "$(id -un)" \
-            --logs dist/subiquity-logs-bios
+          if python3 scripts/qemu-subiquity-install-smoke.py dist/localzet-subiquity-test.iso \
+              --firmware bios \
+              --accel "$LOCALZET_QEMU_ACCEL" \
+              --kvm-acl-user "$(id -un)" \
+              --logs dist/subiquity-logs-bios; then
+            exit 0
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          path = Path("dist/subiquity-logs-bios/subiquity-install.serial.log")
+          data = path.read_bytes() if path.is_file() else b""
+          lines = data.decode(errors="replace").splitlines()
+          markers = {
+              "early": b"LOCALZET_AUTOINSTALL_EARLY_COMMANDS_STARTED" in data,
+              "late": b"LOCALZET_AUTOINSTALL_LATE_COMMANDS_DONE" in data,
+              "cloud_init": b"cloud-init" in data.lower(),
+              "subiquity": b"subiquity" in data.lower(),
+          }
+          relevant = [
+              line for line in lines
+              if re.search(r"localzet|error|failed|timeout|cloud.?init|subiquity|grub|kernel panic|no such device|vmd|casper", line, re.I)
+          ][-5:]
+          clue = " | ".join(relevant)
+          clue = re.sub(r"[^A-Za-z0-9 _=./()\[\]+,-]", "?", clue)[:350]
+          progress = ",".join(f"{key}={str(value).lower()}" for key, value in markers.items())
+          print(f"::error title=BIOS install guest progress::{progress}; {clue or 'no matching guest serial output'}")
+          PY
+          exit 1
       - name: Require both firmware install results
         if: always()
         env:
