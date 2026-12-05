@@ -18,6 +18,7 @@ on:
       - 'scripts/ubuntu_iso_layers.py'
       - 'scripts/snap_seed.py'
       - 'tests/test_snap_seed.py'
+      - 'tests/test_live_bootstrap.py'
       - 'packaging/live/**'
       - 'docs/INSTALLER-SSD-SAFETY.md'
   pull_request:
@@ -36,6 +37,7 @@ on:
       - 'scripts/ubuntu_iso_layers.py'
       - 'scripts/snap_seed.py'
       - 'tests/test_snap_seed.py'
+      - 'tests/test_live_bootstrap.py'
       - 'packaging/live/**'
       - 'docs/INSTALLER-SSD-SAFETY.md'
 permissions:

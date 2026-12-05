@@ -80,7 +80,12 @@ install -D -m 0644 "$LOCALZET_REPO/scripts/gnome-icon-resolution-smoke.py" "$roo
 install -D -m 0644 "$LOCALZET_REPO/scripts/gnome-shell-log-smoke.py" "$root/usr/lib/localzet/gnome-shell-log-smoke.py"
 install -D -m 0644 "$LOCALZET_REPO/scripts/live-appearance-verify.py" "$root/usr/lib/localzet/live-appearance-verify.py"
 install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-live-ready.service" "$root/usr/lib/systemd/system/localzet-live-ready.service"
+install -D -m 0755 "$LOCALZET_REPO/packaging/live/install-desktop-bootstrap.sh" \
+    "$root/usr/lib/localzet/install-desktop-bootstrap.sh"
+install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-desktop-bootstrap.service" \
+    "$root/usr/lib/systemd/system/localzet-desktop-bootstrap.service"
 systemctl --root="$root" enable localzet-live-ready.service NetworkManager.service
+systemctl --root="$root" enable localzet-desktop-bootstrap.service
 systemctl --root="$root" set-default graphical.target
 # GDM package names/aliases may differ; require a real unit.
 for unit in gdm.service gdm3.service; do

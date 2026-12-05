@@ -230,7 +230,10 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
                 "exit 0\n",
                 encoding="utf-8",
             )
-            (stub_bin / "systemctl").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            (stub_bin / "systemctl").write_text(
+                "#!/bin/sh\nprintf 'systemctl %s\\n' \"$*\" >> \"$COMMAND_LOG\"\nexit 0\n",
+                encoding="utf-8",
+            )
             for name in ("mount", "umount"):
                 (stub_bin / name).write_text(
                     "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$MOUNT_LOG\"\n"
@@ -271,6 +274,19 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
             self.assertIn('elevated-button-color: "#5799f5"', whitelabel)
             self.assertIn('elevated-button-text-color: "#091120"', whitelabel)
             self.assertIn("vmd", (rootfs / "etc/initramfs-tools/modules").read_text(encoding="utf-8").splitlines())
+            self.assertEqual(
+                (rootfs / "usr/lib/localzet/install-desktop-bootstrap.sh").read_text(encoding="utf-8"),
+                (ROOT / "packaging/live/install-desktop-bootstrap.sh").read_text(encoding="utf-8"),
+            )
+            bootstrap_unit = (rootfs / "usr/lib/systemd/system/localzet-desktop-bootstrap.service").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn("Before=cloud-init.service", bootstrap_unit)
+            self.assertIn("ConditionKernelCommandLine=boot=casper", bootstrap_unit)
+            self.assertIn(
+                f"systemctl --root={rootfs} enable localzet-desktop-bootstrap.service",
+                command_log.read_text(encoding="utf-8"),
+            )
             mounted = mount_log.read_text(encoding="utf-8")
             self.assertIn("--bind /dev", mounted)
             self.assertIn("-t proc proc", mounted)
