@@ -17,6 +17,29 @@ from subiquity_autoinstall import KEEP_SERIAL, TARGET_SERIAL, prepare_autoinstal
 
 TARGET_SIZE = 32 * 1024**3
 KEEP_SIZE = 64 * 1024**2
+EARLY_COMMANDS_MARKER = b"LOCALZET_AUTOINSTALL_EARLY_COMMANDS_STARTED"
+DIAGNOSTICS_START = b"=== LOCALZET AUTOINSTALL DIAGNOSTICS ==="
+DIAGNOSTICS_END = b"=== END LOCALZET AUTOINSTALL DIAGNOSTICS ==="
+
+
+def install_timeout_stage(elapsed: float, early_seen: bool, late_seen: bool,
+                          early_timeout: int, install_timeout: int,
+                          late_stage: str = "required guest marker") -> str | None:
+    if not early_seen and elapsed >= early_timeout:
+        return f"autoinstall early-commands marker ({early_timeout}s)"
+    if not late_seen and elapsed >= install_timeout:
+        return f"{late_stage} ({install_timeout}s)"
+    return None
+
+
+def extract_autoinstall_diagnostics(serial: bytes) -> bytes | None:
+    start = serial.rfind(DIAGNOSTICS_START)
+    if start < 0:
+        return None
+    end = serial.find(DIAGNOSTICS_END, start)
+    if end < 0:
+        return None
+    return serial[start:end + len(DIAGNOSTICS_END)]
 
 
 def sha256(path: Path) -> str:
@@ -50,27 +73,57 @@ def vm_command(args, iso: Path, target: Path, keep: Path | None,
 
 
 def run_guest(args, cmd: list[str], serial_path: Path, marker: bytes | None,
-              label: str, timeout: int, wait_for_shutdown: bool = False) -> None:
+              label: str, timeout: int, wait_for_shutdown: bool = False,
+              early_marker: bytes | None = None, early_timeout: int = 300,
+              timeout_label: str = "required guest marker") -> None:
     failure = None
     with (args.logs / f"{label}.qemu.log").open("wb") as errors:
         proc = subprocess.Popen(cmd, stdout=errors, stderr=errors)
-        deadline = time.monotonic() + timeout
+        started = time.monotonic()
+        deadline = started + timeout
+        early_seen = early_marker is None
+        diagnostics_reported = False
         try:
             while time.monotonic() < deadline:
-                if marker is not None and serial_path.exists() and has_serial_marker(serial_path.read_bytes(), marker):
+                serial = serial_path.read_bytes() if serial_path.exists() else b""
+                if not diagnostics_reported:
+                    diagnostics = extract_autoinstall_diagnostics(serial)
+                    if diagnostics is not None:
+                        print("[guest serial diagnostics]\n" +
+                              diagnostics.decode(errors="replace"), flush=True)
+                        diagnostics_reported = True
+                if early_marker is not None and has_serial_marker(serial, early_marker):
+                    print(f"PASS: {label}: {early_marker.decode()}", flush=True)
+                    early_marker = None
+                    early_seen = True
+                if marker is not None and has_serial_marker(serial, marker):
                     if not wait_for_shutdown:
                         print(f"PASS: {label}: {marker.decode()}", flush=True)
                         return
                     marker = None
                     print(f"PASS: {label}: installation late commands completed", flush=True)
+                elapsed = time.monotonic() - started
+                timeout_reason = install_timeout_stage(
+                    elapsed, early_seen, marker is None, early_timeout, timeout,
+                    timeout_label,
+                )
+                if timeout_reason is not None:
+                    raise TimeoutError(f"{label}: timed out waiting for {timeout_reason}")
                 if proc.poll() is not None:
-                    if marker is not None:
+                    if marker is not None or not early_seen:
                         raise RuntimeError(f"{label}: QEMU exited before the required marker")
                     if wait_for_shutdown and proc.returncode != 0:
                         raise RuntimeError(f"{label}: QEMU exited {proc.returncode} after installer shutdown")
                     return
                 time.sleep(1)
-            failure = TimeoutError(f"{label}: timed out waiting for guest")
+            elapsed = max(time.monotonic() - started, timeout)
+            timeout_reason = install_timeout_stage(
+                elapsed, early_seen, marker is None, early_timeout, timeout,
+                timeout_label,
+            )
+            if timeout_reason is None:
+                timeout_reason = "guest shutdown" if wait_for_shutdown else timeout_label
+            failure = TimeoutError(f"{label}: timed out waiting for {timeout_reason}")
         except Exception as error:
             failure = error
         finally:
@@ -128,7 +181,9 @@ def main() -> int:
         run_guest(args, vm_command(args, autoinstall_iso, target, keep, scratch,
                                    "subiquity-install", seed_iso),
                   serial_path, b"LOCALZET_AUTOINSTALL_LATE_COMMANDS_DONE", "subiquity-install",
-                  args.install_timeout, wait_for_shutdown=True)
+                  args.install_timeout, wait_for_shutdown=True,
+                  early_marker=EARLY_COMMANDS_MARKER,
+                  timeout_label="autoinstall late-commands marker")
         after = sha256(keep)
         (args.logs / "control-disk.sha256").write_text(f"before {before}\nafter  {after}\n")
         if before != after:
@@ -136,7 +191,8 @@ def main() -> int:
         print("PASS: non-target disk SHA-256 unchanged", flush=True)
         boot_serial = args.logs / "installed-boot.serial.log"
         run_guest(args, vm_command(args, args.iso, target, None, scratch, "installed-boot"),
-                  boot_serial, b"LOCALZET_INSTALLED_READY", "installed-boot", args.boot_timeout)
+                  boot_serial, b"LOCALZET_INSTALLED_READY", "installed-boot", args.boot_timeout,
+                  timeout_label="installed boot-ready marker")
     return 0
 
 

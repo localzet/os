@@ -26,6 +26,43 @@ HASH = "$6$testsalt$" + "a" * 86
 
 
 class SubiquityAutoinstallTests(unittest.TestCase):
+    def test_autoinstall_smoke_fails_fast_if_cloud_init_never_enters_early_commands(self):
+        self.assertEqual(
+            qemu_smoke.install_timeout_stage(300, False, False, 300, 1800),
+            "autoinstall early-commands marker (300s)",
+        )
+
+    def test_autoinstall_smoke_waits_for_install_after_early_commands(self):
+        self.assertIsNone(qemu_smoke.install_timeout_stage(299, False, False, 300, 1800))
+        self.assertIsNone(qemu_smoke.install_timeout_stage(1200, True, False, 300, 1800))
+        self.assertEqual(
+            qemu_smoke.install_timeout_stage(
+                1800, True, False, 300, 1800, "autoinstall late-commands marker",
+            ),
+            "autoinstall late-commands marker (1800s)",
+        )
+        self.assertEqual(
+            qemu_smoke.install_timeout_stage(
+                480, True, False, 300, 480, "installed boot-ready marker",
+            ),
+            "installed boot-ready marker (480s)",
+        )
+
+    def test_autoinstall_smoke_does_not_time_out_after_late_commands(self):
+        self.assertIsNone(qemu_smoke.install_timeout_stage(1801, True, True, 300, 1800))
+
+    def test_serial_diagnostics_are_reported_only_after_a_complete_block(self):
+        partial = qemu_smoke.DIAGNOSTICS_START + b"\nseed probe"
+        complete = partial + b"\n" + qemu_smoke.DIAGNOSTICS_END
+        self.assertIsNone(qemu_smoke.extract_autoinstall_diagnostics(partial))
+        self.assertEqual(qemu_smoke.extract_autoinstall_diagnostics(complete), complete)
+
+    def test_serial_diagnostics_select_only_the_diagnostic_block(self):
+        before = b"normal boot output\n"
+        block = qemu_smoke.DIAGNOSTICS_START + b"\nseed probe\n" + qemu_smoke.DIAGNOSTICS_END
+        after = b"later unrelated output\n"
+        self.assertEqual(qemu_smoke.extract_autoinstall_diagnostics(before + block + after), block)
+
     def test_existing_nocloud_seed_detection_requires_the_exact_directory(self):
         self.assertTrue(contains_nocloud_seed("0 0 42 /nocloud/user-data\n"))
         self.assertFalse(contains_nocloud_seed("0 0 42 /casper/nocloud/user-data\n"))

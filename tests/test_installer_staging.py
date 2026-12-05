@@ -56,8 +56,15 @@ class InstallerStagingTests(unittest.TestCase):
         self.assertIn('if [[ "${LOCALZET_AUTOINSTALL_TEST:-0}" == 1 ]]', customizer)
         self.assertIn("localzet-installed-test.service", customizer)
         self.assertIn("localzet-autoinstall-diagnostics.timer", customizer)
-        self.assertIn("/var/log/cloud-init.log", (ROOT / "packaging/installer/autoinstall-diagnostics.sh").read_text())
+        diagnostics = (ROOT / "packaging/installer/autoinstall-diagnostics.sh").read_text()
+        self.assertIn("/run/cloud-init/ds-identify.log", diagnostics)
+        self.assertIn("cloud-init status --long", diagnostics)
+        self.assertNotIn("/var/log/cloud-init.log", diagnostics)
         self.assertNotIn("LOCALZET_AUTOINSTALL_TEST=1", (ROOT / ".github/workflows/live-iso.yml").read_text())
+
+    def test_installer_smoke_preserves_in_progress_diagnostic_runs(self):
+        workflow = (ROOT / ".github/workflows/uefi-install-smoke.yml").read_text()
+        self.assertIn("cancel-in-progress: false", workflow)
 
 
 if __name__ == "__main__":
