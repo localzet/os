@@ -230,6 +230,9 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
             (stub_bin / "chroot").write_text(
                 "#!/bin/sh\n"
                 "printf 'chroot %s\\n' \"$*\" >> \"$COMMAND_LOG\"\n"
+                "if [ \"$2\" = lsinitramfs ]; then "
+                "printf '%s\\n' 'usr/lib/modules/test/kernel/drivers/pci/controller/vmd.ko'; "
+                "exit 0; fi\n"
                 "if [ \"$2\" = update-initramfs ] && [ \"${FAIL_UPDATE_INITRAMFS:-0}\" = 1 ]; then exit 7; fi\n"
                 "exit 0\n",
                 encoding="utf-8",

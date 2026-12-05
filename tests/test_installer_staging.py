@@ -51,6 +51,15 @@ class InstallerStagingTests(unittest.TestCase):
         builder = (ROOT / "scripts/build-live-rootfs.sh").read_text()
         self.assertIn("grub-pc-bin", builder)
 
+    def test_live_and_installed_initramfs_require_the_intel_vmd_module(self):
+        customizer = (ROOT / "packaging/live/customize-rootfs.sh").read_text()
+        installer = (ROOT / "packaging/installer/vm-install-test.sh").read_text()
+        self.assertIn('printf \'vmd\\n\' >> "$initramfs_modules"', customizer)
+        self.assertIn('chroot "$root" lsinitramfs', customizer)
+        self.assertIn("Intel VMD driver is missing", customizer)
+        self.assertIn('chroot "$root" lsinitramfs', installer)
+        self.assertIn("Intel VMD driver is missing", installer)
+
     def test_test_only_subiquity_probe_is_never_enabled_by_live_build_default(self):
         customizer = (ROOT / "packaging/live/customize-rootfs.sh").read_text()
         self.assertIn('if [[ "${LOCALZET_AUTOINSTALL_TEST:-0}" == 1 ]]', customizer)
@@ -70,6 +79,9 @@ class InstallerStagingTests(unittest.TestCase):
     def test_installer_smoke_preserves_in_progress_diagnostic_runs(self):
         workflow = (ROOT / ".github/workflows/uefi-install-smoke.yml").read_text()
         self.assertIn("cancel-in-progress: false", workflow)
+        self.assertIn("initramfs-tools-core", workflow)
+        self.assertIn("Verified Ubuntu installer initramfs is missing Intel VMD", workflow)
+        self.assertIn("PASS: verified Ubuntu installer initramfs includes Intel VMD", workflow)
 
 
 if __name__ == "__main__":

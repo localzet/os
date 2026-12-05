@@ -65,7 +65,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y acl curl gpgv mmdebstrap ubuntu-keyring snapd squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf
+          sudo apt-get install -y acl curl gpgv mmdebstrap ubuntu-keyring snapd squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf initramfs-tools-core
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
@@ -90,6 +90,13 @@ jobs:
           [[ "$iso_hash" =~ ^[[:xdigit:]]{64}$ ]]
           curl --fail --location --retry 5 --retry-delay 2 --output "$iso" "$base_url/$filename"
           printf '%s  %s\n' "$iso_hash" "$iso" | sha256sum --check --status
+          xorriso -osirrox on -indev "$iso" -extract /casper/initrd "$RUNNER_TEMP/ubuntu-installer-initrd" -end
+          lsinitramfs "$RUNNER_TEMP/ubuntu-installer-initrd" \
+            | grep -Eq '(^|/)vmd\.ko(\.(zst|xz|gz))?$' || {
+              echo "Verified Ubuntu installer initramfs is missing Intel VMD (IRST)" >&2
+              exit 1
+            }
+          echo "PASS: verified Ubuntu installer initramfs includes Intel VMD (IRST)"
           echo "LOCALZET_BASE_ISO=$iso" >> "$GITHUB_ENV"
       - name: Build disposable Localzet Desktop ISO
         run: |

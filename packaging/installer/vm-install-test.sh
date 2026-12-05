@@ -95,6 +95,15 @@ unset password
 chroot "$root" passwd -l root
 chroot "$root" dpkg --purge casper
 chroot "$root" update-initramfs -u -k all
+mapfile -t installed_initrds < <(find "$root/boot" -maxdepth 1 -type f -name 'initrd.img-*' -print)
+[[ ${#installed_initrds[@]} -ge 1 ]]
+for initrd in "${installed_initrds[@]}"; do
+    if ! chroot "$root" lsinitramfs "/boot/${initrd##*/}" \
+        | grep -Eq '(^|/)vmd\.ko(\.(zst|xz|gz))?$'; then
+        echo "Intel VMD driver is missing from installed ${initrd##*/}" >&2
+        exit 2
+    fi
+done
 # Write boot code only to the identity-checked QEMU target.
 if [[ "$firmware" == uefi ]]; then
     chroot "$root" grub-install --target=x86_64-efi --efi-directory=/boot/efi \
