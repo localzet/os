@@ -54,7 +54,7 @@ def patch_grub_for_autoinstall(source: Path, destination: Path) -> None:
                 raise ValueError("Ubuntu GRUB entry already has an autoinstall data source")
             line = re.sub(
                 r"(?<!\S)boot=casper",
-                r"boot=casper console=tty0 console=ttyS0,115200n8 autoinstall",
+                r"boot=casper console=tty0 console=ttyS0,115200n8 ds=nocloud autoinstall",
                 line,
                 count=1,
             )

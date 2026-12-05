@@ -47,7 +47,7 @@ class SubiquityAutoinstallTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_user_data("not-a-hash")
 
-    def test_grub_enables_autoinstall_without_path_based_datasource(self):
+    def test_grub_forces_nocloud_autoinstall_without_path_based_seed(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "source.cfg"
             target = Path(directory) / "target.cfg"
@@ -55,8 +55,9 @@ class SubiquityAutoinstallTests(unittest.TestCase):
             patch_grub_for_autoinstall(source, target)
             result = target.read_text()
         self.assertIn("console=tty0 console=ttyS0,115200n8", result)
+        self.assertIn("ds=nocloud", result)
         self.assertIn("autoinstall", result)
-        self.assertNotIn("ds=nocloud", result)
+        self.assertNotIn("ds=nocloud;s=", result)
 
     def test_cidata_seed_iso_uses_cloud_init_discovery_label(self):
         with tempfile.TemporaryDirectory() as temporary:
