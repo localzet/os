@@ -51,6 +51,11 @@ class InstallerStagingTests(unittest.TestCase):
         builder = (ROOT / "scripts/build-live-rootfs.sh").read_text()
         self.assertIn("grub-pc-bin", builder)
 
+    def test_live_installer_has_lvm_probe_tools(self):
+        builder = (ROOT / "scripts/build-live-rootfs.sh").read_text()
+        packages = next(line for line in builder.splitlines() if line.startswith('packages="'))
+        self.assertIn(",lvm2,", packages)
+
     def test_live_and_installed_initramfs_require_the_intel_vmd_module(self):
         customizer = (ROOT / "packaging/live/customize-rootfs.sh").read_text()
         installer = (ROOT / "packaging/installer/vm-install-test.sh").read_text()
