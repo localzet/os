@@ -59,6 +59,9 @@ class InstallerStagingTests(unittest.TestCase):
         diagnostics = (ROOT / "packaging/installer/autoinstall-diagnostics.sh").read_text()
         self.assertIn("/run/cloud-init/ds-identify.log", diagnostics)
         self.assertIn("cloud-init status --long", diagnostics)
+        self.assertIn("snap services ubuntu-desktop-bootstrap", diagnostics)
+        self.assertIn("LIVE_INSTALLER_SNAPS", diagnostics)
+        self.assertIn("snap.ubuntu-desktop-bootstrap.subiquity-server", diagnostics)
         self.assertNotIn("/var/log/cloud-init.log", diagnostics)
         self.assertNotIn("LOCALZET_AUTOINSTALL_TEST=1", (ROOT / ".github/workflows/live-iso.yml").read_text())
 
