@@ -47,6 +47,12 @@ def build_autoinstall_config(password_hash: str) -> dict[str, dict]:
     return config
 
 
+def build_user_data(password_hash: str) -> str:
+    return "#cloud-config\n" + yaml.safe_dump(
+        build_autoinstall_config(password_hash), sort_keys=False,
+    )
+
+
 def patch_grub_for_autoinstall(source: Path, destination: Path) -> None:
     text = source.read_text(encoding="utf-8")
     result: list[str] = []
@@ -57,7 +63,7 @@ def patch_grub_for_autoinstall(source: Path, destination: Path) -> None:
                 raise ValueError("Ubuntu GRUB entry already has an autoinstall data source")
             line = re.sub(
                 r"(?<!\S)boot=casper",
-                r"boot=casper console=tty0 console=ttyS0,115200n8 autoinstall",
+                r"boot=casper console=tty0 console=ttyS0,115200n8 ds=nocloud autoinstall",
                 line,
                 count=1,
             )
@@ -68,8 +74,19 @@ def patch_grub_for_autoinstall(source: Path, destination: Path) -> None:
     destination.write_text("".join(result), encoding="utf-8")
 
 
-def prepare_autoinstall_iso(source_iso: Path, output_iso: Path, scratch: Path) -> None:
-    """Build test-only media with Subiquity's supported root autoinstall.yaml."""
+def build_cidata_seed_iso(seed_dir: Path, seed_iso: Path) -> None:
+    subprocess.run(
+        ["xorriso", "-as", "mkisofs", "-output", str(seed_iso),
+         "-volid", "CIDATA", "-joliet", "-rock", str(seed_dir)],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+
+
+def prepare_autoinstall_iso(source_iso: Path, output_iso: Path, seed_iso: Path,
+                            scratch: Path) -> None:
+    """Build isolated installer media and its cloud-init NoCloud seed."""
+    seed_dir = scratch / "nocloud"
+    seed_dir.mkdir()
     grub = scratch / "grub.cfg"
     md5 = scratch / "md5sum.txt"
     autoinstall = scratch / "autoinstall.yaml"
@@ -87,6 +104,8 @@ def prepare_autoinstall_iso(source_iso: Path, output_iso: Path, scratch: Path) -
     ).stdout
     if re.search(r"(?:^|\s)/autoinstall\.yaml(?:\s|$)", listing, re.MULTILINE):
         raise ValueError("Source ISO already contains /autoinstall.yaml")
+    if re.search(r"(?:^|\s)/nocloud/", listing, re.MULTILINE):
+        raise ValueError("Source ISO already contains /nocloud files")
     password = secrets.token_urlsafe(32)
     hashed = subprocess.run(
         ["openssl", "passwd", "-6", "-stdin"], input=password + "\n",
@@ -97,12 +116,17 @@ def prepare_autoinstall_iso(source_iso: Path, output_iso: Path, scratch: Path) -
         yaml.safe_dump(build_autoinstall_config(hashed)["autoinstall"], sort_keys=False),
         encoding="utf-8",
     )
+    (seed_dir / "user-data").write_text(build_user_data(hashed), encoding="utf-8")
+    (seed_dir / "meta-data").write_text(
+        "instance-id: localzet-subiquity-test\n", encoding="utf-8",
+    )
     hashed = ""
     checksums = [line for line in md5.read_text(encoding="utf-8").splitlines()
                  if not re.search(r"\s+\./boot/grub/grub\.cfg", line)]
     import hashlib
     checksums.append(f"{hashlib.md5(grub.read_bytes()).hexdigest()}  ./boot/grub/grub.cfg")
     md5.write_text("\n".join(checksums) + "\n", encoding="utf-8")
+    build_cidata_seed_iso(seed_dir, seed_iso)
     subprocess.run(
         ["xorriso", "-indev", str(source_iso), "-outdev", str(output_iso),
          "-boot_image", "any", "replay", "-boot_image", "any",
