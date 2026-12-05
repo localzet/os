@@ -148,6 +148,28 @@ class UbuntuIsoLayerTests(unittest.TestCase):
         with self.assertRaisesRegex(layers.IsoSourceError, "Casper root layer missing"):
             layers.live_layer_path(source, {"unrelated.squashfs"})
 
+    def test_live_cloud_init_accepts_renamed_ubuntu_desktop_bootstrap_snap(self):
+        module = self.root / "cc_ubuntu_autoinstall.py"
+        module.write_text(
+            'LIVE_INSTALLER_SNAPS = ("subiquity", "ubuntu-desktop-installer")\n',
+            encoding="utf-8",
+        )
+
+        layers.enable_desktop_bootstrap_autoinstall(module)
+        patched = module.read_text(encoding="utf-8")
+        self.assertIn("ubuntu-desktop-bootstrap", patched)
+        self.assertIn("subiquity", patched)
+        self.assertIn("ubuntu-desktop-installer", patched)
+
+        layers.enable_desktop_bootstrap_autoinstall(module)
+        self.assertEqual(module.read_text(encoding="utf-8").count("ubuntu-desktop-bootstrap"), 1)
+
+    def test_live_cloud_init_refuses_unrecognized_installer_guard(self):
+        module = self.root / "cc_ubuntu_autoinstall.py"
+        module.write_text('LIVE_INSTALLER_SNAPS = ("other-installer",)\n', encoding="utf-8")
+        with self.assertRaisesRegex(layers.IsoSourceError, "Unrecognized installer snap list"):
+            layers.enable_desktop_bootstrap_autoinstall(module)
+
     def test_patch_grub_accepts_a_single_casper_root_layer(self):
         source = self.root / "grub.cfg"
         output = self.root / "patched.cfg"

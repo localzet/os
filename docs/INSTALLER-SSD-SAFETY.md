@@ -56,6 +56,15 @@ artifacts. This verifies the actual Subiquity storage/install path in a
 disposable VM; it does not replace visual review of the normal interactive
 installer or authorize erasing a physical disk.
 
+Ubuntu 26.04 Desktop ships the renamed `ubuntu-desktop-bootstrap` snap, while
+the cloud-init autoinstall guard in the base Live layer still recognizes only
+`subiquity` and `ubuntu-desktop-installer`. ISO assembly makes a narrow,
+fail-closed update to that Live-only allow-list so the official Desktop
+Bootstrap snap can hand the NoCloud configuration to its Subiquity backend.
+It does not bypass cloud-init's snap-seeding wait or the installer's own
+autoinstall validation. The installed Localzet source image is not modified by
+this compatibility step.
+
 ## Read-only preflight
 
 The inspector runs \`lsblk --json --bytes\` without root or writes. It does **not** select, partition, format or mount any device. A \`manual_review_only\` result is **not** permission to erase the disk:

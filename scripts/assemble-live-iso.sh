@@ -124,6 +124,26 @@ if [[ -n "$base" ]]; then
             > "$stage/extract-live-layer.log" 2>&1 || {
                 cat "$stage/extract-live-layer.log" >&2; echo "Cannot extract Ubuntu Casper live leaf" >&2; exit 2;
             }
+        command -v unsquashfs >/dev/null || { echo "Missing unsquashfs for Ubuntu live-layer compatibility patch" >&2; exit 2; }
+        live_root="$stage/upstream-live-root"
+        mkdir -p "$live_root"
+        unsquashfs -no-progress -dest "$live_root" "$stage/tree/casper/$casper_layer" \
+            > "$stage/unsquashfs-live.log" 2>&1 || {
+                cat "$stage/unsquashfs-live.log" >&2; echo "Cannot unpack Ubuntu Casper live leaf" >&2; exit 2;
+            }
+        shopt -s nullglob
+        cloud_init_modules=("$live_root"/usr/lib/python*/site-packages/cloudinit/config/cc_ubuntu_autoinstall.py \
+                            "$live_root"/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py)
+        shopt -u nullglob
+        [[ ${#cloud_init_modules[@]} == 1 && -f "${cloud_init_modules[0]}" ]] || {
+            echo "Expected one live cloud-init Ubuntu autoinstall module" >&2; exit 2;
+        }
+        python3 "$helper" enable-desktop-bootstrap-autoinstall "${cloud_init_modules[0]}"
+        mksquashfs "$live_root" "$stage/tree/casper/localzet.live.patched.squashfs" \
+            -noappend -one-file-system -comp zstd -xattrs > "$stage/mksquashfs-live.log" 2>&1 || {
+                cat "$stage/mksquashfs-live.log" >&2; echo "Cannot rebuild patched Ubuntu Casper live leaf" >&2; exit 2;
+            }
+        mv -- "$stage/tree/casper/localzet.live.patched.squashfs" "$stage/tree/casper/$casper_layer"
     fi
     image_size="$(cat "$stage/tree/casper/localzet.size")"
     python3 "$helper" rewrite "$stage/base-install-sources.yaml" \

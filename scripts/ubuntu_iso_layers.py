@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import re
 from pathlib import Path, PurePosixPath
 from typing import Iterable
@@ -94,6 +95,35 @@ def live_layer_path(source: dict, available_paths: Iterable[str]) -> str:
     if path in available:
         return path
     raise IsoSourceError(f"Casper root layer missing from ISO: expected {candidate} or {path}")
+
+
+def enable_desktop_bootstrap_autoinstall(module_path: str | Path) -> None:
+    """Teach the live cloud-init guard the renamed Ubuntu Desktop installer snap."""
+    path = Path(module_path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise IsoSourceError(f"Cannot read live cloud-init autoinstall module: {exc}") from exc
+
+    assignment = re.compile(r"^([ \t]*LIVE_INSTALLER_SNAPS[ \t]*=[ \t]*)(\([^\n]*\))[ \t]*$", re.MULTILINE)
+    matches = list(assignment.finditer(text))
+    if len(matches) != 1:
+        raise IsoSourceError("Expected exactly one LIVE_INSTALLER_SNAPS assignment in live cloud-init")
+    match = matches[0]
+    try:
+        snap_names = ast.literal_eval(match.group(2))
+    except (SyntaxError, ValueError) as exc:
+        raise IsoSourceError("Unsupported LIVE_INSTALLER_SNAPS assignment in live cloud-init") from exc
+    if not isinstance(snap_names, tuple) or not snap_names or any(not isinstance(name, str) for name in snap_names):
+        raise IsoSourceError("Unsupported LIVE_INSTALLER_SNAPS value in live cloud-init")
+    if "ubuntu-desktop-bootstrap" in snap_names:
+        return
+    if not {"subiquity", "ubuntu-desktop-installer"}.issubset(snap_names):
+        raise IsoSourceError("Unrecognized installer snap list in live cloud-init")
+
+    updated = (*snap_names, "ubuntu-desktop-bootstrap")
+    replacement = match.group(1) + repr(updated)
+    path.write_text(text[:match.start()] + replacement + text[match.end():], encoding="utf-8")
 
 
 def rewrite_install_sources(source_yaml: str | Path, output_yaml: str | Path, image_size: int) -> None:
@@ -299,6 +329,8 @@ def _main() -> None:
     parameter_parser.add_argument("source")
     parameter_parser.add_argument("output")
     parameter_parser.add_argument("parameter")
+    bootstrap_parser = subparsers.add_parser("enable-desktop-bootstrap-autoinstall")
+    bootstrap_parser.add_argument("module")
     boot_parser = subparsers.add_parser("compare-boot-catalogs")
     boot_parser.add_argument("original")
     boot_parser.add_argument("repacked")
@@ -320,6 +352,8 @@ def _main() -> None:
             patch_grub_config(args.source, args.output, args.layer)
         elif args.command == "append-kernel-parameter":
             append_kernel_parameter(args.source, args.output, args.parameter)
+        elif args.command == "enable-desktop-bootstrap-autoinstall":
+            enable_desktop_bootstrap_autoinstall(args.module)
         else:
             compare_boot_catalogs(args.original, args.repacked)
     except (IsoSourceError, OSError) as exc:

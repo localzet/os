@@ -7,6 +7,14 @@ printf 'Kernel command line: '
 cat /proc/cmdline
 printf 'Virtualization: '
 systemd-detect-virt 2>&1 || true
+printf '\n--- Installer snap inventory ---\n'
+cloud-init --version 2>&1 || true
+snap list 2>&1 || true
+if [[ -d /var/lib/snapd/seed/snaps ]]; then
+    find /var/lib/snapd/seed/snaps -maxdepth 1 -type f -printf '%f\n' 2>&1 | sort | head -n 40
+else
+    printf 'Snap seed directory not present\n'
+fi
 
 path=/run/cloud-init/ds-identify.log
 printf '\n--- %s ---\n' "$path"
