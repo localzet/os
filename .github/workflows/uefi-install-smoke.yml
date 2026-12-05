@@ -16,6 +16,8 @@ on:
       - 'scripts/build-live-rootfs.sh'
       - 'scripts/assemble-live-iso.sh'
       - 'scripts/ubuntu_iso_layers.py'
+      - 'scripts/snap_seed.py'
+      - 'tests/test_snap_seed.py'
       - 'packaging/live/**'
       - 'docs/INSTALLER-SSD-SAFETY.md'
   pull_request:
@@ -32,6 +34,8 @@ on:
       - 'scripts/build-live-rootfs.sh'
       - 'scripts/assemble-live-iso.sh'
       - 'scripts/ubuntu_iso_layers.py'
+      - 'scripts/snap_seed.py'
+      - 'tests/test_snap_seed.py'
       - 'packaging/live/**'
       - 'docs/INSTALLER-SSD-SAFETY.md'
 permissions:
@@ -55,11 +59,11 @@ jobs:
           for script in scripts/build-live-rootfs.sh scripts/assemble-live-iso.sh packaging/live/customize-rootfs.sh packaging/installer/*.sh; do
             bash -n "$script"
           done
-          python3 -m py_compile scripts/qemu-install-smoke.py scripts/qemu-subiquity-install-smoke.py scripts/subiquity_autoinstall.py scripts/qemu_accel.py scripts/qemu_serial.py scripts/ubuntu_iso_layers.py
+          python3 -m py_compile scripts/qemu-install-smoke.py scripts/qemu-subiquity-install-smoke.py scripts/subiquity_autoinstall.py scripts/qemu_accel.py scripts/qemu_serial.py scripts/ubuntu_iso_layers.py scripts/snap_seed.py
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y acl curl gpgv mmdebstrap ubuntu-keyring squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf
+          sudo apt-get install -y acl curl gpgv mmdebstrap ubuntu-keyring snapd squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm

@@ -20,7 +20,7 @@ if [[ -n "$base_iso" ]]; then
         echo "Base ISO must be a readable regular file" >&2; exit 2;
     }
     base_iso="$(realpath -e -- "$base_iso")"
-    tools=(xorriso dpkg-deb chroot systemctl python3 mount umount mountpoint cp)
+    tools=(xorriso dpkg-deb chroot systemctl python3 mount umount mountpoint cp snap)
 else
     tools=(mmdebstrap dpkg-deb chroot systemctl mount umount)
     keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
@@ -92,8 +92,16 @@ if [[ -n "$base_iso" ]]; then
         umount "${layer_mounts[$index]}"
     done
     layer_mounts=()
-    if ! find "$root/var/lib/snapd" -type f -name 'ubuntu-desktop-bootstrap_*.snap' -print -quit 2>/dev/null | grep -q .; then
-        echo "Merged Ubuntu Desktop image is missing the ubuntu-desktop-bootstrap snap payload" >&2
+    snap download --stable --target-directory="$build" ubuntu-desktop-bootstrap
+    bootstrap_snaps=("$build"/ubuntu-desktop-bootstrap_*.snap)
+    bootstrap_assertions=("$build"/ubuntu-desktop-bootstrap_*.assert)
+    [[ ${#bootstrap_snaps[@]} == 1 && ${#bootstrap_assertions[@]} == 1 ]] || {
+        echo "Snap Store download did not produce one asserted Desktop Bootstrap revision" >&2; exit 2;
+    }
+    python3 "$repo/scripts/snap_seed.py" "$root" "${bootstrap_snaps[0]}" \
+        "${bootstrap_assertions[0]}" --name ubuntu-desktop-bootstrap --channel stable
+    if ! find "$root/var/lib/snapd/seed/snaps" -type f -name 'ubuntu-desktop-bootstrap_*.snap' -print -quit 2>/dev/null | grep -q .; then
+        echo "Desktop Bootstrap payload was not added to the first-boot snap seed" >&2
         exit 2
     fi
     source_os_release="$root/usr/lib/os-release"

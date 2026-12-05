@@ -191,7 +191,7 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn('LOCALZET_BASE_ISO_VERIFIED:-', builder)
         self.assertIn('[[ "${LOCALZET_BASE_ISO_VERIFIED:-}" == 1 ]]', builder)
         self.assertIn('[[ -f "$base_iso" && ! -L "$base_iso" && -r "$base_iso" ]]', builder)
-        self.assertIn('tools=(xorriso dpkg-deb chroot systemctl python3 mount umount mountpoint cp)', builder)
+        self.assertIn('tools=(xorriso dpkg-deb chroot systemctl python3 mount umount mountpoint cp snap)', builder)
         self.assertIn('tools=(mmdebstrap dpkg-deb chroot systemctl mount umount)', builder)
         self.assertIn('python3 "$helper" rootfs-layers "$install_sources" "$build/base-files.txt" --locale ru', builder)
         self.assertIn('mount -t overlay overlay', builder)
@@ -380,7 +380,9 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn('"$helper" rootfs-layers "$install_sources" "$build/base-files.txt"', builder)
         self.assertIn('lower_dirs+=("$layer_mount")', builder)
         self.assertIn('for ((left=0, right=${#lower_dirs[@]}-1;', builder)
+        self.assertIn("snap download --stable --target-directory=\"$build\" ubuntu-desktop-bootstrap", builder)
         self.assertIn("-name 'ubuntu-desktop-bootstrap_*.snap'", builder)
+        self.assertIn("/var/lib/snapd/seed/snaps", builder)
 
 
 if __name__ == "__main__":
