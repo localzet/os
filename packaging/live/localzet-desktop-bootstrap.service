@@ -9,6 +9,3 @@ ConditionKernelCommandLine=boot=casper
 Type=oneshot
 ExecStart=/usr/lib/localzet/install-desktop-bootstrap.sh
 TimeoutStartSec=180
-
-[Install]
-RequiredBy=cloud-init.service

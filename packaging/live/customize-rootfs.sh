@@ -84,8 +84,9 @@ install -D -m 0755 "$LOCALZET_REPO/packaging/live/install-desktop-bootstrap.sh" 
     "$root/usr/lib/localzet/install-desktop-bootstrap.sh"
 install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-desktop-bootstrap.service" \
     "$root/usr/lib/systemd/system/localzet-desktop-bootstrap.service"
+install -D -m 0644 "$LOCALZET_REPO/packaging/live/cloud-init.service.d/localzet-desktop-bootstrap.conf" \
+    "$root/usr/lib/systemd/system/cloud-init.service.d/localzet-desktop-bootstrap.conf"
 systemctl --root="$root" enable localzet-live-ready.service NetworkManager.service
-systemctl --root="$root" enable localzet-desktop-bootstrap.service
 systemctl --root="$root" set-default graphical.target
 # GDM package names/aliases may differ; require a real unit.
 for unit in gdm.service gdm3.service; do

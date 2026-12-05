@@ -80,7 +80,12 @@ class LiveBootstrapTests(unittest.TestCase):
         unit = (ROOT / "packaging/live/localzet-desktop-bootstrap.service").read_text(encoding="utf-8")
         self.assertIn("ConditionKernelCommandLine=boot=casper", unit)
         self.assertIn("Before=cloud-init.service", unit)
-        self.assertIn("RequiredBy=cloud-init.service", unit)
+        drop_in = (
+            ROOT / "packaging/live/cloud-init.service.d/localzet-desktop-bootstrap.conf"
+        ).read_text(encoding="utf-8")
+        self.assertIn("Requires=localzet-desktop-bootstrap.service", drop_in)
+        self.assertIn("After=localzet-desktop-bootstrap.service", drop_in)
+        self.assertNotIn("[Install]", unit)
         self.assertNotIn("WantedBy=multi-user.target", unit)
 
 

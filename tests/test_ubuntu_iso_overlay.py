@@ -283,10 +283,16 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
             )
             self.assertIn("Before=cloud-init.service", bootstrap_unit)
             self.assertIn("ConditionKernelCommandLine=boot=casper", bootstrap_unit)
+            cloud_init_drop_in = (
+                rootfs / "usr/lib/systemd/system/cloud-init.service.d/localzet-desktop-bootstrap.conf"
+            ).read_text(encoding="utf-8")
+            self.assertIn("Requires=localzet-desktop-bootstrap.service", cloud_init_drop_in)
+            self.assertIn("After=localzet-desktop-bootstrap.service", cloud_init_drop_in)
             self.assertIn(
-                f"systemctl --root={rootfs} enable localzet-desktop-bootstrap.service",
+                f"systemctl --root={rootfs} enable localzet-live-ready.service NetworkManager.service",
                 command_log.read_text(encoding="utf-8"),
             )
+            self.assertNotIn("enable localzet-desktop-bootstrap.service", command_log.read_text(encoding="utf-8"))
             mounted = mount_log.read_text(encoding="utf-8")
             self.assertIn("--bind /dev", mounted)
             self.assertIn("-t proc proc", mounted)
