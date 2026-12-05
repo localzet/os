@@ -267,7 +267,12 @@ class UbuntuIsoLayerTests(unittest.TestCase):
 
     def test_rewrite_keeps_kernel_and_version_and_replaces_sources_with_localzet_default(self):
         original = self.write_metadata(
-            {"default": True, "type": "fsimage-layered", "path": "ubuntu.squashfs"},
+            {
+                "default": True,
+                "type": "fsimage-layered",
+                "path": "ubuntu.squashfs",
+                "variant": "desktop",
+            },
             [{"default": False, "type": "fsimage", "path": "recovery.squashfs"}],
         )
         output = self.root / "rewritten.yaml"
@@ -278,6 +283,7 @@ class UbuntuIsoLayerTests(unittest.TestCase):
         self.assertEqual(rewritten["kernel"], original["kernel"])
         self.assertEqual(rewritten["version"], original["version"])
         self.assertEqual(len(rewritten["sources"]), 1)
+        self.assertEqual(rewritten["sources"][0]["variant"], "desktop")
         self.assertEqual(
             {key: rewritten["sources"][0][key] for key in ("default", "path", "size", "type")},
             {"default": True, "path": "localzet.squashfs", "size": 987654, "type": "fsimage"},

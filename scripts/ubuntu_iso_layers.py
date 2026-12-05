@@ -160,6 +160,9 @@ def rewrite_install_sources(source_yaml: str | Path, output_yaml: str | Path, im
         raise IsoSourceError("Localzet image size must be positive")
     document = _read_yaml(source_yaml)
     source = load_install_source(source_yaml)
+    variant = source.get("variant")
+    if not isinstance(variant, str) or not variant.strip():
+        raise IsoSourceError("Default installer source has no variant")
     entry = {
         "default": True,
         "description": {
@@ -171,6 +174,7 @@ def rewrite_install_sources(source_yaml: str | Path, output_yaml: str | Path, im
         "path": "localzet.squashfs",
         "size": image_size,
         "type": "fsimage",
+        "variant": variant,
     }
     result = {key: value for key, value in document.items() if key not in {"sources", "version"}}
     if "version" in document:
