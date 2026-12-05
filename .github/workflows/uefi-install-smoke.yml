@@ -133,30 +133,41 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import re
+          import sys
+
+          sys.path.insert(0, "scripts")
+          from qemu_serial import normalized_serial_lines
 
           path = Path("dist/subiquity-logs-bios/subiquity-install.serial.log")
           data = path.read_bytes() if path.is_file() else b""
-          lines = data.decode(errors="replace").splitlines()
+          lines = [line.decode(errors="replace") for line in normalized_serial_lines(data)]
+          start = next((i for i, line in enumerate(lines)
+                        if line == "=== LOCALZET AUTOINSTALL DIAGNOSTICS ==="), None)
+          end = next((i for i, line in enumerate(lines)
+                      if line == "=== END LOCALZET AUTOINSTALL DIAGNOSTICS ==="), None)
+          diagnostic_lines = lines[start + 1:end] if start is not None and end is not None else []
           markers = {
               "early": b"LOCALZET_AUTOINSTALL_EARLY_COMMANDS_STARTED" in data,
               "late": b"LOCALZET_AUTOINSTALL_LATE_COMMANDS_DONE" in data,
-              "cloud_init": b"cloud-init" in data.lower(),
-              "subiquity": b"subiquity" in data.lower(),
+              "cloud_init": any("cloud-init status" in line.lower() for line in diagnostic_lines),
+              "subiquity": any("subiquity" in line.lower() for line in diagnostic_lines),
           }
+          boot_line = next((line for line in lines if "Kernel command line:" in line), "")
+          boot_flags = "bootopts=" + ",".join(
+              flag for flag in ("ds=nocloud", "autoinstall", "layerfs-path=localzet.squashfs")
+              if flag in boot_line
+          )
+          selected_prefixes = (
+              "cloud-init ", "LIVE_INSTALLER_SNAPS", "ubuntu_autoinstall ",
+              "cached user-data:", "top-level keys:", "autoinstall keys:",
+              "NoCloud devices", "cloud-init status", "ActiveState=", "SubState=",
+              "Result=", "ubuntu-desktop-bootstrap", "DataSource",
+          )
           relevant = [
-              line for line in lines
-              if re.search(
-                  r"Kernel command line:|LIVE_INSTALLER_SNAPS|ubuntu_autoinstall "
-                  r"(registered|execution markers):|cached user-data:|autoinstall keys:|"
-                  r"NoCloud devices|/dev/disk/by-label|cloud-init status|"
-                  r"ActiveState=|cloud.?init|ubuntu-desktop-bootstrap|"
-                  r"LOCALZET_AUTOINSTALL|error|failed|timeout|grub|kernel panic|"
-                  r"no such device|vmd|casper",
-                  line,
-                  re.I,
-              )
-          ][:12]
-          clue = " | ".join(relevant)
+              line for line in diagnostic_lines
+              if line.startswith(selected_prefixes) or re.search(r"\b(error|failed|exception)\b", line, re.I)
+          ][:14]
+          clue = " | ".join([boot_flags, *relevant])
           clue = re.sub(r"[^A-Za-z0-9 _=./()\[\]+,-]", "?", clue)[:1500]
           progress = ",".join(f"{key}={str(value).lower()}" for key, value in markers.items())
           print(f"::error title=BIOS install guest progress::{progress}; {clue or 'no matching guest serial output'}")
