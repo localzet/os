@@ -145,10 +145,19 @@ jobs:
           }
           relevant = [
               line for line in lines
-              if re.search(r"localzet|error|failed|timeout|cloud.?init|subiquity|grub|kernel panic|no such device|vmd|casper", line, re.I)
-          ][-5:]
+              if re.search(
+                  r"Kernel command line:|LIVE_INSTALLER_SNAPS|ubuntu_autoinstall "
+                  r"(registered|execution markers):|cached user-data:|autoinstall keys:|"
+                  r"NoCloud devices|/dev/disk/by-label|cloud-init status|"
+                  r"ActiveState=|cloud.?init|ubuntu-desktop-bootstrap|"
+                  r"LOCALZET_AUTOINSTALL|error|failed|timeout|grub|kernel panic|"
+                  r"no such device|vmd|casper",
+                  line,
+                  re.I,
+              )
+          ][:12]
           clue = " | ".join(relevant)
-          clue = re.sub(r"[^A-Za-z0-9 _=./()\[\]+,-]", "?", clue)[:350]
+          clue = re.sub(r"[^A-Za-z0-9 _=./()\[\]+,-]", "?", clue)[:1500]
           progress = ",".join(f"{key}={str(value).lower()}" for key, value in markers.items())
           print(f"::error title=BIOS install guest progress::{progress}; {clue or 'no matching guest serial output'}")
           PY
