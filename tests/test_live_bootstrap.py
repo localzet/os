@@ -80,6 +80,8 @@ class LiveBootstrapTests(unittest.TestCase):
         unit = (ROOT / "packaging/live/localzet-desktop-bootstrap.service").read_text(encoding="utf-8")
         self.assertIn("ConditionKernelCommandLine=boot=casper", unit)
         self.assertIn("Before=cloud-init.service", unit)
+        self.assertIn("RequiredBy=cloud-init.service", unit)
+        self.assertNotIn("WantedBy=multi-user.target", unit)
 
 
 if __name__ == "__main__":

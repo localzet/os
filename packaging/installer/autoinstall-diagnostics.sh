@@ -35,4 +35,8 @@ ls -la /dev/disk/by-label 2>&1 || true
 printf '\n--- Cloud-init service state ---\n'
 systemctl show --no-pager --property=ActiveState,SubState,Result \
     cloud-init-local.service cloud-init.service 2>&1 || true
+printf '\n--- Desktop bootstrap service state ---\n'
+systemctl show --no-pager --property=LoadState,ActiveState,SubState,Result,ExecMainStatus \
+    localzet-desktop-bootstrap.service 2>&1 || true
+journalctl -b -u localzet-desktop-bootstrap.service --no-pager -n 40 2>&1 || true
 printf '\n=== END LOCALZET AUTOINSTALL DIAGNOSTICS ===\n'

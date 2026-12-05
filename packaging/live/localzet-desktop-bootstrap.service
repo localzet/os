@@ -11,4 +11,4 @@ ExecStart=/usr/lib/localzet/install-desktop-bootstrap.sh
 TimeoutStartSec=180
 
 [Install]
-WantedBy=multi-user.target
+RequiredBy=cloud-init.service
