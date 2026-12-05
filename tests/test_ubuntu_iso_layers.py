@@ -265,8 +265,8 @@ class UbuntuIsoLayerTests(unittest.TestCase):
         with self.assertRaisesRegex(layers.IsoSourceError, "Unsafe Casper layer path"):
             layers.patch_grub_config(source, output, "../root.squashfs")
 
-    def test_rewrite_keeps_kernel_and_version_and_replaces_sources_with_localzet_default(self):
-        original = self.write_metadata(
+    def test_rewrite_emits_legacy_subiquity_catalog_and_preserves_desktop_variant(self):
+        self.write_metadata(
             {
                 "default": True,
                 "type": "fsimage-layered",
@@ -280,15 +280,14 @@ class UbuntuIsoLayerTests(unittest.TestCase):
         layers.rewrite_install_sources(self.metadata, output, 987654)
         rewritten = yaml.safe_load(output.read_text(encoding="utf-8"))
 
-        self.assertEqual(rewritten["kernel"], original["kernel"])
-        self.assertEqual(rewritten["version"], original["version"])
-        self.assertEqual(len(rewritten["sources"]), 1)
-        self.assertEqual(rewritten["sources"][0]["variant"], "desktop")
+        self.assertIsInstance(rewritten, list)
+        self.assertEqual(len(rewritten), 1)
+        self.assertEqual(rewritten[0]["variant"], "desktop")
         self.assertEqual(
-            {key: rewritten["sources"][0][key] for key in ("default", "path", "size", "type")},
+            {key: rewritten[0][key] for key in ("default", "path", "size", "type")},
             {"default": True, "path": "localzet.squashfs", "size": 987654, "type": "fsimage"},
         )
-        self.assertEqual(rewritten["sources"][0]["id"], "localzet-desktop")
+        self.assertEqual(rewritten[0]["id"], "localzet-desktop")
 
     def test_rewrite_rejects_nonpositive_image_size_without_output(self):
         self.write_metadata()

@@ -176,11 +176,10 @@ def rewrite_install_sources(source_yaml: str | Path, output_yaml: str | Path, im
         "type": "fsimage",
         "variant": variant,
     }
-    result = {key: value for key, value in document.items() if key not in {"sources", "version"}}
-    if "version" in document:
-        result["version"] = document["version"]
-    result["sources"] = [entry]
-    Path(output_yaml).write_text(yaml.safe_dump(result, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    # Older Desktop Bootstrap snaps accept the legacy source-list format only.
+    Path(output_yaml).write_text(
+        yaml.safe_dump([entry], allow_unicode=True, sort_keys=False), encoding="utf-8",
+    )
 
 
 def patch_grub_config(
