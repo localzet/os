@@ -59,11 +59,14 @@ installer or authorize erasing a physical disk.
 Ubuntu 26.04 Desktop ships the renamed `ubuntu-desktop-bootstrap` snap, while
 the cloud-init autoinstall guard in the base Live layer still recognizes only
 `subiquity` and `ubuntu-desktop-installer`. ISO assembly makes a narrow,
-fail-closed update to that Live-only allow-list so the official Desktop
-Bootstrap snap can hand the NoCloud configuration to its Subiquity backend.
-It does not bypass cloud-init's snap-seeding wait or the installer's own
-autoinstall validation. The installed Localzet source image is not modified by
-this compatibility step.
+fail-closed update to the Localzet source root before it is packed, so the
+official Desktop Bootstrap snap can hand the NoCloud configuration to its
+Subiquity backend when that root is also Casper's Live layer. If the Ubuntu ISO
+uses a separate Live leaf, assembly applies the same narrow update to that
+unpacked leaf as well. This does not bypass cloud-init's snap-seeding wait or
+the installer's own autoinstall validation. The allow-list change is present
+in the installed Localzet cloud-init package too; it only adds the official
+Desktop Bootstrap snap name.
 
 ## Read-only preflight
 

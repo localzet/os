@@ -91,6 +91,18 @@ if [[ -n "$base" ]]; then
 else
     source_name=filesystem
 fi
+if [[ -n "$base" ]]; then
+    # This root may also be Casper's Live layer; patch before packing it.
+    helper="$repo/scripts/ubuntu_iso_layers.py"
+    shopt -s nullglob
+    root_cloud_init_modules=("$root"/usr/lib/python*/site-packages/cloudinit/config/cc_ubuntu_autoinstall.py \
+                            "$root"/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py)
+    shopt -u nullglob
+    [[ ${#root_cloud_init_modules[@]} == 1 && -f "${root_cloud_init_modules[0]}" ]] || {
+        echo "Expected one Localzet root cloud-init Ubuntu autoinstall module" >&2; exit 2;
+    }
+    python3 "$helper" enable-desktop-bootstrap-autoinstall "${root_cloud_init_modules[0]}"
+fi
 dpkg-query --admindir="$root/var/lib/dpkg" -W -f='${Package} ${Version}\n' > "$stage/tree/casper/$source_name.manifest"
 mksquashfs "$root" "$stage/tree/casper/$source_name.squashfs" -noappend -comp zstd -one-file-system
 du -sb "$root" | cut -f1 > "$stage/tree/casper/$source_name.size"

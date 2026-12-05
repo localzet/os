@@ -127,6 +127,7 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
             rootfs / "etc",
             rootfs / "usr/lib/localzet",
             rootfs / "usr/lib",
+            rootfs / "usr/lib/python3/dist-packages/cloudinit/config",
             rootfs / "var/lib/dpkg",
             rootfs / "boot",
             stub_bin,
@@ -135,11 +136,15 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         assembler = (ROOT / "scripts/assemble-live-iso.sh").read_text(encoding="utf-8")
         assembler = assembler.replace("/usr/lib/grub/", f"{modules}/")
         (scripts / "assemble-live-iso.sh").write_text(assembler, encoding="utf-8")
+        shutil.copy2(ROOT / "scripts/ubuntu_iso_layers.py", scripts / "ubuntu_iso_layers.py")
         (source / "packaging/live/grub.cfg").write_text("", encoding="utf-8")
         (rootfs / "etc/passwd").write_text("root:x:0:0:root:/root:/bin/bash\n", encoding="utf-8")
         (rootfs / "etc/shadow").write_text("root:*:::::::\n", encoding="utf-8")
         (rootfs / "usr/lib/os-release").write_text("ID=localzet\n", encoding="utf-8")
         (rootfs / "usr/lib/localzet/localzet-live-ready.py").write_text("", encoding="utf-8")
+        (rootfs / "usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py").write_text(
+            'LIVE_INSTALLER_SNAPS = ("subiquity", "ubuntu-desktop-installer")\n', encoding="utf-8"
+        )
         (rootfs / "etc/systemd/system/graphical.target.wants/localzet-live-ready.service").symlink_to(
             "/usr/lib/systemd/system/localzet-live-ready.service"
         )
@@ -329,6 +334,8 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         try:
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("/casper/install-sources.yaml", result.stderr)
+            patched_module = Path(temporary.name) / "rootfs/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py"
+            self.assertIn("ubuntu-desktop-bootstrap", patched_module.read_text(encoding="utf-8"))
             self.assertFalse((Path(temporary.name) / "out.iso").exists())
         finally:
             temporary.cleanup()
@@ -347,6 +354,10 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertNotIn('"$stage/base-grub.cfg"', assembler)
         self.assertIn('casper_layer=localzet.squashfs', assembler)
         self.assertIn('if [[ "$live_layer" == "$source_layer" ]]', assembler)
+        root_patch = 'python3 "$helper" enable-desktop-bootstrap-autoinstall "${root_cloud_init_modules[0]}"'
+        self.assertIn(root_patch, assembler)
+        self.assertLess(assembler.index(root_patch), assembler.index('mksquashfs "$root"'))
+        self.assertIn('"$root"/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py', assembler)
         self.assertIn('unsquashfs -no-progress -dest "$live_root"', assembler)
         self.assertIn('enable-desktop-bootstrap-autoinstall', assembler)
         self.assertIn('localzet.live.patched.squashfs', assembler)
