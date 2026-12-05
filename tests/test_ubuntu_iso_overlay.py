@@ -143,7 +143,11 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         (rootfs / "usr/lib/os-release").write_text("ID=localzet\n", encoding="utf-8")
         (rootfs / "usr/lib/localzet/localzet-live-ready.py").write_text("", encoding="utf-8")
         (rootfs / "usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py").write_text(
-            'LIVE_INSTALLER_SNAPS = ("subiquity", "ubuntu-desktop-installer")\n', encoding="utf-8"
+            'LIVE_INSTALLER_SNAPS = ("subiquity", "ubuntu-desktop-installer")\n'
+            "def handle(name, cfg, cloud, args):\n"
+            "    util.wait_for_snap_seeded(cloud)\n"
+            '    snap_list, _ = subp.subp(["snap", "list"])\n',
+            encoding="utf-8",
         )
         (rootfs / "etc/systemd/system/graphical.target.wants/localzet-live-ready.service").symlink_to(
             "/usr/lib/systemd/system/localzet-live-ready.service"
@@ -278,21 +282,14 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
                 (rootfs / "usr/lib/localzet/install-desktop-bootstrap.sh").read_text(encoding="utf-8"),
                 (ROOT / "packaging/live/install-desktop-bootstrap.sh").read_text(encoding="utf-8"),
             )
-            bootstrap_unit = (rootfs / "usr/lib/systemd/system/localzet-desktop-bootstrap.service").read_text(
-                encoding="utf-8"
-            )
-            self.assertIn("Before=cloud-init.service", bootstrap_unit)
-            self.assertIn("ConditionKernelCommandLine=boot=casper", bootstrap_unit)
-            cloud_init_drop_in = (
-                rootfs / "usr/lib/systemd/system/cloud-init.service.d/localzet-desktop-bootstrap.conf"
-            ).read_text(encoding="utf-8")
-            self.assertIn("Requires=localzet-desktop-bootstrap.service", cloud_init_drop_in)
-            self.assertIn("After=localzet-desktop-bootstrap.service", cloud_init_drop_in)
+            self.assertFalse((rootfs / "usr/lib/systemd/system/localzet-desktop-bootstrap.service").exists())
+            self.assertFalse((rootfs / "usr/lib/systemd/system/cloud-init.service.d/localzet-desktop-bootstrap.conf").exists())
+            self.assertTrue((rootfs / "usr/lib/localzet/install-desktop-bootstrap.sh").is_file())
             self.assertIn(
                 f"systemctl --root={rootfs} enable localzet-live-ready.service NetworkManager.service",
                 command_log.read_text(encoding="utf-8"),
             )
-            self.assertNotIn("enable localzet-desktop-bootstrap.service", command_log.read_text(encoding="utf-8"))
+            self.assertNotIn("localzet-desktop-bootstrap.service", command_log.read_text(encoding="utf-8"))
             mounted = mount_log.read_text(encoding="utf-8")
             self.assertIn("--bind /dev", mounted)
             self.assertIn("-t proc proc", mounted)

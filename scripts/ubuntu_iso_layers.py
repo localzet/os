@@ -108,7 +108,7 @@ def rootfs_layer_paths(source: dict, available_paths: Iterable[str], locale: str
 
 
 def enable_desktop_bootstrap_autoinstall(module_path: str | Path) -> None:
-    """Teach the live cloud-init guard the renamed Ubuntu Desktop installer snap."""
+    """Install the locally seeded Desktop Bootstrap before cloud-init checks for it."""
     path = Path(module_path)
     try:
         text = path.read_text(encoding="utf-8")
@@ -126,14 +126,33 @@ def enable_desktop_bootstrap_autoinstall(module_path: str | Path) -> None:
         raise IsoSourceError("Unsupported LIVE_INSTALLER_SNAPS assignment in live cloud-init") from exc
     if not isinstance(snap_names, tuple) or not snap_names or any(not isinstance(name, str) for name in snap_names):
         raise IsoSourceError("Unsupported LIVE_INSTALLER_SNAPS value in live cloud-init")
-    if "ubuntu-desktop-bootstrap" in snap_names:
-        return
-    if not {"subiquity", "ubuntu-desktop-installer"}.issubset(snap_names):
+    if "ubuntu-desktop-bootstrap" not in snap_names and not {
+        "subiquity", "ubuntu-desktop-installer"
+    }.issubset(snap_names):
         raise IsoSourceError("Unrecognized installer snap list in live cloud-init")
 
-    updated = (*snap_names, "ubuntu-desktop-bootstrap")
-    replacement = match.group(1) + repr(updated)
-    path.write_text(text[:match.start()] + replacement + text[match.end():], encoding="utf-8")
+    wait_line = "    util.wait_for_snap_seeded(cloud)\n"
+    list_line = '    snap_list, _ = subp.subp(["snap", "list"])\n'
+    bootstrap_line = '    subp.subp(["/usr/lib/localzet/install-desktop-bootstrap.sh"])\n'
+    if text.count(wait_line) != 1 or text.count(list_line) != 1:
+        raise IsoSourceError("Unsupported Ubuntu autoinstall handler ordering")
+    wait_index = text.index(wait_line)
+    list_index = text.index(list_line)
+    if wait_index >= list_index:
+        raise IsoSourceError("Ubuntu autoinstall handler checks snaps before seed completion")
+    if text.count(bootstrap_line) > 1:
+        raise IsoSourceError("Ubuntu autoinstall handler contains duplicate bootstrap calls")
+
+    changes: list[tuple[int, int, str]] = []
+    if "ubuntu-desktop-bootstrap" not in snap_names:
+        updated = (*snap_names, "ubuntu-desktop-bootstrap")
+        changes.append((match.start(), match.end(), match.group(1) + repr(updated)))
+    if bootstrap_line not in text:
+        changes.append((list_index, list_index, bootstrap_line))
+    if changes:
+        for start, end, replacement in sorted(changes, reverse=True):
+            text = text[:start] + replacement + text[end:]
+        path.write_text(text, encoding="utf-8")
 
 
 def rewrite_install_sources(source_yaml: str | Path, output_yaml: str | Path, image_size: int) -> None:

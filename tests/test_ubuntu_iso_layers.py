@@ -1,8 +1,10 @@
+import re
 import sys
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, call
 
 import yaml
 
@@ -178,7 +180,10 @@ class UbuntuIsoLayerTests(unittest.TestCase):
     def test_live_cloud_init_accepts_renamed_ubuntu_desktop_bootstrap_snap(self):
         module = self.root / "cc_ubuntu_autoinstall.py"
         module.write_text(
-            'LIVE_INSTALLER_SNAPS = ("subiquity", "ubuntu-desktop-installer")\n',
+            'LIVE_INSTALLER_SNAPS = ("subiquity", "ubuntu-desktop-installer")\n'
+            "def handle(name, cfg, cloud, args):\n"
+            "    util.wait_for_snap_seeded(cloud)\n"
+            '    snap_list, _ = subp.subp(["snap", "list"])\n',
             encoding="utf-8",
         )
 
@@ -187,13 +192,50 @@ class UbuntuIsoLayerTests(unittest.TestCase):
         self.assertIn("ubuntu-desktop-bootstrap", patched)
         self.assertIn("subiquity", patched)
         self.assertIn("ubuntu-desktop-installer", patched)
+        bootstrap_call = 'subp.subp(["/usr/lib/localzet/install-desktop-bootstrap.sh"])'
+        self.assertIn(bootstrap_call, patched)
+        self.assertLess(patched.index("util.wait_for_snap_seeded(cloud)"), patched.index(bootstrap_call))
+        self.assertLess(patched.index(bootstrap_call), patched.index('subp.subp(["snap", "list"])'))
+
+        runtime = Mock()
+        runtime.subp.subp.side_effect = [
+            ("", ""),
+            ("ubuntu-desktop-bootstrap 1.0 1 stable canonical✓ -", ""),
+        ]
+        namespace = {"util": runtime.util, "subp": runtime.subp, "re": re, "LOG": runtime.LOG}
+        exec(compile(patched, str(module), "exec"), namespace)
+        cloud = object()
+        namespace["handle"]("ubuntu_autoinstall", None, cloud, [])
+        self.assertEqual(runtime.mock_calls[:3], [
+            call.util.wait_for_snap_seeded(cloud),
+            call.subp.subp(["/usr/lib/localzet/install-desktop-bootstrap.sh"]),
+            call.subp.subp(["snap", "list"]),
+        ])
 
         layers.enable_desktop_bootstrap_autoinstall(module)
-        self.assertEqual(module.read_text(encoding="utf-8").count("ubuntu-desktop-bootstrap"), 1)
+        patched = module.read_text(encoding="utf-8")
+        self.assertEqual(patched.count("ubuntu-desktop-bootstrap"), 1)
+        self.assertEqual(patched.count(bootstrap_call), 1)
+
+    def test_live_cloud_init_refuses_unknown_handler_order(self):
+        module = self.root / "cc_ubuntu_autoinstall.py"
+        module.write_text(
+            'LIVE_INSTALLER_SNAPS = ("subiquity", "ubuntu-desktop-installer")\n'
+            '    snap_list, _ = subp.subp(["snap", "list"])\n'
+            "    util.wait_for_snap_seeded(cloud)\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(layers.IsoSourceError, "checks snaps before seed completion"):
+            layers.enable_desktop_bootstrap_autoinstall(module)
 
     def test_live_cloud_init_refuses_unrecognized_installer_guard(self):
         module = self.root / "cc_ubuntu_autoinstall.py"
-        module.write_text('LIVE_INSTALLER_SNAPS = ("other-installer",)\n', encoding="utf-8")
+        module.write_text(
+            'LIVE_INSTALLER_SNAPS = ("other-installer",)\n'
+            "    util.wait_for_snap_seeded(cloud)\n"
+            '    snap_list, _ = subp.subp(["snap", "list"])\n',
+            encoding="utf-8",
+        )
         with self.assertRaisesRegex(layers.IsoSourceError, "Unrecognized installer snap list"):
             layers.enable_desktop_bootstrap_autoinstall(module)
 

@@ -35,11 +35,6 @@ ls -la /dev/disk/by-label 2>&1 || true
 printf '\n--- Cloud-init service state ---\n'
 systemctl show --no-pager --property=ActiveState,SubState,Result \
     cloud-init-local.service cloud-init.service 2>&1 || true
-printf '\n--- Desktop bootstrap service state ---\n'
-systemctl show --no-pager --property=LoadState,ActiveState,SubState,Result,ExecMainStatus \
-    localzet-desktop-bootstrap.service 2>&1 || true
-printf '\n--- Cloud-init bootstrap dependency ---\n'
-systemctl show --no-pager --property=Requires,After cloud-init.service 2>&1 || true
-ls -la /usr/lib/systemd/system/cloud-init.service.d /etc/systemd/system/cloud-init.service.d 2>&1 || true
-journalctl -b -u localzet-desktop-bootstrap.service --no-pager -n 40 2>&1 || true
+printf '\n--- Desktop bootstrap helper ---\n'
+ls -l /usr/lib/localzet/install-desktop-bootstrap.sh 2>&1 || true
 printf '\n=== END LOCALZET AUTOINSTALL DIAGNOSTICS ===\n'

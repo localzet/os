@@ -76,17 +76,19 @@ class LiveBootstrapTests(unittest.TestCase):
             "list ubuntu-desktop-bootstrap",
         ])
 
-    def test_unit_only_runs_in_casper_and_precedes_cloud_init(self):
-        unit = (ROOT / "packaging/live/localzet-desktop-bootstrap.service").read_text(encoding="utf-8")
-        self.assertIn("ConditionKernelCommandLine=boot=casper", unit)
-        self.assertIn("Before=cloud-init.service", unit)
-        drop_in = (
-            ROOT / "packaging/live/cloud-init.service.d/localzet-desktop-bootstrap.conf"
-        ).read_text(encoding="utf-8")
-        self.assertIn("Requires=localzet-desktop-bootstrap.service", drop_in)
-        self.assertIn("After=localzet-desktop-bootstrap.service", drop_in)
-        self.assertNotIn("[Install]", unit)
-        self.assertNotIn("WantedBy=multi-user.target", unit)
+    def test_cloud_init_bootstrap_helper_uses_only_staged_payload(self):
+        helper = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('seed_dir="${1:-/var/lib/snapd/seed}"', helper)
+        self.assertIn('"$snap_cmd" ack "$assertion_file"', helper)
+        self.assertIn('"$snap_cmd" install --classic "$snap_file"', helper)
+        self.assertNotIn("snap install ubuntu-desktop-bootstrap", helper)
+
+    def test_bootstrap_does_not_depend_on_live_systemd_unit_dropins(self):
+        customizer = (ROOT / "packaging/live/customize-rootfs.sh").read_text(encoding="utf-8")
+        self.assertIn('"$root/usr/lib/localzet/install-desktop-bootstrap.sh"', customizer)
+        self.assertNotIn("localzet-desktop-bootstrap.service", customizer)
+        self.assertFalse((ROOT / "packaging/live/localzet-desktop-bootstrap.service").exists())
+        self.assertFalse((ROOT / "packaging/live/cloud-init.service.d/localzet-desktop-bootstrap.conf").exists())
 
 
 if __name__ == "__main__":
