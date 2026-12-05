@@ -26,6 +26,46 @@ for module in /usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinst
     sed -n '/^LIVE_INSTALLER_SNAPS =/p; /install-desktop-bootstrap/p' "$module"
 done
 
+printf '\n--- Cloud-init autoinstall module registration and execution ---\n'
+python3 - <<'PY'
+from pathlib import Path
+import yaml
+
+try:
+    config = yaml.safe_load(Path('/etc/cloud/cloud.cfg').read_text()) or {}
+except (OSError, yaml.YAMLError):
+    config = {}
+modules = []
+for entry in config.get('cloud_config_modules', []):
+    if isinstance(entry, str):
+        modules.append(entry)
+    elif isinstance(entry, list) and entry and isinstance(entry[0], str):
+        modules.append(entry[0])
+print('ubuntu_autoinstall registered:', 'ubuntu_autoinstall' in modules)
+sem_dir = Path('/var/lib/cloud/instance/sem')
+markers = sorted(path.name for path in sem_dir.glob('*ubuntu_autoinstall*')) if sem_dir.is_dir() else []
+print('ubuntu_autoinstall execution markers:', ','.join(markers) if markers else 'none')
+
+user_data = Path('/var/lib/cloud/instance/user-data.txt')
+try:
+    raw = user_data.read_text()
+except OSError:
+    print('cached user-data: unavailable')
+else:
+    if raw.startswith('#cloud-config'):
+        raw = raw.split('\n', 1)[1] if '\n' in raw else ''
+    try:
+        document = yaml.safe_load(raw) or {}
+    except yaml.YAMLError:
+        print('cached user-data: present, not a single YAML document')
+    else:
+        autoinstall = document.get('autoinstall') if isinstance(document, dict) else None
+        keys = sorted(autoinstall) if isinstance(autoinstall, dict) else []
+        print('cached user-data: present')
+        print('top-level keys:', ','.join(sorted(document)) if isinstance(document, dict) else 'none')
+        print('autoinstall keys:', ','.join(keys) if keys else 'none')
+PY
+
 printf '\n--- Installer service journal ---\n'
 journalctl --boot --no-pager --unit=cloud-config.service \
     --unit=snap.ubuntu-desktop-bootstrap.subiquity-server --lines=120 2>&1 || true

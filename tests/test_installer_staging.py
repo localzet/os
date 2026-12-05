@@ -62,7 +62,9 @@ class InstallerStagingTests(unittest.TestCase):
         self.assertIn("snap services ubuntu-desktop-bootstrap", diagnostics)
         self.assertIn("LIVE_INSTALLER_SNAPS", diagnostics)
         self.assertIn("snap.ubuntu-desktop-bootstrap.subiquity-server", diagnostics)
-        self.assertNotIn("/var/log/cloud-init.log", diagnostics)
+        self.assertIn("ubuntu_autoinstall execution markers", diagnostics)
+        self.assertIn("cached user-data: present", diagnostics)
+        self.assertNotIn("cat /var/lib/cloud/instance/user-data.txt", diagnostics)
         self.assertNotIn("LOCALZET_AUTOINSTALL_TEST=1", (ROOT / ".github/workflows/live-iso.yml").read_text())
 
     def test_installer_smoke_preserves_in_progress_diagnostic_runs(self):
