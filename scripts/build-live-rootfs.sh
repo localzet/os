@@ -59,9 +59,9 @@ if [[ -n "$base_iso" ]]; then
         cat "$build/base-list.log" >&2; echo "Cannot inspect Ubuntu ISO files" >&2; exit 2;
     }
     helper="$repo/scripts/ubuntu_iso_layers.py"
-    python3 "$helper" layers "$install_sources" "$build/base-files.txt" --locale ru > "$build/install-layers.txt"
+    python3 "$helper" rootfs-layers "$install_sources" "$build/base-files.txt" --locale ru > "$build/install-layers.txt"
     mapfile -t install_layers < "$build/install-layers.txt"
-    [[ ${#install_layers[@]} -gt 0 ]] || { echo "Ubuntu install source has no filesystem layers" >&2; exit 2; }
+    [[ ${#install_layers[@]} -gt 0 ]] || { echo "Ubuntu Desktop source has no root filesystem layers" >&2; exit 2; }
     extract_args=()
     for layer in "${install_layers[@]}"; do
         extract_args+=( -extract "/casper/$layer" "$build/$layer" )
@@ -92,6 +92,10 @@ if [[ -n "$base_iso" ]]; then
         umount "${layer_mounts[$index]}"
     done
     layer_mounts=()
+    if ! find "$root/var/lib/snapd" -type f -name 'ubuntu-desktop-bootstrap_*.snap' -print -quit 2>/dev/null | grep -q .; then
+        echo "Merged Ubuntu Desktop image is missing the ubuntu-desktop-bootstrap snap payload" >&2
+        exit 2
+    fi
     source_os_release="$root/usr/lib/os-release"
     [[ -f "$source_os_release" ]] || source_os_release="$root/etc/os-release"
     if [[ ! -r "$source_os_release" ]] || \

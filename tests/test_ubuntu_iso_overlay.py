@@ -193,7 +193,7 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn('[[ -f "$base_iso" && ! -L "$base_iso" && -r "$base_iso" ]]', builder)
         self.assertIn('tools=(xorriso dpkg-deb chroot systemctl python3 mount umount mountpoint cp)', builder)
         self.assertIn('tools=(mmdebstrap dpkg-deb chroot systemctl mount umount)', builder)
-        self.assertIn('python3 "$helper" layers "$install_sources" "$build/base-files.txt" --locale ru', builder)
+        self.assertIn('python3 "$helper" rootfs-layers "$install_sources" "$build/base-files.txt" --locale ru', builder)
         self.assertIn('mount -t overlay overlay', builder)
         self.assertIn('expected Ubuntu 26.04 (resolute)', builder)
 
@@ -270,6 +270,7 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
             self.assertIn('accent-color: "#5799f5"', whitelabel)
             self.assertIn('elevated-button-color: "#5799f5"', whitelabel)
             self.assertIn('elevated-button-text-color: "#091120"', whitelabel)
+            self.assertIn("vmd", (rootfs / "etc/initramfs-tools/modules").read_text(encoding="utf-8").splitlines())
             mounted = mount_log.read_text(encoding="utf-8")
             self.assertIn("--bind /dev", mounted)
             self.assertIn("-t proc proc", mounted)
@@ -353,15 +354,13 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn('"$stage/tree/boot/grub/grub.cfg" --layer "$casper_layer"', assembler)
         self.assertNotIn('"$stage/base-grub.cfg"', assembler)
         self.assertIn('casper_layer=localzet.squashfs', assembler)
-        self.assertIn('if [[ "$live_layer" == "$source_layer" ]]', assembler)
         root_patch = 'python3 "$helper" enable-desktop-bootstrap-autoinstall "${root_cloud_init_modules[0]}"'
         self.assertIn(root_patch, assembler)
         self.assertLess(assembler.index(root_patch), assembler.index('mksquashfs "$root"'))
         self.assertIn('"$root"/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py', assembler)
-        self.assertIn('unsquashfs -no-progress -dest "$live_root"', assembler)
-        self.assertIn('enable-desktop-bootstrap-autoinstall', assembler)
-        self.assertIn('localzet.live.patched.squashfs', assembler)
-        self.assertIn('casper_map_args+=( -map', assembler)
+        self.assertIn('build-live-rootfs merges the install and live-only layers', assembler)
+        self.assertNotIn('unsquashfs -no-progress -dest "$live_root"', assembler)
+        self.assertNotIn('localzet.live.patched.squashfs', assembler)
         self.assertIn('printf -- "-rm \'%s\'\\n" "$path" >> "$remove_commands"', assembler)
         self.assertIn('-options_from_file "$remove_commands"', assembler)
         self.assertIn('compare-boot-catalogs', assembler)
@@ -374,6 +373,14 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn('[[ -s "$stage/base-initrd" ]]', assembler)
         self.assertIn('[[ "$path" == /casper/*.squashfs ]]', assembler)
         self.assertNotIn('/casper/filesystem.squashfs', assembler)
+
+    def test_base_iso_rootfs_builder_merges_the_live_layer_above_install_layers(self):
+        builder = (ROOT / "scripts/build-live-rootfs.sh").read_text(encoding="utf-8")
+
+        self.assertIn('"$helper" rootfs-layers "$install_sources" "$build/base-files.txt"', builder)
+        self.assertIn('lower_dirs+=("$layer_mount")', builder)
+        self.assertIn('for ((left=0, right=${#lower_dirs[@]}-1;', builder)
+        self.assertIn("-name 'ubuntu-desktop-bootstrap_*.snap'", builder)
 
 
 if __name__ == "__main__":

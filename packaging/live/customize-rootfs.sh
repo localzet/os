@@ -125,6 +125,18 @@ mount -t sysfs sysfs "$root/sys"
 initramfs_mounts+=(sys)
 mount -t tmpfs -o mode=755 tmpfs "$root/run"
 initramfs_mounts+=(run)
+initramfs_modules="$root/etc/initramfs-tools/modules"
+mkdir -p "$(dirname "$initramfs_modules")"
+if [[ -L "$initramfs_modules" || ( -e "$initramfs_modules" && ! -f "$initramfs_modules" ) ]]; then
+    echo "Refusing an unsafe initramfs modules file" >&2
+    exit 2
+fi
+if [[ ! -e "$initramfs_modules" ]]; then
+    install -m 0644 /dev/null "$initramfs_modules"
+fi
+if ! grep -Fxq vmd "$initramfs_modules"; then
+    printf 'vmd\n' >> "$initramfs_modules"
+fi
 chroot "$root" update-initramfs -u -k all
 cleanup_initramfs_mounts
 trap - EXIT

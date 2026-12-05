@@ -97,6 +97,16 @@ def live_layer_path(source: dict, available_paths: Iterable[str]) -> str:
     raise IsoSourceError(f"Casper root layer missing from ISO: expected {candidate} or {path}")
 
 
+def rootfs_layer_paths(source: dict, available_paths: Iterable[str], locale: str = "ru") -> list[str]:
+    """Return install layers followed by the live-session overlay layer."""
+    available = tuple(available_paths)
+    layers = layer_paths(source, available, locale)
+    live_layer = live_layer_path(source, available)
+    if live_layer not in layers:
+        layers.append(live_layer)
+    return layers
+
+
 def enable_desktop_bootstrap_autoinstall(module_path: str | Path) -> None:
     """Teach the live cloud-init guard the renamed Ubuntu Desktop installer snap."""
     path = Path(module_path)
@@ -312,6 +322,10 @@ def _main() -> None:
     layers_parser.add_argument("metadata")
     layers_parser.add_argument("file_list")
     layers_parser.add_argument("--locale", default="ru")
+    rootfs_layers_parser = subparsers.add_parser("rootfs-layers")
+    rootfs_layers_parser.add_argument("metadata")
+    rootfs_layers_parser.add_argument("file_list")
+    rootfs_layers_parser.add_argument("--locale", default="ru")
     live_parser = subparsers.add_parser("live-layer")
     live_parser.add_argument("metadata")
     live_parser.add_argument("file_list")
@@ -340,6 +354,10 @@ def _main() -> None:
             source = load_install_source(args.metadata)
             paths = Path(args.file_list).read_text(encoding="utf-8").splitlines()
             print("\n".join(layer_paths(source, paths, args.locale)))
+        elif args.command == "rootfs-layers":
+            source = load_install_source(args.metadata)
+            paths = Path(args.file_list).read_text(encoding="utf-8").splitlines()
+            print("\n".join(rootfs_layer_paths(source, paths, args.locale)))
         elif args.command == "live-layer":
             source = load_install_source(args.metadata)
             paths = Path(args.file_list).read_text(encoding="utf-8").splitlines()

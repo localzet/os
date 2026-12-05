@@ -139,6 +139,33 @@ class UbuntuIsoLayerTests(unittest.TestCase):
                 {"ubuntu.squashfs", "ubuntu.base.2026.squashfs"},
             )
 
+    def test_rootfs_layer_paths_include_live_layer_as_the_final_overlay(self):
+        source = {"path": "minimal.standard.squashfs"}
+        available = {
+            "casper/minimal.squashfs",
+            "casper/minimal.standard.squashfs",
+            "casper/minimal.standard.ru.squashfs",
+            "casper/minimal.standard.live.squashfs",
+        }
+
+        self.assertEqual(
+            layers.rootfs_layer_paths(source, available),
+            [
+                "minimal.squashfs",
+                "minimal.standard.squashfs",
+                "minimal.standard.ru.squashfs",
+                "minimal.standard.live.squashfs",
+            ],
+        )
+
+    def test_rootfs_layer_paths_do_not_duplicate_live_layer_when_source_is_live_root(self):
+        source = {"path": "minimal.squashfs"}
+
+        self.assertEqual(
+            layers.rootfs_layer_paths(source, {"minimal.squashfs"}),
+            ["minimal.squashfs"],
+        )
+
     def test_live_layer_path_is_derived_and_must_exist(self):
         source = {"path": "ubuntu.base.2026.squashfs"}
         expected = "ubuntu.base.2026.live.squashfs"
