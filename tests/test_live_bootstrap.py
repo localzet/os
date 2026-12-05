@@ -20,20 +20,28 @@ class LiveBootstrapTests(unittest.TestCase):
         (self.seed / "assertions/ubuntu-desktop-bootstrap_433.assert").write_text(
             "signed assertion", encoding="utf-8"
         )
+        (self.seed / "snaps/core22_1.snap").write_bytes(b"core")
+        (self.seed / "assertions/core22_1.assert").write_text("signed core", encoding="utf-8")
         self.snap = self.root / "snap"
         self.log = self.root / "snap.log"
-        self.marker = self.root / "installed"
+        self.marker = self.root / "installed-bootstrap"
+        self.core_marker = self.root / "installed-core"
         self.snap.write_text(
             "#!/bin/bash\n"
             "set -eu\n"
             "printf '%s\\n' \"$*\" >> \"$SNAP_LOG\"\n"
-            "if [[ $1 == list ]]; then [[ -e $SNAP_MARKER ]]; exit; fi\n"
-            "if [[ $1 == install ]]; then touch \"$SNAP_MARKER\"; fi\n",
+            "if [[ $1 == list ]]; then\n"
+            "  case $2 in ubuntu-desktop-bootstrap) [[ -e $SNAP_MARKER ]];; core22) [[ -e $CORE_MARKER ]];; esac\n"
+            "  exit\n"
+            "fi\n"
+            "if [[ $1 == install ]]; then\n"
+            "  case $2 in --classic) touch \"$SNAP_MARKER\";; *) touch \"$CORE_MARKER\";; esac\n"
+            "fi\n",
             encoding="utf-8",
         )
         self.snap.chmod(0o755)
         self.env = os.environ.copy()
-        self.env.update(SNAP_LOG=str(self.log), SNAP_MARKER=str(self.marker))
+        self.env.update(SNAP_LOG=str(self.log), SNAP_MARKER=str(self.marker), CORE_MARKER=str(self.core_marker))
 
     def tearDown(self):
         self.temporary.cleanup()
@@ -50,6 +58,10 @@ class LiveBootstrapTests(unittest.TestCase):
         self.assertEqual(self.log.read_text(encoding="utf-8").splitlines(), [
             "wait system seed.loaded",
             "list ubuntu-desktop-bootstrap",
+            "list core22",
+            f"ack {self.seed}/assertions/core22_1.assert",
+            f"install {self.seed}/snaps/core22_1.snap",
+            "list core22",
             f"ack {self.seed}/assertions/ubuntu-desktop-bootstrap_433.assert",
             f"install --classic {self.seed}/snaps/ubuntu-desktop-bootstrap_433.snap",
             "list ubuntu-desktop-bootstrap",
@@ -80,6 +92,7 @@ class LiveBootstrapTests(unittest.TestCase):
         helper = SCRIPT.read_text(encoding="utf-8")
         self.assertIn('seed_dir="${1:-/var/lib/snapd/seed}"', helper)
         self.assertIn('"$snap_cmd" ack "$assertion_file"', helper)
+        self.assertIn('"$snap_cmd" install "$core_file"', helper)
         self.assertIn('"$snap_cmd" install --classic "$snap_file"', helper)
         self.assertNotIn("snap install ubuntu-desktop-bootstrap", helper)
 

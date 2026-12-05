@@ -92,6 +92,14 @@ if [[ -n "$base_iso" ]]; then
         umount "${layer_mounts[$index]}"
     done
     layer_mounts=()
+    snap download --stable --target-directory="$build" core22
+    core_snaps=("$build"/core22_*.snap)
+    core_assertions=("$build"/core22_*.assert)
+    [[ ${#core_snaps[@]} == 1 && ${#core_assertions[@]} == 1 ]] || {
+        echo "Snap Store download did not produce one asserted core22 revision" >&2; exit 2;
+    }
+    python3 "$repo/scripts/snap_seed.py" "$root" "${core_snaps[0]}" \
+        "${core_assertions[0]}" --name core22 --channel stable
     snap download --stable --target-directory="$build" ubuntu-desktop-bootstrap
     bootstrap_snaps=("$build"/ubuntu-desktop-bootstrap_*.snap)
     bootstrap_assertions=("$build"/ubuntu-desktop-bootstrap_*.assert)
@@ -99,7 +107,7 @@ if [[ -n "$base_iso" ]]; then
         echo "Snap Store download did not produce one asserted Desktop Bootstrap revision" >&2; exit 2;
     }
     python3 "$repo/scripts/snap_seed.py" "$root" "${bootstrap_snaps[0]}" \
-        "${bootstrap_assertions[0]}" --name ubuntu-desktop-bootstrap --channel stable
+        "${bootstrap_assertions[0]}" --name ubuntu-desktop-bootstrap --channel stable --classic
     if ! find "$root/var/lib/snapd/seed/snaps" -type f -name 'ubuntu-desktop-bootstrap_*.snap' -print -quit 2>/dev/null | grep -q .; then
         echo "Desktop Bootstrap payload was not added to the first-boot snap seed" >&2
         exit 2

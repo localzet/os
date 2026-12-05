@@ -400,6 +400,10 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn('lower_dirs+=("$layer_mount")', builder)
         self.assertIn('for ((left=0, right=${#lower_dirs[@]}-1;', builder)
         self.assertIn("snap download --stable --target-directory=\"$build\" ubuntu-desktop-bootstrap", builder)
+        self.assertIn("snap download --stable --target-directory=\"$build\" core22", builder)
+        self.assertIn("--name core22 --channel stable", builder)
+        self.assertIn("--name ubuntu-desktop-bootstrap --channel stable --classic", builder)
+        self.assertIn('core_snaps=("$build"/core22_*.snap)', builder)
         self.assertIn("-name 'ubuntu-desktop-bootstrap_*.snap'", builder)
         self.assertIn("/var/lib/snapd/seed/snaps", builder)
 

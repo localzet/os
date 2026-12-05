@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Add an asserted classic snap to a root filesystem's first-boot seed."""
+"""Add an asserted snap to a root filesystem's first-boot seed."""
 
 from __future__ import annotations
 
@@ -28,8 +28,8 @@ def _directory(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
 
-def add_classic_snap(root: str | Path, snap_file: str | Path, assertion_file: str | Path,
-                     name: str, channel: str = "stable") -> None:
+def add_snap(root: str | Path, snap_file: str | Path, assertion_file: str | Path,
+             name: str, channel: str = "stable", classic: bool = False) -> None:
     if not re.fullmatch(r"[a-z0-9][a-z0-9+-]*", name):
         raise SeedError(f"Invalid snap name: {name!r}")
     if not re.fullmatch(r"(?:[a-z0-9-]+/)?(stable|candidate|beta|edge)", channel):
@@ -74,7 +74,9 @@ def add_classic_snap(root: str | Path, snap_file: str | Path, assertion_file: st
     if snap_target.exists() or snap_target.is_symlink() or assertion_target.exists() or assertion_target.is_symlink():
         raise SeedError("Snap seed payload or assertion already exists")
 
-    entry = {"name": name, "channel": channel, "classic": True, "file": snap_source.name}
+    entry = {"name": name, "channel": channel, "file": snap_source.name}
+    if classic:
+        entry["classic"] = True
     document["snaps"].append(entry)
     with tempfile.TemporaryDirectory(prefix="localzet-snap-seed-", dir=seed_dir) as temporary:
         staged = Path(temporary)
@@ -101,9 +103,10 @@ def main() -> None:
     parser.add_argument("assertion")
     parser.add_argument("--name", required=True)
     parser.add_argument("--channel", default="stable")
+    parser.add_argument("--classic", action="store_true")
     args = parser.parse_args()
     try:
-        add_classic_snap(args.rootfs, args.snap, args.assertion, args.name, args.channel)
+        add_snap(args.rootfs, args.snap, args.assertion, args.name, args.channel, args.classic)
     except (OSError, SeedError) as exc:
         parser.error(str(exc))
 

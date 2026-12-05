@@ -25,8 +25,8 @@ class SnapSeedTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def test_adds_classic_snap_payload_assertion_and_manifest_entry(self):
-        snap_seed.add_classic_snap(
-            self.root, self.snap, self.assertion, "ubuntu-desktop-bootstrap", "latest/stable"
+        snap_seed.add_snap(
+            self.root, self.snap, self.assertion, "ubuntu-desktop-bootstrap", "latest/stable", classic=True
         )
 
         seed = self.root / "var/lib/snapd/seed"
@@ -41,6 +41,15 @@ class SnapSeedTests(unittest.TestCase):
         self.assertEqual((seed / "assertions" / self.assertion.name).read_text(encoding="utf-8"),
                          self.assertion.read_text(encoding="utf-8"))
 
+    def test_base_snap_is_not_marked_classic(self):
+        core = Path(self.temporary.name) / "core22_1.snap"
+        assertion = Path(self.temporary.name) / "core22_1.assert"
+        core.write_bytes(b"core payload")
+        assertion.write_text("core assertion\n", encoding="utf-8")
+        snap_seed.add_snap(self.root, core, assertion, "core22")
+        entries = yaml.safe_load((self.root / "var/lib/snapd/seed/seed.yaml").read_text())["snaps"]
+        self.assertEqual(entries, [{"name": "core22", "channel": "stable", "file": core.name}])
+
     def test_preserves_existing_seed_entries(self):
         manifest = self.root / "var/lib/snapd/seed/seed.yaml"
         manifest.parent.mkdir(parents=True)
@@ -49,7 +58,7 @@ class SnapSeedTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        snap_seed.add_classic_snap(self.root, self.snap, self.assertion, "ubuntu-desktop-bootstrap")
+        snap_seed.add_snap(self.root, self.snap, self.assertion, "ubuntu-desktop-bootstrap", classic=True)
 
         entries = yaml.safe_load(manifest.read_text(encoding="utf-8"))["snaps"]
         self.assertEqual([entry["name"] for entry in entries], ["core24", "ubuntu-desktop-bootstrap"])
@@ -60,7 +69,7 @@ class SnapSeedTests(unittest.TestCase):
         manifest.write_text("snaps:\n- name: ubuntu-desktop-bootstrap\n", encoding="utf-8")
 
         with self.assertRaisesRegex(snap_seed.SeedError, "already present"):
-            snap_seed.add_classic_snap(
+            snap_seed.add_snap(
                 self.root, self.snap, self.assertion, "ubuntu-desktop-bootstrap"
             )
         self.assertEqual(manifest.read_text(encoding="utf-8"), "snaps:\n- name: ubuntu-desktop-bootstrap\n")
@@ -70,7 +79,7 @@ class SnapSeedTests(unittest.TestCase):
         other_assertion.write_text("different revision\n", encoding="utf-8")
 
         with self.assertRaisesRegex(snap_seed.SeedError, "matching name and revision"):
-            snap_seed.add_classic_snap(self.root, self.snap, other_assertion, "ubuntu-desktop-bootstrap")
+            snap_seed.add_snap(self.root, self.snap, other_assertion, "ubuntu-desktop-bootstrap")
         self.assertFalse((self.root / "var/lib/snapd/seed/seed.yaml").exists())
 
     def test_rejects_symlinked_seed_manifest(self):
@@ -81,7 +90,7 @@ class SnapSeedTests(unittest.TestCase):
         (seed / "seed.yaml").symlink_to(target)
 
         with self.assertRaisesRegex(snap_seed.SeedError, "Unsafe snap seed manifest"):
-            snap_seed.add_classic_snap(self.root, self.snap, self.assertion, "ubuntu-desktop-bootstrap")
+            snap_seed.add_snap(self.root, self.snap, self.assertion, "ubuntu-desktop-bootstrap")
 
 
 if __name__ == "__main__":
