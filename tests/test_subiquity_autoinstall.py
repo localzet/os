@@ -157,6 +157,7 @@ class SubiquityAutoinstallTests(unittest.TestCase):
             run.assert_called()
             self.assertIn((str(scratch / "autoinstall.yaml"), "/autoinstall.yaml"),
                           list(zip(command, command[1:])))
+            self.assertIn("partition_cyl_align=all", command)
             embedded = yaml.safe_load((scratch / "autoinstall.yaml").read_text())
             self.assertEqual(embedded["version"], 1)
             self.assertNotIn("autoinstall", embedded)

@@ -105,7 +105,8 @@ def prepare_autoinstall_iso(source_iso: Path, output_iso: Path, scratch: Path) -
     md5.write_text("\n".join(checksums) + "\n", encoding="utf-8")
     subprocess.run(
         ["xorriso", "-indev", str(source_iso), "-outdev", str(output_iso),
-         "-boot_image", "any", "replay", "-overwrite", "on",
+         "-boot_image", "any", "replay", "-boot_image", "any",
+         "partition_cyl_align=all", "-overwrite", "on",
          "-map", str(grub), "/boot/grub/grub.cfg",
          "-map", str(md5), "/md5sum.txt",
          "-map", str(autoinstall), "/autoinstall.yaml",
