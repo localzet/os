@@ -11,8 +11,8 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from subiquity_autoinstall import (  # noqa: E402
-    KEEP_SERIAL, TARGET_SERIAL, build_cidata_seed_iso, build_user_data, contains_nocloud_seed,
-    patch_grub_for_autoinstall,
+    KEEP_SERIAL, TARGET_SERIAL, build_autoinstall_config, patch_grub_for_autoinstall,
+    prepare_autoinstall_iso,
 )
 spec = importlib.util.spec_from_file_location(
     "qemu_subiquity_install_smoke",
@@ -99,15 +99,8 @@ class SubiquityAutoinstallTests(unittest.TestCase):
         after = b"later unrelated output\n"
         self.assertEqual(qemu_smoke.extract_autoinstall_diagnostics(before + block + after), block)
 
-    def test_existing_nocloud_seed_detection_requires_the_exact_directory(self):
-        self.assertTrue(contains_nocloud_seed("0 0 42 /nocloud/user-data\n"))
-        self.assertFalse(contains_nocloud_seed("0 0 42 /casper/nocloud/user-data\n"))
-        self.assertFalse(contains_nocloud_seed("0 0 42 /nocloud-backup/user-data\n"))
-        self.assertFalse(contains_nocloud_seed(""))
-
     def test_autoinstall_is_pinned_to_localzet_and_target_serial(self):
-        document = yaml.safe_load(build_user_data(HASH))
-        config = document["autoinstall"]
+        config = build_autoinstall_config(HASH)["autoinstall"]
         self.assertEqual(config["version"], 1)
         self.assertEqual(config["source"], {"id": "localzet-desktop"})
         self.assertEqual(config["storage"]["layout"]["match"]["serial"], TARGET_SERIAL)
@@ -120,9 +113,9 @@ class SubiquityAutoinstallTests(unittest.TestCase):
 
     def test_password_hash_must_be_sha512_crypt_not_plaintext(self):
         with self.assertRaises(ValueError):
-            build_user_data("not-a-hash")
+            build_autoinstall_config("not-a-hash")
 
-    def test_grub_forces_nocloud_autoinstall_without_path_based_seed(self):
+    def test_grub_enables_autoinstall_with_serial_console(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "source.cfg"
             target = Path(directory) / "target.cfg"
@@ -130,42 +123,43 @@ class SubiquityAutoinstallTests(unittest.TestCase):
             patch_grub_for_autoinstall(source, target)
             result = target.read_text()
         self.assertIn("console=tty0 console=ttyS0,115200n8", result)
-        self.assertIn("ds=nocloud", result)
         self.assertIn("autoinstall", result)
-        self.assertNotIn("ds=nocloud;s=", result)
 
-    def test_cidata_seed_iso_uses_cloud_init_discovery_label(self):
+    def test_test_iso_embeds_supported_root_autoinstall_file(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            seed_dir = root / "seed"
-            seed_dir.mkdir()
-            seed_iso = root / "seed.iso"
-            with patch("subiquity_autoinstall.subprocess.run") as run:
-                build_cidata_seed_iso(seed_dir, seed_iso)
-        command = run.call_args.args[0]
-        self.assertEqual(command[:6], [
-            "xorriso", "-as", "mkisofs", "-output", str(seed_iso), "-volid",
-        ])
-        self.assertIn("CIDATA", command)
-        self.assertIn(str(seed_dir), command)
-
-    def test_seed_device_is_attached_read_only_only_during_install(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            args = type("Args", (), {
-                "accel": "kvm", "firmware": "bios", "logs": root,
-            })()
-            common = (args, root / "install.iso", root / "target.raw",
-                      root / "keep.raw", root, "subiquity-install")
-            install = qemu_smoke.vm_command(*common, root / "seed.iso")
-            boot = qemu_smoke.vm_command(
-                args, root / "installed.iso", root / "target.raw", None,
-                root, "installed-boot",
+            source = root / "source.iso"
+            output = root / "test.iso"
+            scratch = root / "scratch"
+            scratch.mkdir()
+            (scratch / "source-grub.cfg").write_text(
+                "linux /casper/vmlinuz boot=casper quiet\n", encoding="utf-8",
             )
-        seed_drive = f"if=none,id=seed,file={root / 'seed.iso'},format=raw,readonly=on"
-        self.assertIn(seed_drive, install)
-        self.assertIn("virtio-blk-pci,drive=seed", install)
-        self.assertFalse(any("id=seed" in value for value in boot))
+            (scratch / "md5sum.txt").write_text(
+                "abc  ./boot/grub/grub.cfg\n", encoding="utf-8",
+            )
+
+            calls = []
+
+            def command(*args, **kwargs):
+                argv = args[0]
+                calls.append(argv)
+                if "-find" in argv:
+                    return SimpleNamespace(stdout="/boot/grub/grub.cfg\n")
+                if argv[0] == "openssl":
+                    return SimpleNamespace(stdout=HASH + "\n")
+                return None
+
+            with patch("subiquity_autoinstall.subprocess.run", side_effect=command) as run, \
+                    patch("subiquity_autoinstall.secrets.token_urlsafe", return_value="test-secret"):
+                prepare_autoinstall_iso(source, output, scratch)
+            command = calls[-1]
+            run.assert_called()
+            self.assertIn((str(scratch / "autoinstall.yaml"), "/autoinstall.yaml"),
+                          list(zip(command, command[1:])))
+            embedded = yaml.safe_load((scratch / "autoinstall.yaml").read_text())
+            self.assertEqual(embedded["version"], 1)
+            self.assertNotIn("autoinstall", embedded)
 
     def test_grub_patch_rejects_double_injection_and_missing_live_entry(self):
         with tempfile.TemporaryDirectory() as directory:
