@@ -11,7 +11,9 @@ import subprocess
 import tempfile
 import time
 
-from qemu_accel import choose_acceleration
+from qemu_accel import (
+    choose_acceleration, ensure_kvm_access_for_user, validate_kvm_acl_user,
+)
 from qemu_serial import has_serial_marker
 from subiquity_autoinstall import KEEP_SERIAL, TARGET_SERIAL, prepare_autoinstall_iso
 
@@ -47,6 +49,12 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def select_acceleration(requested: str, kvm_acl_user: str | None) -> str:
+    if kvm_acl_user is not None and requested != "tcg":
+        ensure_kvm_access_for_user(kvm_acl_user)
+    return choose_acceleration(requested)
+
+
 def vm_command(args, iso: Path, target: Path, keep: Path | None,
                scratch: Path, label: str, seed: Path | None = None) -> list[str]:
     cmd = ["qemu-system-x86_64", "-machine", "q35", "-accel", args.accel,
@@ -78,6 +86,8 @@ def run_guest(args, cmd: list[str], serial_path: Path, marker: bytes | None,
               timeout_label: str = "required guest marker") -> None:
     failure = None
     with (args.logs / f"{label}.qemu.log").open("wb") as errors:
+        if args.accel == "kvm" and args.kvm_acl_user:
+            ensure_kvm_access_for_user(args.kvm_acl_user)
         proc = subprocess.Popen(cmd, stdout=errors, stderr=errors)
         started = time.monotonic()
         deadline = started + timeout
@@ -150,7 +160,16 @@ def main() -> int:
     parser.add_argument("--logs", type=Path, required=True)
     parser.add_argument("--install-timeout", type=int, default=1800)
     parser.add_argument("--boot-timeout", type=int, default=480)
+    parser.add_argument(
+        "--kvm-acl-user",
+        help="reapply /dev/kvm access for this user before every KVM boot (CI only)",
+    )
     args = parser.parse_args()
+    if args.kvm_acl_user is not None:
+        try:
+            args.kvm_acl_user = validate_kvm_acl_user(args.kvm_acl_user)
+        except ValueError as error:
+            parser.error(str(error))
     args.iso = args.iso.resolve(strict=True)
     if not args.iso.is_file():
         parser.error("ISO must be a regular file")
@@ -163,7 +182,7 @@ def main() -> int:
         parser.error("BIOS does not accept OVMF images")
     args.logs = args.logs.resolve()
     args.logs.mkdir(parents=True, exist_ok=False)
-    args.accel = choose_acceleration(args.accel)
+    args.accel = select_acceleration(args.accel, args.kvm_acl_user)
     with tempfile.TemporaryDirectory(prefix="localzet-subiquity-") as temp:
         scratch = Path(temp)
         autoinstall_iso = scratch / "localzet-autoinstall-test.iso"

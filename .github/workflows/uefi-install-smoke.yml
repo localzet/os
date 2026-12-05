@@ -107,6 +107,7 @@ jobs:
           python3 scripts/qemu-subiquity-install-smoke.py dist/localzet-subiquity-test.iso \
             --firmware uefi \
             --accel "$LOCALZET_QEMU_ACCEL" \
+            --kvm-acl-user "$(id -un)" \
             --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd \
             --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd \
             --logs dist/subiquity-logs-uefi
@@ -116,6 +117,7 @@ jobs:
           python3 scripts/qemu-subiquity-install-smoke.py dist/localzet-subiquity-test.iso \
             --firmware bios \
             --accel "$LOCALZET_QEMU_ACCEL" \
+            --kvm-acl-user "$(id -un)" \
             --logs dist/subiquity-logs-bios
       - name: Require both firmware install results
         if: always()

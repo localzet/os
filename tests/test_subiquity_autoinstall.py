@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import yaml
@@ -26,6 +27,41 @@ HASH = "$6$testsalt$" + "a" * 86
 
 
 class SubiquityAutoinstallTests(unittest.TestCase):
+    def test_acceleration_reapplies_the_narrow_kvm_acl_before_selection(self):
+        with patch.object(qemu_smoke, "ensure_kvm_access_for_user") as grant, \
+                patch.object(qemu_smoke, "choose_acceleration", return_value="kvm") as choose:
+            self.assertEqual(qemu_smoke.select_acceleration("kvm", "runner"), "kvm")
+
+        grant.assert_called_once_with("runner")
+        choose.assert_called_once_with("kvm")
+
+    def test_explicit_tcg_does_not_request_a_kvm_acl(self):
+        with patch.object(qemu_smoke, "ensure_kvm_access_for_user") as grant, \
+                patch.object(qemu_smoke, "choose_acceleration", return_value="tcg") as choose:
+            self.assertEqual(qemu_smoke.select_acceleration("tcg", "runner"), "tcg")
+
+        grant.assert_not_called()
+        choose.assert_called_once_with("tcg")
+
+    def test_each_qemu_boot_refreshes_kvm_access(self):
+        class ExitedGuest:
+            returncode = 0
+
+            @staticmethod
+            def poll():
+                return 0
+
+        with tempfile.TemporaryDirectory() as directory:
+            logs = Path(directory)
+            serial = logs / "serial.log"
+            args = SimpleNamespace(logs=logs, accel="kvm", kvm_acl_user="runner")
+            with patch.object(qemu_smoke, "ensure_kvm_access_for_user") as grant, \
+                    patch.object(qemu_smoke.subprocess, "Popen", return_value=ExitedGuest()):
+                with self.assertRaisesRegex(RuntimeError, "exited before the required marker"):
+                    qemu_smoke.run_guest(args, ["qemu"], serial, b"READY", "boot", 1)
+
+        grant.assert_called_once_with("runner")
+
     def test_autoinstall_smoke_fails_fast_if_cloud_init_never_enters_early_commands(self):
         self.assertEqual(
             qemu_smoke.install_timeout_stage(300, False, False, 300, 1800),
