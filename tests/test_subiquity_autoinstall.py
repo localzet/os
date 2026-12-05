@@ -40,6 +40,8 @@ class SubiquityAutoinstallTests(unittest.TestCase):
         self.assertEqual(config["storage"]["layout"]["match"]["serial"], TARGET_SERIAL)
         self.assertEqual(config["identity"]["username"], "localzet-test")
         self.assertEqual(config["shutdown"], "poweroff")
+        self.assertIn("LOCALZET_AUTOINSTALL_EARLY_COMMANDS_STARTED",
+                      " ".join(config["early-commands"]))
         self.assertTrue(any("localzet-installed-test.service" in command
                             for command in config["late-commands"]))
 

@@ -34,6 +34,9 @@ def build_user_data(password_hash: str) -> str:
                     "match": {"serial": TARGET_SERIAL},
                 }
             },
+            "early-commands": [
+                "echo LOCALZET_AUTOINSTALL_EARLY_COMMANDS_STARTED > /dev/ttyS0",
+            ],
             "late-commands": [
                 "curtin in-target --target=/target -- systemctl enable localzet-installed-test.service",
                 "echo LOCALZET_AUTOINSTALL_LATE_COMMANDS_DONE > /dev/ttyS0",

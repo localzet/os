@@ -177,4 +177,11 @@ if [[ "${LOCALZET_AUTOINSTALL_TEST:-0}" == 1 ]]; then
         "$root/usr/lib/localzet/vm-installed-ready.sh"
     install -D -m 0644 "$LOCALZET_REPO/packaging/installer/localzet-installed-test.service" \
         "$root/usr/lib/systemd/system/localzet-installed-test.service"
+    install -D -m 0755 "$LOCALZET_REPO/packaging/installer/autoinstall-diagnostics.sh" \
+        "$root/usr/lib/localzet/autoinstall-diagnostics.sh"
+    install -D -m 0644 "$LOCALZET_REPO/packaging/installer/localzet-autoinstall-diagnostics.service" \
+        "$root/usr/lib/systemd/system/localzet-autoinstall-diagnostics.service"
+    install -D -m 0644 "$LOCALZET_REPO/packaging/installer/localzet-autoinstall-diagnostics.timer" \
+        "$root/usr/lib/systemd/system/localzet-autoinstall-diagnostics.timer"
+    systemctl --root="$root" enable localzet-autoinstall-diagnostics.timer
 fi

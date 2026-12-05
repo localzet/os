@@ -1,0 +1,11 @@
+[Unit]
+Description=Capture Localzet disposable installer diagnostics
+ConditionVirtualization=vm
+
+[Timer]
+OnBootSec=90s
+AccuracySec=1s
+Unit=localzet-autoinstall-diagnostics.service
+
+[Install]
+WantedBy=timers.target

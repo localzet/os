@@ -1,0 +1,9 @@
+[Unit]
+Description=Localzet disposable installer diagnostics
+ConditionVirtualization=vm
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /usr/lib/localzet/autoinstall-diagnostics.sh
+StandardOutput=null
+StandardError=null

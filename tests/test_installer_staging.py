@@ -55,6 +55,8 @@ class InstallerStagingTests(unittest.TestCase):
         customizer = (ROOT / "packaging/live/customize-rootfs.sh").read_text()
         self.assertIn('if [[ "${LOCALZET_AUTOINSTALL_TEST:-0}" == 1 ]]', customizer)
         self.assertIn("localzet-installed-test.service", customizer)
+        self.assertIn("localzet-autoinstall-diagnostics.timer", customizer)
+        self.assertIn("/var/log/cloud-init.log", (ROOT / "packaging/installer/autoinstall-diagnostics.sh").read_text())
         self.assertNotIn("LOCALZET_AUTOINSTALL_TEST=1", (ROOT / ".github/workflows/live-iso.yml").read_text())
 
 
