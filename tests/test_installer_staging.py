@@ -72,6 +72,8 @@ class InstallerStagingTests(unittest.TestCase):
         self.assertIn("LIVE_INSTALLER_SNAPS", diagnostics)
         self.assertIn("snap.ubuntu-desktop-bootstrap.subiquity-server", diagnostics)
         self.assertIn("ubuntu_autoinstall execution markers", diagnostics)
+        self.assertIn("subiquity-server-debug.log", diagnostics)
+        self.assertIn("redacted sensitive diagnostic line", diagnostics)
         self.assertIn("cached user-data: present", diagnostics)
         self.assertNotIn("cat /var/lib/cloud/instance/user-data.txt", diagnostics)
         self.assertNotIn("LOCALZET_AUTOINSTALL_TEST=1", (ROOT / ".github/workflows/live-iso.yml").read_text())
