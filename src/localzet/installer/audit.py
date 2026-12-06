@@ -17,22 +17,28 @@ LIVE_ONLY = (
     "etc/systemd/system/localzet-boot-diagnostics.service",
     "etc/systemd/system/localzet-live-seat-guard.service",
     "usr/local/bin/localzet-boot-diagnostics",
+)
+LIVE_READINESS_UNIT = "usr/lib/systemd/system/localzet-live-ready.service"
+LIVE_READINESS_ARTIFACTS = (
     "usr/lib/localzet/localzet-live-ready.py",
-    "usr/lib/systemd/system/localzet-live-ready.service",
+    LIVE_READINESS_UNIT,
     "etc/systemd/system/graphical.target.wants/localzet-live-ready.service",
 )
 
 
 def _safe_file(root: Path, relative: str) -> Path | None:
     path = root / relative
-    if path.is_symlink():
-        return None
     try:
-        resolved = path.resolve(strict=False)
+        resolved = path.resolve(strict=True)
     except (OSError, RuntimeError):
         return None
     if not resolved.is_relative_to(root):
         return None
+    if path.is_symlink() and relative != "etc/os-release":
+        return None
+    if relative == "etc/os-release" and path.is_symlink():
+        if resolved != root / "usr/lib/os-release":
+            return None
     return path
 
 
@@ -59,6 +65,16 @@ def audit_installed_root(root: Path) -> dict[str, object]:
     for relative in LIVE_ONLY:
         if (root / relative).exists() or (root / relative).is_symlink():
             problems.append(f"Live-only artifact present: {relative}")
+
+    live_readiness_unit = _read(root, LIVE_READINESS_UNIT)
+    live_readiness_is_guarded = live_readiness_unit is not None and all(
+        re.search(rf"(?m)^ConditionKernelCommandLine={re.escape(condition)}$", live_readiness_unit)
+        for condition in ("boot=casper", "localzet.visual-test=1")
+    )
+    if not live_readiness_is_guarded:
+        for relative in LIVE_READINESS_ARTIFACTS:
+            if (root / relative).exists() or (root / relative).is_symlink():
+                problems.append(f"Unguarded Live readiness artifact present: {relative}")
 
     # The temporary Live account must not survive installation even if its
     # home and sudo rule were removed and its password was locked.

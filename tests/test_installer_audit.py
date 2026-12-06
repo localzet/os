@@ -30,6 +30,31 @@ class AuditTests(unittest.TestCase):
         self.assertTrue(self.check()["safe_to_release"])
         self.assertIs(self.check()["writes_performed"], False)
 
+    def test_canonical_ubuntu_os_release_symlink_passes(self):
+        self.write("usr/lib/os-release", "NAME=Localzet OS\n")
+        (self.root / "etc/os-release").unlink()
+        (self.root / "etc/os-release").symlink_to("../usr/lib/os-release")
+        self.assertTrue(self.check()["safe_to_release"])
+
+    def test_live_readiness_is_accepted_only_with_live_kernel_conditions(self):
+        self.write(
+            "usr/lib/systemd/system/localzet-live-ready.service",
+            "ConditionKernelCommandLine=boot=casper\n"
+            "ConditionKernelCommandLine=localzet.visual-test=1\n",
+        )
+        self.write("usr/lib/localzet/localzet-live-ready.py", "live probe\n")
+        wants = self.root / "etc/systemd/system/graphical.target.wants"
+        wants.mkdir(parents=True, exist_ok=True)
+        (wants / "localzet-live-ready.service").symlink_to(
+            "../../../../usr/lib/systemd/system/localzet-live-ready.service"
+        )
+        self.assertTrue(self.check()["safe_to_release"])
+
+    def test_os_release_symlink_cannot_escape_root(self):
+        (self.root / "etc/os-release").unlink()
+        (self.root / "etc/os-release").symlink_to("/etc/os-release")
+        self.assertTrue(any("etc/os-release" in p for p in self.check()["problems"]))
+
     def test_live_account_blocked_even_if_locked_without_home(self):
         self.write("etc/passwd",
                    "root:x:0:0:root:/root:/bin/bash\n"
