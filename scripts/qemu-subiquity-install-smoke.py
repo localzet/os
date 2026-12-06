@@ -24,6 +24,7 @@ KEEP_SIZE = 64 * 1024**2
 EARLY_COMMANDS_MARKER = b"LOCALZET_AUTOINSTALL_EARLY_COMMANDS_STARTED"
 DIAGNOSTICS_START = b"=== LOCALZET AUTOINSTALL DIAGNOSTICS ==="
 DIAGNOSTICS_END = b"=== END LOCALZET AUTOINSTALL DIAGNOSTICS ==="
+INSTALL_NIC_MAC = "52:54:00:12:34:56"
 
 
 def install_timeout_stage(elapsed: float, early_seen: bool, late_seen: bool,
@@ -59,10 +60,18 @@ def select_acceleration(requested: str, kvm_acl_user: str | None) -> str:
 
 def vm_command(args, iso: Path, target: Path, keep: Path | None,
                scratch: Path, label: str, seed: Path | None = None,
-               network: bool = False) -> list[str]:
+               network: str = "none") -> list[str]:
+    if network not in {"none", "nat", "isolated"}:
+        raise ValueError(f"Unsupported network mode: {network}")
+    nic = "none"
+    if network == "nat":
+        nic = f"user,model=virtio-net-pci,mac={INSTALL_NIC_MAC}"
+    elif network == "isolated":
+        # Keep the installed system's recorded interface present without Internet access.
+        nic = f"user,restrict=on,model=virtio-net-pci,mac={INSTALL_NIC_MAC}"
     cmd = ["qemu-system-x86_64", "-machine", "q35", "-accel", args.accel,
            "-cpu", "host" if args.accel == "kvm" else "max", "-m", "6144",
-           "-smp", "2", "-nic", "user,model=virtio-net-pci" if network else "none",
+           "-smp", "2", "-nic", nic,
            "-vga", "virtio", "-display", "none",
            "-monitor", "none", "-no-reboot", "-serial", f"file:{args.logs / (label + '.serial.log')}"]
     qmp_socket = args.logs / f"{label}.qmp.sock"
@@ -247,7 +256,7 @@ def main() -> int:
         before = sha256(keep)
         serial_path = args.logs / "subiquity-install.serial.log"
         run_guest(args, vm_command(args, autoinstall_iso, target, keep, scratch,
-                                   "subiquity-install", seed_iso, network=True),
+                                   "subiquity-install", seed_iso, network="nat"),
                   serial_path, b"LOCALZET_AUTOINSTALL_LATE_COMMANDS_DONE", "subiquity-install",
                   args.install_timeout, wait_for_shutdown=True,
                   early_marker=EARLY_COMMANDS_MARKER,
@@ -258,7 +267,8 @@ def main() -> int:
             raise RuntimeError("Subiquity modified the non-target disk")
         print("PASS: non-target disk SHA-256 unchanged", flush=True)
         boot_serial = args.logs / "installed-boot.serial.log"
-        run_guest(args, vm_command(args, args.iso, target, None, scratch, "installed-boot"),
+        run_guest(args, vm_command(args, args.iso, target, None, scratch, "installed-boot",
+                                   network="isolated"),
                   boot_serial, b"LOCALZET_INSTALLED_READY", "installed-boot", args.boot_timeout,
                   timeout_label="installed boot-ready marker")
     return 0
