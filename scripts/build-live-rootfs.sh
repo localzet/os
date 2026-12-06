@@ -32,8 +32,24 @@ done
 build="$(mktemp -d)"
 layer_mounts=()
 overlay_mount=""
+apt_sources_path=""
+apt_lists_path=""
+resolver_backup=""
+resolver_original_exists=0
+restore_root_resolver() {
+    [[ -n "$resolver_backup" ]] || return 0
+    rm -f -- "$root/etc/resolv.conf"
+    if [[ $resolver_original_exists == 1 ]]; then
+        cp -a -- "$resolver_backup" "$root/etc/resolv.conf"
+    fi
+    resolver_backup=""
+    resolver_original_exists=0
+}
 cleanup_build() {
     set +e
+    restore_root_resolver
+    [[ -z "$apt_sources_path" ]] || rm -f -- "$apt_sources_path"
+    [[ -z "$apt_lists_path" ]] || rm -rf -- "$apt_lists_path"
     if [[ -n "$overlay_mount" ]] && mountpoint -q "$overlay_mount"; then
         umount "$overlay_mount"
     fi
@@ -95,7 +111,9 @@ if [[ -n "$base_iso" ]]; then
     # The source ISO layers do not guarantee Subiquity's LVM probe command.
     apt_sources=/tmp/localzet-live-packages.sources
     apt_lists=/tmp/localzet-live-apt-lists
-    cat > "$root$apt_sources" <<'EOF'
+    apt_sources_path="$root$apt_sources"
+    apt_lists_path="$root$apt_lists"
+    cat > "$apt_sources_path" <<'EOF'
 Types: deb
 URIs: http://archive.ubuntu.com/ubuntu
 Suites: resolute resolute-updates resolute-backports
@@ -108,12 +126,23 @@ Suites: resolute-security
 Components: main restricted universe multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 EOF
-    mkdir -p "$root$apt_lists/partial"
+    mkdir -p "$apt_lists_path/partial"
     apt_options=(-o "Dir::Etc::sourcelist=$apt_sources" -o Dir::Etc::sourceparts=-
                  -o "Dir::State::lists=$apt_lists")
+    resolver_backup="$build/resolv.conf.original"
+    if [[ -e "$root/etc/resolv.conf" || -L "$root/etc/resolv.conf" ]]; then
+        cp -a -- "$root/etc/resolv.conf" "$resolver_backup"
+        resolver_original_exists=1
+    fi
+    cp -L /etc/resolv.conf "$build/resolv.conf.host"
+    rm -f -- "$root/etc/resolv.conf"
+    install -m 0644 "$build/resolv.conf.host" "$root/etc/resolv.conf"
     chroot "$root" apt-get "${apt_options[@]}" update
     chroot "$root" apt-get "${apt_options[@]}" install --yes --no-install-recommends --no-upgrade lvm2
-    rm -rf -- "$root$apt_sources" "$root$apt_lists"
+    restore_root_resolver
+    rm -rf -- "$apt_sources_path" "$apt_lists_path"
+    apt_sources_path=""
+    apt_lists_path=""
     [[ -x "$root/usr/sbin/pvscan" || -x "$root/sbin/pvscan" ]] || {
         echo "Live installer is missing the LVM pvscan probe" >&2; exit 2;
     }

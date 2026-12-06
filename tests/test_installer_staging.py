@@ -59,6 +59,8 @@ class InstallerStagingTests(unittest.TestCase):
         self.assertIn('URIs: http://security.ubuntu.com/ubuntu', builder)
         self.assertIn('apt-get "${apt_options[@]}" install --yes --no-install-recommends --no-upgrade lvm2', builder)
         self.assertIn('Live installer is missing the LVM pvscan probe', builder)
+        self.assertIn('cp -L /etc/resolv.conf "$build/resolv.conf.host"', builder)
+        self.assertIn('restore_root_resolver', builder)
 
     def test_live_and_installed_initramfs_require_the_intel_vmd_module(self):
         customizer = (ROOT / "packaging/live/customize-rootfs.sh").read_text()
