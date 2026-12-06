@@ -46,6 +46,8 @@ class InstallerStagingTests(unittest.TestCase):
         self.assertIn("--target=i386-pc --recheck", installer)
         self.assertIn("--target=x86_64-efi", installer)
         self.assertIn("mounts+=(/boot/efi)", ready)
+        installed_service = (ROOT / "packaging/installer/localzet-installed-test.service").read_text()
+        self.assertIn("After=cloud-config.service display-manager.service", installed_service)
         self.assertIn("LOCALZET_INSTALLED_CHECKS_STARTED", ready)
         self.assertIn("LOCALZET_INSTALLED_FAILED", ready)
 

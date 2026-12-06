@@ -1,6 +1,6 @@
 [Unit]
 Description=Verify installed Localzet test system
-After=display-manager.service
+After=cloud-config.service display-manager.service
 ConditionKernelCommandLine=!boot=casper
 ConditionPathExists=/dev/ttyS0
 [Service]
