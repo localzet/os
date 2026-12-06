@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -63,6 +65,9 @@ def vm_command(args, iso: Path, target: Path, keep: Path | None,
            "-smp", "2", "-nic", "user,model=virtio-net-pci" if network else "none",
            "-vga", "virtio", "-display", "none",
            "-monitor", "none", "-no-reboot", "-serial", f"file:{args.logs / (label + '.serial.log')}"]
+    qmp_socket = args.logs / f"{label}.qmp.sock"
+    qmp_socket.unlink(missing_ok=True)
+    cmd += ["-qmp", f"unix:{qmp_socket},server=on,wait=off"]
     if args.firmware == "uefi":
         vars_path = scratch / f"{label}.vars.fd"
         shutil.copyfile(args.ovmf_vars, vars_path)
@@ -71,15 +76,51 @@ def vm_command(args, iso: Path, target: Path, keep: Path | None,
     if seed is not None:
         cmd += ["-drive", f"if=none,id=seed,file={seed},format=raw,readonly=on",
                 "-device", "virtio-blk-pci,drive=seed"]
+    target_device = f"virtio-blk-pci,drive=target,serial={TARGET_SERIAL}"
+    if keep is None:
+        target_device += ",bootindex=1"
     cmd += ["-drive", f"if=none,id=target,file={target},format=raw",
-            "-device", f"virtio-blk-pci,drive=target,serial={TARGET_SERIAL}"]
+            "-device", target_device]
     if keep is not None:
         cmd += ["-drive", f"if=none,id=keep,file={keep},format=raw",
                 "-device", f"virtio-blk-pci,drive=keep,serial={KEEP_SERIAL}",
                 "-cdrom", str(iso), "-boot", "order=d"]
-    else:
-        cmd += ["-boot", "order=c"]
     return cmd
+
+
+def capture_framebuffer(destination: Path, qmp_path: Path) -> None:
+    deadline = time.monotonic() + 5
+    while not qmp_path.exists() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    if not qmp_path.exists():
+        raise TimeoutError("QMP socket did not appear")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(3)
+        client.connect(str(qmp_path))
+        stream = client.makefile("rwb", buffering=0)
+        greeting = stream.readline()
+        if b"QMP" not in greeting:
+            raise RuntimeError(f"unexpected QMP greeting: {greeting!r}")
+        stream.write(b'{"execute":"qmp_capabilities"}\r\n')
+        while True:
+            response = stream.readline()
+            if b'"return"' in response:
+                break
+            if b'"error"' in response:
+                raise RuntimeError(f"QMP capabilities failed: {response!r}")
+        command = json.dumps({
+            "execute": "screendump",
+            "arguments": {"filename": str(destination)},
+        }).encode() + b"\r\n"
+        stream.write(command)
+        while True:
+            response = stream.readline()
+            if b'"return"' in response:
+                break
+            if b'"error"' in response:
+                raise RuntimeError(f"QMP screendump failed: {response!r}")
+    if not destination.is_file() or destination.stat().st_size < 4096:
+        raise RuntimeError("QMP framebuffer capture is missing or unexpectedly small")
 
 
 def run_guest(args, cmd: list[str], serial_path: Path, marker: bytes | None,
@@ -139,6 +180,12 @@ def run_guest(args, cmd: list[str], serial_path: Path, marker: bytes | None,
         except Exception as error:
             failure = error
         finally:
+            if failure is not None and proc.poll() is None:
+                try:
+                    capture_framebuffer(args.logs / f"{label}.failure.ppm",
+                                        args.logs / f"{label}.qmp.sock")
+                except (OSError, RuntimeError, TimeoutError) as error:
+                    (args.logs / f"{label}.framebuffer-error.txt").write_text(str(error))
             if proc.poll() is None:
                 proc.terminate()
                 try:

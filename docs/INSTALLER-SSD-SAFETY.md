@@ -53,10 +53,14 @@ before/after SHA-256. The installation pass gets isolated QEMU user-mode NAT
 for the same archive access Subiquity uses during a normal online install; the
 installed-system boot is repeated with networking disabled. The workflow tests
 UEFI and BIOS, then boots the installed target with the ISO and control disk
-detached. The seed and test-only installed
-readiness service are absent from ordinary Live builds and from uploaded
-artifacts. This verifies the actual Subiquity storage/install path in a
-disposable VM; it does not replace visual review of the normal interactive
+detached. The standalone boot gives the target an explicit QEMU device
+`bootindex`, which is honored by both SeaBIOS and OVMF; it does not combine
+that mechanism with the legacy `-boot order=` option. On a boot-ready timeout,
+QMP stores a framebuffer image with the serial diagnostics so a firmware screen
+cannot be mistaken for an installed-system failure. The seed and test-only
+installed readiness service are absent from ordinary Live builds and from
+uploaded artifacts. This verifies the actual Subiquity storage/install path in
+a disposable VM; it does not replace visual review of the normal interactive
 installer or authorize erasing a physical disk.
 
 Ubuntu 26.04 Desktop ships the renamed `ubuntu-desktop-bootstrap` snap, while

@@ -46,6 +46,8 @@ class InstallerStagingTests(unittest.TestCase):
         self.assertIn("--target=i386-pc --recheck", installer)
         self.assertIn("--target=x86_64-efi", installer)
         self.assertIn("mounts+=(/boot/efi)", ready)
+        self.assertIn("LOCALZET_INSTALLED_CHECKS_STARTED", ready)
+        self.assertIn("LOCALZET_INSTALLED_FAILED", ready)
 
     def test_install_test_image_contains_bios_grub_modules(self):
         builder = (ROOT / "scripts/build-live-rootfs.sh").read_text()
@@ -77,6 +79,7 @@ class InstallerStagingTests(unittest.TestCase):
         self.assertIn("localzet-installed-test.service", customizer)
         self.assertIn("localzet-autoinstall-diagnostics.timer", customizer)
         diagnostics = (ROOT / "packaging/installer/autoinstall-diagnostics.sh").read_text()
+        self.assertIn("display-manager.service gdm3.service", diagnostics)
         self.assertIn("/run/cloud-init/ds-identify.log", diagnostics)
         self.assertIn("cloud-init status --long", diagnostics)
         self.assertIn("snap services ubuntu-desktop-bootstrap", diagnostics)

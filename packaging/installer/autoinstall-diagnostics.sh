@@ -119,6 +119,10 @@ else
     printf 'not present\n'
 fi
 
+printf '\n--- Installed graphical system services ---\n'
+systemctl --no-pager --full status localzet-installed-test.service display-manager.service gdm3.service 2>&1 || true
+journalctl --boot --no-pager --unit=localzet-installed-test.service --unit=display-manager.service --unit=gdm3.service --lines=100 2>&1 || true
+
 printf '\n--- Cloud-init status ---\n'
 cloud-init status --long 2>&1 || true
 

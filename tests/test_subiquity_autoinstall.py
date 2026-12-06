@@ -1,5 +1,6 @@
 """Contracts for the isolated Ubuntu Desktop installer smoke."""
 import importlib.util
+import json
 import sys
 from pathlib import Path
 import tempfile
@@ -98,6 +99,86 @@ class SubiquityAutoinstallTests(unittest.TestCase):
         block = qemu_smoke.DIAGNOSTICS_START + b"\nseed probe\n" + qemu_smoke.DIAGNOSTICS_END
         after = b"later unrelated output\n"
         self.assertEqual(qemu_smoke.extract_autoinstall_diagnostics(before + block + after), block)
+
+    def test_installed_standalone_boot_uses_explicit_device_boot_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args = SimpleNamespace(
+                accel="kvm", firmware="bios", logs=root,
+                ovmf_code=None, ovmf_vars=None,
+            )
+            standalone = qemu_smoke.vm_command(
+                args, root / "source.iso", root / "target.raw", None,
+                root, "installed-boot",
+            )
+            installer = qemu_smoke.vm_command(
+                args, root / "source.iso", root / "target.raw", root / "keep.raw",
+                root, "subiquity-install",
+            )
+
+        self.assertTrue(any("bootindex=1" in argument for argument in standalone))
+        self.assertNotIn("order=c", standalone)
+        self.assertIn("order=d", installer)
+
+    def test_installed_boot_smoke_captures_qmp_framebuffer_on_failure(self):
+        source = (Path(__file__).resolve().parents[1] / "scripts/qemu-subiquity-install-smoke.py").read_text()
+        self.assertIn('"-qmp", f"unix:{qmp_socket},server=on,wait=off"', source)
+        self.assertIn('capture_framebuffer(args.logs / f"{label}.failure.ppm"', source)
+        self.assertIn("screendump", source)
+
+    def test_installed_boot_failure_capture_uses_qmp_screendump(self):
+        class FakeStream:
+            def __init__(self, destination):
+                self.destination = destination
+                self.responses = iter((
+                    b'{"QMP":{}}\r\n',
+                    b'{"return":{}}\r\n',
+                    b'{"return":{}}\r\n',
+                ))
+                self.commands = []
+
+            def readline(self):
+                return next(self.responses)
+
+            def write(self, payload):
+                command = json.loads(payload)
+                self.commands.append(command)
+                if command["execute"] == "screendump":
+                    Path(command["arguments"]["filename"]).write_bytes(b"P6\n64 64\n255\n" + b"\0" * 12288)
+                return len(payload)
+
+        class FakeSocket:
+            def __init__(self, stream):
+                self.stream = stream
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def settimeout(self, _timeout):
+                pass
+
+            def connect(self, _path):
+                pass
+
+            def makefile(self, *_args, **_kwargs):
+                return self.stream
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            qmp = root / "qmp.sock"
+            qmp.touch()
+            destination = root / "failure.ppm"
+            stream = FakeStream(destination)
+            with patch.object(qemu_smoke.socket, "socket", return_value=FakeSocket(stream)):
+                qemu_smoke.capture_framebuffer(destination, qmp)
+            self.assertEqual(
+                [item["execute"] for item in stream.commands],
+                ["qmp_capabilities", "screendump"],
+            )
+            self.assertTrue(destination.is_file())
 
     def test_autoinstall_is_pinned_to_localzet_and_target_serial(self):
         config = build_autoinstall_config(HASH)["autoinstall"]
