@@ -92,6 +92,12 @@ if [[ -n "$base_iso" ]]; then
         umount "${layer_mounts[$index]}"
     done
     layer_mounts=()
+    # The source ISO layers do not guarantee Subiquity's LVM probe command.
+    chroot "$root" apt-get update
+    chroot "$root" apt-get install --yes --no-install-recommends --no-upgrade lvm2
+    [[ -x "$root/usr/sbin/pvscan" || -x "$root/sbin/pvscan" ]] || {
+        echo "Live installer is missing the LVM pvscan probe" >&2; exit 2;
+    }
     snap download --stable --target-directory="$build" core22
     core_snaps=("$build"/core22_*.snap)
     core_assertions=("$build"/core22_*.assert)
