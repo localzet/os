@@ -56,10 +56,12 @@ def select_acceleration(requested: str, kvm_acl_user: str | None) -> str:
 
 
 def vm_command(args, iso: Path, target: Path, keep: Path | None,
-               scratch: Path, label: str, seed: Path | None = None) -> list[str]:
+               scratch: Path, label: str, seed: Path | None = None,
+               network: bool = False) -> list[str]:
     cmd = ["qemu-system-x86_64", "-machine", "q35", "-accel", args.accel,
            "-cpu", "host" if args.accel == "kvm" else "max", "-m", "6144",
-           "-smp", "2", "-nic", "none", "-vga", "virtio", "-display", "none",
+           "-smp", "2", "-nic", "user,model=virtio-net-pci" if network else "none",
+           "-vga", "virtio", "-display", "none",
            "-monitor", "none", "-no-reboot", "-serial", f"file:{args.logs / (label + '.serial.log')}"]
     if args.firmware == "uefi":
         vars_path = scratch / f"{label}.vars.fd"
@@ -198,7 +200,7 @@ def main() -> int:
         before = sha256(keep)
         serial_path = args.logs / "subiquity-install.serial.log"
         run_guest(args, vm_command(args, autoinstall_iso, target, keep, scratch,
-                                   "subiquity-install", seed_iso),
+                                   "subiquity-install", seed_iso, network=True),
                   serial_path, b"LOCALZET_AUTOINSTALL_LATE_COMMANDS_DONE", "subiquity-install",
                   args.install_timeout, wait_for_shutdown=True,
                   early_marker=EARLY_COMMANDS_MARKER,

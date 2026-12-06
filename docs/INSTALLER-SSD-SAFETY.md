@@ -49,8 +49,11 @@ The installation workflow builds a private Ubuntu 26.04-based test image and
 injects a NoCloud seed only into a temporary copy. Its autoinstall config names
 the `localzet-desktop` source and matches the target disk by the fixed QEMU
 serial `LZ_INSTALL_TARGET`. A second disk has a distinct serial and a retained
-before/after SHA-256. The workflow tests UEFI and BIOS, then boots the installed
-target with the ISO and control disk detached. The seed and test-only installed
+before/after SHA-256. The installation pass gets isolated QEMU user-mode NAT
+for the same archive access Subiquity uses during a normal online install; the
+installed-system boot is repeated with networking disabled. The workflow tests
+UEFI and BIOS, then boots the installed target with the ISO and control disk
+detached. The seed and test-only installed
 readiness service are absent from ordinary Live builds and from uploaded
 artifacts. This verifies the actual Subiquity storage/install path in a
 disposable VM; it does not replace visual review of the normal interactive

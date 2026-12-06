@@ -176,7 +176,7 @@ class SubiquityAutoinstallTests(unittest.TestCase):
             args = SimpleNamespace(accel="kvm", firmware="bios", logs=root)
             install = qemu_smoke.vm_command(
                 args, root / "installer.iso", root / "target.raw", root / "keep.raw",
-                root, "install", root / "seed.iso",
+                root, "install", root / "seed.iso", network=True,
             )
             boot = qemu_smoke.vm_command(
                 args, root / "installed.iso", root / "target.raw", None,
@@ -187,6 +187,8 @@ class SubiquityAutoinstallTests(unittest.TestCase):
             f"if=none,id=seed,file={root / 'seed.iso'},format=raw,readonly=on", install,
         )
         self.assertIn("virtio-blk-pci,drive=seed", install)
+        self.assertEqual(install[install.index("-nic") + 1], "user,model=virtio-net-pci")
+        self.assertEqual(boot[boot.index("-nic") + 1], "none")
         self.assertFalse(any("id=seed" in value for value in boot))
 
     def test_grub_patch_rejects_double_injection_and_missing_live_entry(self):
