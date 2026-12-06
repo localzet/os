@@ -55,7 +55,9 @@ class InstallerStagingTests(unittest.TestCase):
         builder = (ROOT / "scripts/build-live-rootfs.sh").read_text()
         packages = next(line for line in builder.splitlines() if line.startswith('packages="'))
         self.assertIn(",lvm2,", packages)
-        self.assertIn('chroot "$root" apt-get install --yes --no-install-recommends --no-upgrade lvm2', builder)
+        self.assertIn('URIs: http://archive.ubuntu.com/ubuntu', builder)
+        self.assertIn('URIs: http://security.ubuntu.com/ubuntu', builder)
+        self.assertIn('apt-get "${apt_options[@]}" install --yes --no-install-recommends --no-upgrade lvm2', builder)
         self.assertIn('Live installer is missing the LVM pvscan probe', builder)
 
     def test_live_and_installed_initramfs_require_the_intel_vmd_module(self):

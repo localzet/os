@@ -93,8 +93,27 @@ if [[ -n "$base_iso" ]]; then
     done
     layer_mounts=()
     # The source ISO layers do not guarantee Subiquity's LVM probe command.
-    chroot "$root" apt-get update
-    chroot "$root" apt-get install --yes --no-install-recommends --no-upgrade lvm2
+    apt_sources=/tmp/localzet-live-packages.sources
+    apt_lists=/tmp/localzet-live-apt-lists
+    cat > "$root$apt_sources" <<'EOF'
+Types: deb
+URIs: http://archive.ubuntu.com/ubuntu
+Suites: resolute resolute-updates resolute-backports
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+Types: deb
+URIs: http://security.ubuntu.com/ubuntu
+Suites: resolute-security
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+EOF
+    mkdir -p "$root$apt_lists/partial"
+    apt_options=(-o "Dir::Etc::sourcelist=$apt_sources" -o Dir::Etc::sourceparts=-
+                 -o "Dir::State::lists=$apt_lists")
+    chroot "$root" apt-get "${apt_options[@]}" update
+    chroot "$root" apt-get "${apt_options[@]}" install --yes --no-install-recommends --no-upgrade lvm2
+    rm -rf -- "$root$apt_sources" "$root$apt_lists"
     [[ -x "$root/usr/sbin/pvscan" || -x "$root/sbin/pvscan" ]] || {
         echo "Live installer is missing the LVM pvscan probe" >&2; exit 2;
     }
