@@ -1,6 +1,6 @@
 # Localzet OS — dedicated SSD installer safety contract
 
-**Status: Ubuntu Desktop Bootstrap/Subiquity is retained in the experimental layered ISO. Release acceptance is still blocked on the disposable BIOS/UEFI tests and review of the actual interactive disk-confirmation flow.**
+**Status: Ubuntu Desktop Bootstrap/Subiquity is retained in the experimental layered ISO. Automated disposable BIOS/UEFI installation passed at fe384b9 (run #532); release acceptance remains blocked on the actual interactive disk-confirmation flow and independent backend safety enforcement.**
 
 The final Localzet OS must install to an explicitly chosen **separate physical SSD** from a signed, verified USB installation medium. Do not expose an "Install" button in the Live ISO until this contract has been tested in QEMU with multiple virtual disks, UEFI and BIOS modes, reboot, updates and failure recovery.
 
@@ -90,3 +90,7 @@ Its output is diagnostic only. Final disk safeguards must live in the actual ins
 Docker, Gaming, NetBird, UserNet and other optional components are not pulled into the minimal installation. Package selection and system integration will be developed and validated separately, with a user-visible list of changed services, permissions and packages.
 
 **Release gate:** No installable ISO until the installer is end-to-end tested against disposable QEMU target disks with cryptographically checked backup images, and manual review of actual partition layout and boot location.
+
+## Interactive discovery and acceptance
+
+See [the tracked acceptance ledger](INSTALLER-INTERACTIVE-LEDGER.md). The CI-only normal Live discovery is independent of autoinstall. Its QMP captures and disk hashes are evidence for inspection, not authorization to erase a disk. The read-only Python policy is not wired to the Subiquity write boundary. No release or physical-installation claim is permitted until those gates are independently verified.
