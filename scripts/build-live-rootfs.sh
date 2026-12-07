@@ -66,8 +66,10 @@ export LOCALZET_DESKTOP_DEB="$build/localzet-desktop_${LOCALZET_PACKAGE_VERSION}
 mkdir -p "$(dirname "$root")"
 if [[ -n "$base_iso" ]]; then
     install_sources="$build/install-sources.yaml"
+    boot_config="$build/upstream-grub.cfg"
     xorriso -osirrox on -indev "$base_iso" \
-        -extract /casper/install-sources.yaml "$install_sources" -end
+        -extract /casper/install-sources.yaml "$install_sources" \
+        -extract /boot/grub/grub.cfg "$boot_config" -end
     [[ -s "$install_sources" ]] || {
         echo "Ubuntu Desktop ISO is missing Casper install sources" >&2; exit 2;
     }
@@ -75,7 +77,11 @@ if [[ -n "$base_iso" ]]; then
         cat "$build/base-list.log" >&2; echo "Cannot inspect Ubuntu ISO files" >&2; exit 2;
     }
     helper="$repo/scripts/ubuntu_iso_layers.py"
-    python3 "$helper" rootfs-layers "$install_sources" "$build/base-files.txt" --locale ru > "$build/install-layers.txt"
+    # The catalog describes the install source, not necessarily the Live boot leaf.
+    python3 "$helper" rootfs-layers "$install_sources" "$build/base-files.txt" --locale ru \
+        --boot-config "$boot_config" > "$build/install-layers.txt"
+    printf "Verified upstream Casper layer chain:\n"
+    cat "$build/install-layers.txt"
     mapfile -t install_layers < "$build/install-layers.txt"
     [[ ${#install_layers[@]} -gt 0 ]] || { echo "Ubuntu Desktop source has no root filesystem layers" >&2; exit 2; }
     extract_args=()

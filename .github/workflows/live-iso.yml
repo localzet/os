@@ -150,13 +150,4 @@ jobs:
           path: dist/gnome-visual/
           if-no-files-found: warn
           retention-days: 7
-      - name: Upload development ISO
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: localzet-live-development
-          path: |
-            dist/localzet-dev.iso
-            dist/localzet-dev.iso.sha256
-          if-no-files-found: warn
-          retention-days: 3
+      # Deliberately do not upload any ISO while installer acceptance is blocked.

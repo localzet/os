@@ -36,7 +36,7 @@ SCREENS = {
     "guided-storage": ("choose where to install", "select drive:", "выберите диск:", "диск будет использован целиком"),
     "storage": ("disk setup", "disk partitioning", "erase disk and install", "manual partitioning", "install alongside", "настройка диска", "разметка диска", "стереть диск", "ручная разметка", "ручная установка", "установить рядом"),
     "try-install": ("try or install", "try ubuntu", "try localzet", "попробовать или установить", "попробовать ubuntu", "попробовать localzet"),
-    "language": ("choose your language", "welcome to ubuntu", "welcome to localzet", "выберите язык", "добро пожаловать"),
+    "language": ("choose your language", "welcome to ubuntu", "welcome to localzet", "выберите язык"),
     "accessibility": ("accessibility", "специальные возможности"),
     "keyboard": ("keyboard layout", "раскладка клавиатуры"),
     "network": ("connect to the internet", "internet connection", "подключение к интернету", "подключитесь к интернету"),

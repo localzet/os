@@ -400,6 +400,8 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         builder = (ROOT / "scripts/build-live-rootfs.sh").read_text(encoding="utf-8")
 
         self.assertIn('"$helper" rootfs-layers "$install_sources" "$build/base-files.txt"', builder)
+        self.assertIn('-extract /boot/grub/grub.cfg "$boot_config"', builder)
+        self.assertIn('--boot-config "$boot_config"', builder)
         self.assertIn('lower_dirs+=("$layer_mount")', builder)
         self.assertIn('for ((left=0, right=${#lower_dirs[@]}-1;', builder)
         self.assertIn("snap download --stable --target-directory=\"$build\" ubuntu-desktop-bootstrap", builder)

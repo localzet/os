@@ -27,6 +27,7 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         self.assertEqual(interactive.classify_screen("Choose where to install Ubuntu Erase disk and install Ubuntu"), "guided-storage")
         self.assertEqual(interactive.classify_screen("Просмотрите свой выбор Стереть диск"), "confirmation")
         self.assertIsNone(interactive.classify_screen("Applications"))
+        self.assertIsNone(interactive.classify_screen("Добро пожаловать! Русский English"))
         self.assertNotIn("install", interactive.INSTALL_OPTIONS)
 
     def test_no_destructive_navigation_actions(self):

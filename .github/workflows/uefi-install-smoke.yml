@@ -112,6 +112,16 @@ jobs:
             }
           echo "PASS: verified Ubuntu installer initramfs includes Intel VMD (IRST)"
           echo "LOCALZET_BASE_ISO=$iso" >> "$GITHUB_ENV"
+      - name: Record verified upstream boot metadata (no ISO upload)
+        run: |
+          mkdir -p dist/upstream
+          xorriso -osirrox on -indev "$LOCALZET_BASE_ISO" \
+            -extract /boot/grub/grub.cfg "$PWD/dist/upstream/grub.cfg" \
+            -extract /casper/install-sources.yaml "$PWD/dist/upstream/install-sources.yaml" -end
+          xorriso -indev "$LOCALZET_BASE_ISO" -find /casper -type f > dist/upstream/casper-files.txt
+          python3 scripts/ubuntu_iso_layers.py rootfs-layers dist/upstream/install-sources.yaml \
+            dist/upstream/casper-files.txt --boot-config dist/upstream/grub.cfg --locale ru \
+            | tee dist/upstream/resolved-layers.txt
       - name: Build disposable Localzet Desktop ISO
         run: |
           set -o pipefail
@@ -205,6 +215,7 @@ jobs:
             dist/subiquity-logs-bios/
             dist/rootfs-build.log
             dist/iso-assemble.log
+            dist/upstream/
           if-no-files-found: warn
           retention-days: 7
 
@@ -260,6 +271,16 @@ jobs:
             }
           echo "PASS: verified Ubuntu installer initramfs includes Intel VMD (IRST)"
           echo "LOCALZET_BASE_ISO=$iso" >> "$GITHUB_ENV"
+      - name: Record verified upstream boot metadata (no ISO upload)
+        run: |
+          mkdir -p dist/upstream
+          xorriso -osirrox on -indev "$LOCALZET_BASE_ISO" \
+            -extract /boot/grub/grub.cfg "$PWD/dist/upstream/grub.cfg" \
+            -extract /casper/install-sources.yaml "$PWD/dist/upstream/install-sources.yaml" -end
+          xorriso -indev "$LOCALZET_BASE_ISO" -find /casper -type f > dist/upstream/casper-files.txt
+          python3 scripts/ubuntu_iso_layers.py rootfs-layers dist/upstream/install-sources.yaml \
+            dist/upstream/casper-files.txt --boot-config dist/upstream/grub.cfg --locale ru \
+            | tee dist/upstream/resolved-layers.txt
       - name: Build instrumented normal Live image (no autoinstall)
         run: |
           set -o pipefail
@@ -275,12 +296,16 @@ jobs:
         id: interactive_bios
         continue-on-error: true
         run: |
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
           python3 scripts/qemu-interactive-installer.py "$RUNNER_TEMP/localzet-interactive-test.iso" \
             --firmware bios --accel kvm --out dist/interactive-bios
       - name: Capture interactive installer discovery (UEFI)
         id: interactive_uefi
         if: always() && steps.interactive_bios.outcome != 'skipped'
         run: |
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
           python3 scripts/qemu-interactive-installer.py "$RUNNER_TEMP/localzet-interactive-test.iso" \
             --firmware uefi --accel kvm --out dist/interactive-uefi \
             --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd
@@ -300,5 +325,6 @@ jobs:
             dist/interactive-uefi/
             dist/interactive-build.log
             dist/interactive-assemble.log
+            dist/upstream/
           if-no-files-found: warn
           retention-days: 7
