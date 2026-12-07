@@ -84,3 +84,31 @@ A short independent CI diagnostic now extracts **text only** from the verified
 source ISO: actual GRUB and loopback config, full Casper file list and catalog,
 initramfs listing and relevant Casper config/scripts. Resolve the real default
 layer from that evidence, then repeat both firmware paths. No ISO is uploaded.
+
+## Verified boot metadata and separated source candidate
+
+[Read-only metadata run 47855074778](https://github.com/localzet/os/actions/runs/47855074778) succeeded.
+[Text-only artifact](https://github.com/localzet/os/actions/runs/47855074778/artifacts/16075393642)
+shows the default install catalog names `minimal.squashfs`, while the verified
+upstream initramfs `conf/conf.d/default-layer.conf` names
+`LAYERFS_PATH=minimal.standard.live.squashfs`. The real upstream GRUB
+Linux lines boot `/casper/vmlinuz` without an explicit layerfs-path or
+boot=casper. This establishes that the earlier build omitted required
+upstream Live layers; it does not by itself establish the cause of the greeter.
+
+Commit [52e84f8](https://github.com/localzet/os/commit/52e84f82e78c305f89ea40d291de6f091af044e9)
+resolves the verified static initramfs default (rejecting ambiguity/dynamic
+values), builds separate install and Live profiles, requires the Casper
+user-setup helper on the Live root, and assigns independent squashfs files:
+`localzet.squashfs` for Subiquity, `localzet-live.squashfs` for Casper.
+The hyphen avoids Casper's dotted parent-layer interpretation. Test agents
+must not enter the installed source. Both roots are patched independently
+and the existing installed-account audit is not relaxed. ISO assembly and
+the two firmware paths must still be verified in CI. The normal Live job
+continues to stop before selecting any disk. No release authorization.
+
+The candidate's [P0](https://github.com/localzet/os/actions/runs/47856151605)
+and [installation/discovery](https://github.com/localzet/os/actions/runs/47856170123)
+runs were queued or in progress at the time of this entry. The preceding
+[436-test source run](https://github.com/localzet/os/actions/runs/47854423760)
+is historical, not evidence that the new candidate boots.
