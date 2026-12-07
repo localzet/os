@@ -78,6 +78,8 @@ jobs:
           python3 -m py_compile scripts/qemu-install-smoke.py scripts/qemu-subiquity-install-smoke.py scripts/subiquity_autoinstall.py scripts/qemu_accel.py scripts/qemu_serial.py scripts/ubuntu_iso_layers.py scripts/snap_seed.py
       - name: Install build dependencies
         run: |
+          sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+          sudo apt-get clean
           sudo apt-get update
           sudo apt-get install -y acl curl gpgv mmdebstrap ubuntu-keyring snapd squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf initramfs-tools-core
           test -c /dev/kvm
@@ -117,10 +119,16 @@ jobs:
           mkdir -p dist/upstream
           xorriso -osirrox on -indev "$LOCALZET_BASE_ISO" \
             -extract /boot/grub/grub.cfg "$PWD/dist/upstream/grub.cfg" \
-            -extract /casper/install-sources.yaml "$PWD/dist/upstream/install-sources.yaml" -end
+            -extract /casper/install-sources.yaml "$PWD/dist/upstream/install-sources.yaml" \
+            -extract /casper/initrd "$RUNNER_TEMP/upstream-initrd" -end
+          unmkinitramfs "$RUNNER_TEMP/upstream-initrd" "$RUNNER_TEMP/upstream-initramfs"
+          mapfile -t defaults < <(find "$RUNNER_TEMP/upstream-initramfs" -type f -path '*/conf/conf.d/default-layer.conf')
+          test "${#defaults[@]}" -eq 1
+          cp "${defaults[0]}" dist/upstream/default-layer.conf
+          rm -rf -- "$RUNNER_TEMP/upstream-initrd" "$RUNNER_TEMP/upstream-initramfs"
           xorriso -indev "$LOCALZET_BASE_ISO" -find /casper -type f > dist/upstream/casper-files.txt
           python3 scripts/ubuntu_iso_layers.py rootfs-layers dist/upstream/install-sources.yaml \
-            dist/upstream/casper-files.txt --boot-config dist/upstream/grub.cfg --locale ru \
+            dist/upstream/casper-files.txt --boot-config dist/upstream/grub.cfg --initrd-default dist/upstream/default-layer.conf --locale ru \
             | tee dist/upstream/resolved-layers.txt
       - name: Build disposable Localzet Desktop ISO
         run: |
@@ -128,9 +136,12 @@ jobs:
           sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_BASE_ISO_VERIFIED=1 \
             LOCALZET_BASE_ISO="$LOCALZET_BASE_ISO" LOCALZET_AUTOINSTALL_TEST=1 \
             bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/install-root" 2>&1 | tee dist/rootfs-build.log
-          sudo bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/install-root" \
+          sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_BASE_ISO_VERIFIED=1 \
+            LOCALZET_BASE_ISO="$LOCALZET_BASE_ISO" LOCALZET_ROOTFS_PROFILE=live LOCALZET_AUTOINSTALL_TEST=1 \
+            bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/install-live-root" 2>&1 | tee dist/live-rootfs-build.log
+          sudo env LOCALZET_LIVE_ROOTFS="$RUNNER_TEMP/install-live-root" bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/install-root" \
             "$PWD/dist/localzet-subiquity-test.iso" "$LOCALZET_BASE_ISO" 2>&1 | tee dist/iso-assemble.log
-          sudo rm -rf -- "$RUNNER_TEMP/install-root"
+          sudo rm -rf -- "$RUNNER_TEMP/install-root" "$RUNNER_TEMP/install-live-root"
           rm -f -- "$LOCALZET_BASE_ISO" "$RUNNER_TEMP/ubuntu-SHA256SUMS" \
             "$RUNNER_TEMP/ubuntu-SHA256SUMS.gpg" "$RUNNER_TEMP/ubuntu-signature.status"
       - name: Run real Ubuntu Subiquity install and independent boot (UEFI)
@@ -178,7 +189,7 @@ jobs:
           }
           boot_line = next((line for line in lines if "Kernel command line:" in line), "")
           boot_flags = "bootopts=" + ",".join(
-              flag for flag in ("ds=nocloud", "autoinstall", "layerfs-path=localzet.squashfs")
+              flag for flag in ("ds=nocloud", "autoinstall", "layerfs-path=localzet-live.squashfs")
               if flag in boot_line
           )
           selected_prefixes = (
@@ -237,6 +248,8 @@ jobs:
           python3 -m py_compile scripts/qemu-install-smoke.py scripts/qemu-subiquity-install-smoke.py scripts/subiquity_autoinstall.py scripts/qemu_accel.py scripts/qemu_serial.py scripts/ubuntu_iso_layers.py scripts/snap_seed.py scripts/qemu-interactive-installer.py
       - name: Install build dependencies
         run: |
+          sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+          sudo apt-get clean
           sudo apt-get update
           sudo apt-get install -y acl curl gpgv mmdebstrap ubuntu-keyring snapd squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf initramfs-tools-core fdisk e2fsprogs cryptsetup-bin
           test -c /dev/kvm
@@ -276,16 +289,22 @@ jobs:
           mkdir -p dist/upstream
           xorriso -osirrox on -indev "$LOCALZET_BASE_ISO" \
             -extract /boot/grub/grub.cfg "$PWD/dist/upstream/grub.cfg" \
-            -extract /casper/install-sources.yaml "$PWD/dist/upstream/install-sources.yaml" -end
+            -extract /casper/install-sources.yaml "$PWD/dist/upstream/install-sources.yaml" \
+            -extract /casper/initrd "$RUNNER_TEMP/upstream-initrd" -end
+          unmkinitramfs "$RUNNER_TEMP/upstream-initrd" "$RUNNER_TEMP/upstream-initramfs"
+          mapfile -t defaults < <(find "$RUNNER_TEMP/upstream-initramfs" -type f -path '*/conf/conf.d/default-layer.conf')
+          test "${#defaults[@]}" -eq 1
+          cp "${defaults[0]}" dist/upstream/default-layer.conf
+          rm -rf -- "$RUNNER_TEMP/upstream-initrd" "$RUNNER_TEMP/upstream-initramfs"
           xorriso -indev "$LOCALZET_BASE_ISO" -find /casper -type f > dist/upstream/casper-files.txt
           python3 scripts/ubuntu_iso_layers.py rootfs-layers dist/upstream/install-sources.yaml \
-            dist/upstream/casper-files.txt --boot-config dist/upstream/grub.cfg --locale ru \
+            dist/upstream/casper-files.txt --boot-config dist/upstream/grub.cfg --initrd-default dist/upstream/default-layer.conf --locale ru \
             | tee dist/upstream/resolved-layers.txt
       - name: Build instrumented normal Live image (no autoinstall)
         run: |
           set -o pipefail
           sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_BASE_ISO_VERIFIED=1 \
-            LOCALZET_BASE_ISO="$LOCALZET_BASE_ISO" LOCALZET_LIVE_VISUAL_TEST=1 \
+            LOCALZET_BASE_ISO="$LOCALZET_BASE_ISO" LOCALZET_ROOTFS_PROFILE=live LOCALZET_LIVE_VISUAL_TEST=1 \
             bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/interactive-root" 2>&1 | tee dist/interactive-build.log
           test ! -e "$RUNNER_TEMP/interactive-root/usr/lib/localzet/vm-installed-ready.sh"
           # Evidence collector exists only in this private disposable visual build.
@@ -294,9 +313,12 @@ jobs:
           sudo install -D -m 0644 packaging/installer/localzet-interactive-evidence.service \
             "$RUNNER_TEMP/interactive-root/usr/lib/systemd/system/localzet-interactive-evidence.service"
           sudo systemctl --root="$RUNNER_TEMP/interactive-root" enable localzet-interactive-evidence.service
-          sudo bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/interactive-root" \
+          sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_BASE_ISO_VERIFIED=1 \
+            LOCALZET_BASE_ISO="$LOCALZET_BASE_ISO" LOCALZET_ROOTFS_PROFILE=install \
+            bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/interactive-install-root" 2>&1 | tee dist/interactive-install-build.log
+          sudo env LOCALZET_LIVE_ROOTFS="$RUNNER_TEMP/interactive-root" bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/interactive-install-root" \
             "$RUNNER_TEMP/localzet-interactive-test.iso" "$LOCALZET_BASE_ISO" 2>&1 | tee dist/interactive-assemble.log
-          sudo rm -rf -- "$RUNNER_TEMP/interactive-root"
+          sudo rm -rf -- "$RUNNER_TEMP/interactive-root" "$RUNNER_TEMP/interactive-install-root"
           rm -f -- "$LOCALZET_BASE_ISO"
       - name: Capture interactive installer discovery (BIOS)
         id: interactive_bios

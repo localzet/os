@@ -12,6 +12,8 @@ root="$(realpath -m -- "$1")"
     echo "Choose a new rootfs outside the source checkout" >&2; exit 2;
 }
 base_iso="${LOCALZET_BASE_ISO:-}"
+profile="${LOCALZET_ROOTFS_PROFILE:-install}"
+[[ "$profile" == install || "$profile" == live ]] || { echo "Unknown rootfs profile" >&2; exit 2; }
 if [[ -n "$base_iso" ]]; then
     [[ "${LOCALZET_BASE_ISO_VERIFIED:-}" == 1 ]] || {
         echo "LOCALZET_BASE_ISO must be checksum-verified by the caller" >&2; exit 2;
@@ -21,6 +23,10 @@ if [[ -n "$base_iso" ]]; then
     }
     base_iso="$(realpath -e -- "$base_iso")"
     tools=(xorriso dpkg-deb chroot systemctl python3 mount umount mountpoint cp snap)
+    if [[ "$profile" == live ]]; then tools+=(unmkinitramfs); fi
+    if [[ "$profile" == install && "${LOCALZET_LIVE_VISUAL_TEST:-0}" == 1 ]]; then
+        echo "Visual test instrumentation is forbidden in the installed source" >&2; exit 2
+    fi
 else
     tools=(mmdebstrap dpkg-deb chroot systemctl mount umount)
     keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
@@ -77,9 +83,17 @@ if [[ -n "$base_iso" ]]; then
         cat "$build/base-list.log" >&2; echo "Cannot inspect Ubuntu ISO files" >&2; exit 2;
     }
     helper="$repo/scripts/ubuntu_iso_layers.py"
-    # The catalog describes the install source, not necessarily the Live boot leaf.
-    python3 "$helper" rootfs-layers "$install_sources" "$build/base-files.txt" --locale ru \
-        --boot-config "$boot_config" > "$build/install-layers.txt"
+    # The catalog and initramfs select different roots on Ubuntu Desktop.
+    if [[ "$profile" == live ]]; then
+        xorriso -osirrox on -indev "$base_iso" -extract /casper/initrd "$build/upstream-initrd" -end
+        unmkinitramfs "$build/upstream-initrd" "$build/initramfs"
+        mapfile -t defaults < <(find "$build/initramfs" -type f -path '*/conf/conf.d/default-layer.conf')
+        [[ ${#defaults[@]} == 1 ]] || { echo "Expected exactly one Casper initramfs default-layer.conf" >&2; exit 2; }
+        python3 "$helper" rootfs-layers "$install_sources" "$build/base-files.txt" --locale ru \
+            --boot-config "$boot_config" --initrd-default "${defaults[0]}" > "$build/install-layers.txt"
+    else
+        python3 "$helper" layers "$install_sources" "$build/base-files.txt" --locale ru > "$build/install-layers.txt"
+    fi
     printf "Verified upstream Casper layer chain:\n"
     cat "$build/install-layers.txt"
     mapfile -t install_layers < "$build/install-layers.txt"
@@ -114,6 +128,9 @@ if [[ -n "$base_iso" ]]; then
         umount "${layer_mounts[$index]}"
     done
     layer_mounts=()
+    if [[ "$profile" == live && ! -x "$root/usr/lib/user-setup/user-setup-apply" ]]; then
+        echo "Verified Live layer lacks Casper's user-setup helper" >&2; exit 2
+    fi
     # The source ISO layers do not guarantee Subiquity's LVM probe command.
     apt_sources=/tmp/localzet-live-packages.sources
     apt_lists=/tmp/localzet-live-apt-lists
@@ -181,6 +198,7 @@ EOF
             echo "Unsupported base image: expected Ubuntu 26.04 (resolute)" >&2; exit 2;
     fi
     bash "$repo/packaging/live/customize-rootfs.sh" "$root"
+    printf '%s\n' "$profile" > "$root/usr/lib/localzet/rootfs-profile"
 else
 # Use a minimal GNOME stack, not the Ubuntu-branded desktop metapackage.
 packages="ubuntu-keyring,ubuntu-minimal,systemd-sysv,linux-generic,linux-firmware,casper,initramfs-tools,lvm2,dbus,dbus-user-session,gdm3,gnome-session,gnome-shell,gnome-control-center,gnome-settings-daemon,nautilus,gnome-software,epiphany-browser,ptyxis,gnome-calculator,gnome-text-editor,network-manager,pipewire-audio,wireplumber,xwayland,libgl1-mesa-dri,fonts-dejavu-core,fonts-noto-core,yaru-theme-gtk,yaru-theme-icon,dconf-cli,libglib2.0-bin,libnotify-bin,locales,language-pack-ru,language-pack-gnome-ru,python3,python3-gi,gir1.2-gtk-4.0,gir1.2-adw-1,power-profiles-daemon,gtk-update-icon-cache,shared-mime-info,desktop-file-utils,pkexec,procps"

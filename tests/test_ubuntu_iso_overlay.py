@@ -172,8 +172,12 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
             (stub_bin / name).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             (stub_bin / name).chmod(0o755)
 
+        live = base / "live-rootfs"
+        shutil.copytree(rootfs, live, symlinks=True)
+        (rootfs / "usr/lib/localzet/rootfs-profile").write_text("install\n")
+        (live / "usr/lib/localzet/rootfs-profile").write_text("live\n")
         env = os.environ.copy()
-        env.update({"PATH": f"{stub_bin}:{env['PATH']}", "MOCK_ISO_FILES": iso_files})
+        env.update({"PATH": f"{stub_bin}:{env['PATH']}", "MOCK_ISO_FILES": iso_files, "LOCALZET_LIVE_ROOTFS": str(live)})
         result = subprocess.run(
             [
                 "bash",
@@ -375,12 +379,12 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn('patch-grub "$stage/tree/boot/grub/grub.cfg" \\', assembler)
         self.assertIn('"$stage/tree/boot/grub/grub.cfg" --layer "$casper_layer"', assembler)
         self.assertNotIn('"$stage/base-grub.cfg"', assembler)
-        self.assertIn('casper_layer=localzet.squashfs', assembler)
+        self.assertIn('casper_layer=localzet-live.squashfs', assembler)
         root_patch = 'python3 "$helper" enable-desktop-bootstrap-autoinstall "${root_cloud_init_modules[0]}"'
         self.assertIn(root_patch, assembler)
         self.assertLess(assembler.index(root_patch), assembler.index('mksquashfs "$root"'))
         self.assertIn('"$root"/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py', assembler)
-        self.assertIn('build-live-rootfs merges the install and live-only layers', assembler)
+        self.assertIn('Full independent squashfs', assembler)
         self.assertNotIn('unsquashfs -no-progress -dest "$live_root"', assembler)
         self.assertNotIn('localzet.live.patched.squashfs', assembler)
         self.assertIn('printf -- "-rm \'%s\'\\n" "$path" >> "$remove_commands"', assembler)
@@ -388,7 +392,7 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn('compare-boot-catalogs', assembler)
         self.assertNotIn('Repacked ISO changed BIOS/UEFI boot entries', assembler)
         self.assertIn('"layerfs-path=$casper_layer"', assembler)
-        self.assertIn('if [[ -f "$root/usr/lib/localzet/localzet-visual-test-mode" ]]; then', assembler)
+        self.assertIn('if [[ -f "$live_root/usr/lib/localzet/localzet-visual-test-mode" ]]; then', assembler)
         self.assertIn('append-kernel-parameter', assembler)
         self.assertIn('localzet.visual-test=1', assembler)
         self.assertIn('-extract /casper/initrd "$stage/base-initrd"', assembler)

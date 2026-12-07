@@ -187,6 +187,19 @@ class UbuntuIsoLayerTests(unittest.TestCase):
                          ["minimal.squashfs", "minimal.ru.squashfs",
                           "minimal.standard.squashfs", "minimal.standard.live.squashfs"])
 
+    def test_verified_ubuntu_grub_uses_initramfs_default_layer(self):
+        grub = self.root / "upstream-grub.cfg"
+        grub.write_text("linux /casper/vmlinuz --- quiet splash\n"
+                        "linux /casper/vmlinuz nomodeset --- quiet splash\n", encoding="utf-8")
+        default = self.root / "default-layer.conf"
+        default.write_text("LAYERFS_PATH=minimal.standard.live.squashfs\n", encoding="utf-8")
+        self.assertEqual(layers.upstream_boot_layer(grub, default), "minimal.standard.live.squashfs")
+        for invalid in ("LAYERFS_PATH=$layer\n", "LAYERFS_PATH=../evil.squashfs\n",
+                        "LAYERFS_PATH=a.squashfs\nLAYERFS_PATH=b.squashfs\n"):
+            default.write_text(invalid, encoding="utf-8")
+            with self.assertRaises(layers.IsoSourceError):
+                layers.upstream_boot_layer(grub, default)
+
     def test_upstream_boot_layer_fails_closed_for_dynamic_missing_or_conflicting_paths(self):
         grub = self.root / "upstream-grub.cfg"
         for text in (

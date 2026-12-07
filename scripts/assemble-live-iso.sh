@@ -11,9 +11,21 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 root="$(realpath -e -- "$1")"
 out="$(realpath -m -- "$2")"
 base=""
+live_root="$root"
 if [[ $# == 3 ]]; then
     [[ -f "$3" && ! -L "$3" ]] || { echo "Base ISO must be an existing regular, non-symlink file" >&2; exit 2; }
     base="$(realpath -e -- "$3")"
+    [[ -n "${LOCALZET_LIVE_ROOTFS:-}" && -d "$LOCALZET_LIVE_ROOTFS" && ! -L "$LOCALZET_LIVE_ROOTFS" ]] || { echo "A separate prepared Live rootfs is required" >&2; exit 2; }
+    live_root="$(realpath -e -- "$LOCALZET_LIVE_ROOTFS")"
+    [[ "$live_root" != / && "$live_root" != "$root" && "$live_root" != "$root/"* && "$root" != "$live_root/"* && "$out" != "$live_root/"* && "$base" != "$live_root/"* ]] || { echo "Live and installed roots must be disjoint" >&2; exit 2; }
+    for pair in "$root:install" "$live_root:live"; do
+        image_root="${pair%:*}"; expected_profile="${pair##*:}"
+        marker="$image_root/usr/lib/localzet/rootfs-profile"
+        [[ -f "$marker" && ! -L "$marker" && "$(cat "$marker")" == "$expected_profile" ]] || { echo "Invalid rootfs profile: $image_root" >&2; exit 2; }
+    done
+    for path in usr/lib/localzet/localzet-visual-test-mode usr/lib/localzet/gnome-visual-test-agent.py usr/lib/localzet/interactive-evidence.py usr/lib/systemd/system/localzet-interactive-evidence.service; do
+        [[ ! -e "$root/$path" && ! -L "$root/$path" ]] || { echo "Live test instrumentation in installed source: $path" >&2; exit 2; }
+    done
 fi
 [[ "$root" != / && -d "$root" && "$2" == *.iso && ! -e "$2" && ! -L "$2" \
     && "$out" != "$root" && "$out" == *.iso && "$out" != "$root/"* && ! -e "$out" ]] || {
@@ -34,22 +46,25 @@ done
 
 mount_targets="$(findmnt --noheadings --raw --output TARGET)"
 while IFS= read -r target; do
-    [[ "$target" != "$root" && "$target" != "$root/"* ]] || {
+    [[ "$target" != "$root" && "$target" != "$root/"* && "$target" != "$live_root" && "$target" != "$live_root/"* ]] || {
         echo "Rootfs contains a mounted filesystem: $target" >&2; exit 2;
     }
 done <<< "$mount_targets"
-for path in etc/passwd etc/shadow usr/lib/os-release usr/lib/localzet/localzet-live-ready.py; do
-    [[ -f "$root/$path" && ! -L "$root/$path" ]] || { echo "Missing or symlinked $path" >&2; exit 2; }
+for image_root in "$root" "$live_root"; do
+    for path in etc/passwd etc/shadow usr/lib/os-release usr/lib/localzet/localzet-live-ready.py; do
+        [[ -f "$image_root/$path" && ! -L "$image_root/$path" ]] || { echo "Missing or symlinked $path" >&2; exit 2; }
+    done
+    grep -Eq '^ID=("localzet"|localzet)$' "$image_root/usr/lib/os-release" || {
+        echo "Not a prepared Localzet rootfs" >&2; exit 2;
+    }
+    [[ -L "$image_root/etc/systemd/system/graphical.target.wants/localzet-live-ready.service" ]] || {
+        echo "Live readiness service is not enabled" >&2; exit 2;
+    }
+    if grep -q '^localzet:' "$image_root/etc/passwd" || [[ -e "$image_root/home/localzet" || -L "$image_root/home/localzet" ]]; then
+        echo "Refusing a rootfs with a pre-created Live account" >&2; exit 2
+    fi
+
 done
-grep -Eq '^ID=("localzet"|localzet)$' "$root/usr/lib/os-release" || {
-    echo "Not a prepared Localzet rootfs" >&2; exit 2;
-}
-[[ -L "$root/etc/systemd/system/graphical.target.wants/localzet-live-ready.service" ]] || {
-    echo "Live readiness service is not enabled" >&2; exit 2;
-}
-if grep -q '^localzet:' "$root/etc/passwd" || [[ -e "$root/home/localzet" || -L "$root/home/localzet" ]]; then
-    echo "Refusing a rootfs with a pre-created Live account" >&2; exit 2
-fi
 
 shopt -s nullglob
 kernels=("$root"/boot/vmlinuz-*)
@@ -73,7 +88,7 @@ if [[ -z "$base" ]]; then
     install -m 0644 "$initrd" "$stage/tree/casper/initrd"
 fi
 install -m 0644 "$repo/packaging/live/grub.cfg" "$stage/tree/boot/grub/grub.cfg"
-if [[ -f "$root/usr/lib/localzet/localzet-visual-test-mode" ]]; then
+if [[ -f "$live_root/usr/lib/localzet/localzet-visual-test-mode" ]]; then
     python3 "$repo/scripts/ubuntu_iso_layers.py" append-kernel-parameter \
         "$stage/tree/boot/grub/grub.cfg" "$stage/tree/boot/grub/grub.cfg" \
         localzet.visual-test=1
@@ -92,7 +107,7 @@ else
     source_name=filesystem
 fi
 if [[ -n "$base" ]]; then
-    # This root may also be Casper's Live layer; patch before packing it.
+    # Patch both roots independently before packing them.
     helper="$repo/scripts/ubuntu_iso_layers.py"
     shopt -s nullglob
     root_cloud_init_modules=("$root"/usr/lib/python*/site-packages/cloudinit/config/cc_ubuntu_autoinstall.py \
@@ -102,6 +117,11 @@ if [[ -n "$base" ]]; then
         echo "Expected one Localzet root cloud-init Ubuntu autoinstall module" >&2; exit 2;
     }
     python3 "$helper" enable-desktop-bootstrap-autoinstall "${root_cloud_init_modules[0]}"
+    shopt -s nullglob
+    live_cloud_init_modules=("$live_root"/usr/lib/python*/site-packages/cloudinit/config/cc_ubuntu_autoinstall.py "$live_root"/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py)
+    shopt -u nullglob
+    [[ ${#live_cloud_init_modules[@]} == 1 && -f "${live_cloud_init_modules[0]}" ]] || { echo "Expected one Live cloud-init handler" >&2; exit 2; }
+    python3 "$helper" enable-desktop-bootstrap-autoinstall "${live_cloud_init_modules[0]}"
 fi
 dpkg-query --admindir="$root/var/lib/dpkg" -W -f='${Package} ${Version}\n' > "$stage/tree/casper/$source_name.manifest"
 mksquashfs "$root" "$stage/tree/casper/$source_name.squashfs" -noappend -comp zstd -one-file-system
@@ -125,16 +145,17 @@ if [[ -n "$base" ]]; then
             cat "$stage/extract-metadata.log" >&2; echo "Cannot read Ubuntu ISO metadata" >&2; exit 2;
         }
     helper="$repo/scripts/ubuntu_iso_layers.py"
-    # build-live-rootfs merges the install and live-only layers into this complete image.
-    # Keeping a separate `.live` output here would replace the merged tree and lose its parent.
-    casper_layer=localzet.squashfs
+    # Full independent squashfs: hyphen avoids Casper's dotted parent-layer semantics.
+    casper_layer=localzet-live.squashfs
+    cmp -s "$kernel" "$live_root/boot/vmlinuz-$release" || { echo "Live and installed kernels differ" >&2; exit 2; }
+    mksquashfs "$live_root" "$stage/tree/casper/$casper_layer" -noappend -comp zstd -one-file-system
     image_size="$(cat "$stage/tree/casper/localzet.size")"
     python3 "$helper" rewrite "$stage/base-install-sources.yaml" \
         "$stage/tree/casper/install-sources.yaml" "$image_size"
     # Patch our Localzet boot entries; upstream installer GRUB has a different purpose.
     python3 "$helper" patch-grub "$stage/tree/boot/grub/grub.cfg" \
         "$stage/tree/boot/grub/grub.cfg" --layer "$casper_layer"
-    if [[ -f "$root/usr/lib/localzet/localzet-visual-test-mode" ]]; then
+    if [[ -f "$live_root/usr/lib/localzet/localzet-visual-test-mode" ]]; then
         python3 "$helper" append-kernel-parameter \
             "$stage/tree/boot/grub/grub.cfg" "$stage/tree/boot/grub/grub.cfg" \
             localzet.visual-test=1
@@ -166,7 +187,7 @@ if [[ -n "$base" ]]; then
     done
     cat "$stage/updated-checksums.txt" >> "$stage/tree/md5sum.txt"
     (cd "$stage/tree" && md5sum -c "$stage/updated-checksums.txt" --quiet)
-    casper_map_args=()
+    casper_map_args=(-map "$stage/tree/casper/$casper_layer" "/casper/$casper_layer")
 
     # Remove unused upstream root layers to avoid shipping duplicate root filesystems.
     remove_commands="$stage/remove-casper.xorriso"
@@ -198,6 +219,9 @@ if [[ -n "$base" ]]; then
     xorriso -indev "$stage/image.iso" -report_el_torito plain > "$stage/boot-catalog.txt" 2>&1
     python3 "$helper" compare-boot-catalogs \
         "$stage/base-boot-catalog.txt" "$stage/boot-catalog.txt"
+    xorriso -indev "$stage/image.iso" -find /casper -type f > "$stage/repacked-files.txt"
+    grep -Fxq "'/casper/localzet.squashfs'" "$stage/repacked-files.txt"
+    grep -Fxq "'/casper/localzet-live.squashfs'" "$stage/repacked-files.txt"
     # Confirm the installer source and Casper boot configuration survived repacking.
     xorriso -indev "$stage/image.iso" -osirrox on -extract /casper/install-sources.yaml \
         "$stage/install-sources.yaml" > "$stage/metadata-check.log" 2>&1 || {
