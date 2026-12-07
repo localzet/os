@@ -22,6 +22,12 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         self.assertEqual(interactive.classify_screen("Disk setup Next"), "storage")
         self.assertEqual(interactive.classify_screen("Ready to install Erase disk"), "confirmation")
         self.assertEqual(interactive.classify_screen("Разметка диска Далее"), "storage")
+        self.assertEqual(interactive.classify_screen("Настройка диска Далее"), "storage")
+        self.assertEqual(interactive.classify_screen("Тип установки Интерактивная установка"), "installation-mode")
+        self.assertEqual(interactive.classify_screen("Choose where to install Ubuntu Erase disk and install Ubuntu"), "guided-storage")
+        self.assertEqual(interactive.classify_screen("Просмотрите свой выбор Стереть диск"), "confirmation")
+        self.assertIsNone(interactive.classify_screen("Applications"))
+        self.assertNotIn("install", interactive.INSTALL_OPTIONS)
 
     def test_no_destructive_navigation_actions(self):
         for value in ("install", "erase disk", "confirm", "установить", "стереть диск"):

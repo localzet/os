@@ -32,18 +32,24 @@ TARGET_SERIAL = "LZ_UI_TARGET"
 CONTROL_SERIAL = "LZ_UI_KEEP"
 CONSOLE = re.compile(r"gnu grub|kernel panic|display output is not active|systemd\s*\[\s*1\s*\]|\btty\d+\b|login:|run a command", re.I)
 SCREENS = {
-    "confirmation": ("ready to install", "confirm installation", "write changes to disk", "готово к установке", "подтвердите установку", "записать изменения"),
-    "storage": ("disk setup", "disk partitioning", "installation type", "erase disk", "manual partitioning", "install alongside", "разметка диска", "стереть диск", "тип установки", "ручная разметка", "установить рядом"),
-    "try-install": ("try ubuntu", "try localzet", "попробовать ubuntu", "попробовать localzet"),
+    "confirmation": ("ready to install", "review your choices", "confirm installation", "write changes to disk", "готово к установке", "просмотрите свой выбор", "подтвердите установку", "записать изменения"),
+    "guided-storage": ("choose where to install", "select drive:", "выберите диск:", "диск будет использован целиком"),
+    "storage": ("disk setup", "disk partitioning", "erase disk and install", "manual partitioning", "install alongside", "настройка диска", "разметка диска", "стереть диск", "ручная разметка", "ручная установка", "установить рядом"),
+    "try-install": ("try or install", "try ubuntu", "try localzet", "попробовать или установить", "попробовать ubuntu", "попробовать localzet"),
     "language": ("choose your language", "welcome to ubuntu", "welcome to localzet", "выберите язык", "добро пожаловать"),
     "accessibility": ("accessibility", "специальные возможности"),
     "keyboard": ("keyboard layout", "раскладка клавиатуры"),
     "network": ("connect to the internet", "internet connection", "подключение к интернету", "подключитесь к интернету"),
-    "applications": ("what apps", "default selection", "extended selection", "applications", "выбор приложений"),
-    "installation-mode": ("interactive installation", "automated installation", "интерактивная установка", "автоматическая установка"),
+    "applications": ("what apps", "default selection", "extended selection", "выбор приложений", "набор приложений"),
+    "installation-mode": ("interactive installation", "интерактивная установка"),
     "software": ("third-party software", "proprietary software", "стороннее программное обеспечение", "проприетарное"),
 }
 NEXT = {"next", "далее", "продолжить", "continue"}
+# Localized strings reviewed against upstream source, not a guarantee of the seeded snap revision.
+PRODUCTS = ("ubuntu", "ubuntu 26.04", "ubuntu 26.04 lts", "localzet", "localzet os")
+INSTALL_OPTIONS = {f"{verb} {product}" for verb in ("install", "установить") for product in PRODUCTS}
+ERASE_OPTIONS = {f"{verb} {product}" for verb in ("erase disk and install", "стереть диск и установить") for product in PRODUCTS}
+DATA_LOSS = ("all data and partitions on the disk will be erased", "all data", "все данные", "все разделы")
 
 
 def classify_screen(text):
@@ -223,7 +229,8 @@ def main():
                 for attempt in range(25):
                     time.sleep(6)
                     current = frame(qmp, args.out, f"01-launch-{attempt:02d}", records)
-                    if current["active_frame"] and current["screen"]:
+                    if (current["active_frame"] and current["screen"]
+                            and current["sha256"] != desktop["sha256"]):
                         break
                     if time.monotonic() >= deadline:
                         break
@@ -231,15 +238,37 @@ def main():
                     raise RuntimeError("no recognized real installer screen after launch")
                 for step in range(12):
                     screen = current["screen"]
-                    if screen == "storage":
-                        report["status"] = "storage-screen-captured-review-required"
+                    if screen == "guided-storage":
+                        report["status"] = "guided-disk-screen-captured-review-required"
+                        report["target_serial_visible"] = TARGET_SERIAL.casefold() in current["ocr"].casefold()
+                        report["control_serial_visible"] = CONTROL_SERIAL.casefold() in current["ocr"].casefold()
+                        # Stop without choosing a disk: the screenshot must establish
+                        # whether an explicit persistent identity is actually offered.
                         break
+                    if screen == "storage":
+                        report["storage_mode_frame"] = current["file"]
+                        normalized = " ".join(current["ocr"].casefold().split())
+                        if not any(warning in normalized for warning in DATA_LOSS):
+                            raise RuntimeError("no visible data-loss warning on storage mode page")
+                        # This chooses a storage *mode*, not a target disk and not
+                        # the final Install action. Upstream renders the disk chooser next.
+                        click_exact(qmp, args.out / current["file"], ERASE_OPTIONS)
+                        time.sleep(1)
+                        current = frame(qmp, args.out, f"04-erase-mode-{step:02d}", records)
+                        if not current["active_frame"] or current["screen"] != "storage":
+                            raise RuntimeError("unexpected state after choosing storage mode")
+                        click_exact(qmp, args.out / current["file"], NEXT, bottom=True)
+                        time.sleep(5)
+                        current = frame(qmp, args.out, f"05-guided-disk-{step:02d}", records)
+                        if not current["active_frame"] or current["screen"] != "guided-storage":
+                            raise RuntimeError("expected separate guided disk chooser; no further input sent")
+                        continue
                     if screen not in {"language", "accessibility", "keyboard", "network",
                                       "applications", "try-install", "installation-mode", "software"}:
                         raise RuntimeError(f"stopping at unapproved navigation state: {screen}")
                     png = args.out / current["file"]
                     if screen == "try-install":
-                        click_exact(qmp, png, {"install ubuntu", "install localzet os", "установить ubuntu", "установить localzet os"})
+                        click_exact(qmp, png, INSTALL_OPTIONS)
                         time.sleep(1)
                         current = frame(qmp, args.out, f"02-choice-{step:02d}", records)
                         png = args.out / current["file"]
@@ -256,7 +285,7 @@ def main():
                     if not current["active_frame"]:
                         raise RuntimeError("inactive navigation frame")
                 else:
-                    raise RuntimeError("storage screen not reached within navigation limit")
+                    raise RuntimeError("guided disk chooser not reached within navigation limit")
             except Exception as error:
                 report["error"] = str(error)
                 if qmp:

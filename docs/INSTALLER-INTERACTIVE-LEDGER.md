@@ -22,7 +22,20 @@ Scope: Ubuntu Desktop Bootstrap/Subiquity, not Calamares or a new installer.
 - [ ] Owner review and physical hardware qualification (not accessible through GitHub).
 
 Discovery navigates only recognized non-destructive onboarding screens; it
-stops on the first storage screen, an unknown/ambiguous state, or a failure.
+captures storage mode and its visible data-loss warning, then attempts to reach the separate guided disk chooser. It stops before selecting any disk, on an unknown/ambiguous state, or a failure.
 Both writable scratch disks must retain their whole-file SHA-256 before any
 confirmation. The control image has an existing GPT and ext4 filesystem.
 A green discovery run cannot satisfy the remaining acceptance gates.
+
+## Upstream source review (not snap runtime evidence)
+
+Reviewed Ubuntu Desktop Provision commit [a953ec166c7a0d6fa76ef69467510fe9bee84126](https://github.com/canonical/ubuntu-desktop-provision/commit/a953ec166c7a0d6fa76ef69467510fe9bee84126).
+
+- [StorageModel](https://github.com/canonical/ubuntu-desktop-provision/blob/a953ec166c7a0d6fa76ef69467510fe9bee84126/apps/ubuntu_bootstrap/lib/pages/storage/storage_model.dart) chooses an initial storage mode and assigns a first guided target in save().
+- [GuidedReformatModel](https://github.com/canonical/ubuntu-desktop-provision/blob/a953ec166c7a0d6fa76ef69467510fe9bee84126/apps/ubuntu_bootstrap/lib/pages/storage/guided_reformat/guided_reformat_model.dart) initializes selectedIndex to 0 and skips the chooser if there is one candidate.
+- [GuidedReformatPage](https://github.com/canonical/ubuntu-desktop-provision/blob/a953ec166c7a0d6fa76ef69467510fe9bee84126/apps/ubuntu_bootstrap/lib/pages/storage/guided_reformat/guided_reformat_page.dart) formats a candidate as sysname, size, model and vendor, not WWN/serial.
+- [ConfirmPage](https://github.com/canonical/ubuntu-desktop-provision/blob/a953ec166c7a0d6fa76ef69467510fe9bee84126/apps/ubuntu_bootstrap/lib/pages/confirm/confirm_page.dart) renders the installation disk as model/vendor/sysname and starts installation from the final Install button.
+
+These are concrete incompatibilities with the Localzet no-default/persistent-identity contract in the reviewed upstream source. They must be confirmed against the actual asserted snap revision used in CI, not assumed from upstream main. A launcher preflight alone does not close the gap. Do not patch or bypass the signed snap ad hoc; a maintained, reproducible upstream/downstream integration and write-boundary enforcement need separate verification. The QMP discovery deliberately stops before choosing a disk; no final confirmation/cancellation acceptance is claimed.
+
+Initial draft commit 42c0b269: [P0 source checks](https://github.com/localzet/os/actions/runs/47847935104) passed 430 tests. [Installation and discovery run](https://github.com/localzet/os/actions/runs/47847975471) was still in progress at review. This is historical evidence for that commit, not the current head.
