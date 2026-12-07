@@ -72,3 +72,15 @@ the protected devices or mounted Live optical medium are offered for a guided
 operation. Candidate exclusion does not establish refusal of manual partitioning
 or final writes; RAID, LVM, separately mounted data disk and final write-boundary
 tests still need actual VM coverage. No final confirmation is automated.
+
+## Follow-up to strict GRUB resolver
+
+[Experimental Live run 47853581154](https://github.com/localzet/os/actions/runs/47853581154)
+failed closed in the new resolver: the verified upstream top-level GRUB did not
+contain any Linux line matching the assumed static `boot=casper` format.
+This is a new confirmed build blocker, not evidence that the actual boot leaf
+has been identified. Do not silently restore the old default-catalog guess.
+A short independent CI diagnostic now extracts **text only** from the verified
+source ISO: actual GRUB and loopback config, full Casper file list and catalog,
+initramfs listing and relevant Casper config/scripts. Resolve the real default
+layer from that evidence, then repeat both firmware paths. No ISO is uploaded.

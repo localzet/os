@@ -1,0 +1,61 @@
+name: Installer upstream metadata (read-only)
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/installer-upstream-metadata.yml'
+      - 'scripts/inspect-ubuntu-live-metadata.sh'
+      - 'scripts/ubuntu_iso_layers.py'
+      - 'scripts/build-live-rootfs.sh'
+permissions:
+  contents: read
+jobs:
+  metadata:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install inspection tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl gpgv ubuntu-keyring xorriso initramfs-tools-core
+      - name: Download and verify Ubuntu Desktop source ISO
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          release=26.04.1
+          filename="ubuntu-${release}-desktop-amd64.iso"
+          base_url="https://releases.ubuntu.com/${release}"
+          sums="$RUNNER_TEMP/ubuntu-SHA256SUMS"
+          signature="$RUNNER_TEMP/ubuntu-SHA256SUMS.gpg"
+          iso="$RUNNER_TEMP/$filename"
+          curl --fail --location --retry 5 --retry-delay 2 --output "$sums" "$base_url/SHA256SUMS"
+          curl --fail --location --retry 5 --retry-delay 2 --output "$signature" "$base_url/SHA256SUMS.gpg"
+          gpgv --status-fd 1 --keyring /usr/share/keyrings/ubuntu-archive-keyring.gpg \
+            "$signature" "$sums" > "$RUNNER_TEMP/ubuntu-signature.status"
+          grep -Eq '^\[GNUPG:\] VALIDSIG (843938DF228D22F7B3742BC0D94AA3F0EFE21092|C5986B4F1257FFA86632CBA746181433FBB75451)( |$)' \
+            "$RUNNER_TEMP/ubuntu-signature.status"
+          iso_hash="$(awk -v wanted="$filename" '$2 == wanted || $2 == ("*" wanted) { print $1; count++ } END { if (count != 1) exit 1 }' "$sums")"
+          [[ "$iso_hash" =~ ^[[:xdigit:]]{64}$ ]]
+          curl --fail --location --retry 5 --retry-delay 2 --output "$iso" "$base_url/$filename"
+          printf '%s  %s\n' "$iso_hash" "$iso" | sha256sum --check --status
+          xorriso -osirrox on -indev "$iso" -extract /casper/initrd "$RUNNER_TEMP/ubuntu-installer-initrd" -end
+          lsinitramfs "$RUNNER_TEMP/ubuntu-installer-initrd" \
+            | grep -Eq '(^|/)vmd\.ko(\.(zst|xz|gz))?$' || {
+              echo "Verified Ubuntu installer initramfs is missing Intel VMD (IRST)" >&2
+              exit 1
+            }
+          echo "PASS: verified Ubuntu installer initramfs includes Intel VMD (IRST)"
+          echo "LOCALZET_BASE_ISO=$iso" >> "$GITHUB_ENV"
+      - name: Inspect verified Ubuntu GRUB and Casper initramfs (text only)
+        run: |
+          LOCALZET_BASE_ISO_VERIFIED=1 bash scripts/inspect-ubuntu-live-metadata.sh \
+            "$LOCALZET_BASE_ISO" dist/upstream
+      - name: Upload public boot metadata only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: localzet-upstream-boot-metadata
+          path: dist/upstream/
+          if-no-files-found: warn
+          retention-days: 7
