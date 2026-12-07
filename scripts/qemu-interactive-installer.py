@@ -30,6 +30,8 @@ DISK_SIZE = 40 * 1024**3
 WIDTH, HEIGHT = 1536, 1024
 TARGET_SERIAL = "LZ_UI_TARGET"
 CONTROL_SERIAL = "LZ_UI_KEEP"
+READONLY_SERIAL = "LZ_UI_READONLY"
+LUKS_SERIAL = "LZ_UI_LUKS"
 CONSOLE = re.compile(r"gnu grub|kernel panic|display output is not active|systemd\s*\[\s*1\s*\]|\btty\d+\b|login:|run a command", re.I)
 SCREENS = {
     "confirmation": ("ready to install", "review your choices", "confirm installation", "write changes to disk", "готово к установке", "просмотрите свой выбор", "подтвердите установку", "записать изменения"),
@@ -84,19 +86,131 @@ def create_disks(scratch):
     return target, control
 
 
-def disk_arguments(scratch, target, control):
-    if target == control:
-        raise ValueError("two distinct scratch disks are required")
+def create_protected_disks(scratch):
+    readonly = scratch / "readonly.raw"
+    luks = scratch / "luks.raw"
+    for path in (readonly, luks):
+        with path.open("xb") as stream:
+            stream.truncate(DISK_SIZE)
+    # A real LUKS signature in a new regular scratch file. The random key
+    # is intentionally discarded; this is a fixture, not user encryption.
+    subprocess.run(["cryptsetup", "luksFormat", "--type", "luks2", "--batch-mode",
+                    "--pbkdf", "pbkdf2", "--pbkdf-force-iterations", "10000",
+                    "--key-file", "-", str(luks)], input=os.urandom(64),
+                   check=True, timeout=60)
+    signature = subprocess.run(["blkid", "-p", "-s", "TYPE", "-o", "value", str(luks)],
+                               check=True, capture_output=True, text=True, timeout=15)
+    if signature.stdout.strip() != "crypto_LUKS":
+        raise RuntimeError("LUKS fixture signature was not created")
+    return readonly, luks
+
+
+def disk_arguments(scratch, target, control, protected=None):
+    devices = [(target, "target", TARGET_SERIAL, False),
+               (control, "control", CONTROL_SERIAL, False)]
+    if protected is not None:
+        readonly, luks = protected
+        devices += [(readonly, "readonly", READONLY_SERIAL, True),
+                    (luks, "luks", LUKS_SERIAL, False)]
+    if len({path for path, _, _, _ in devices}) != len(devices):
+        raise ValueError("distinct scratch disks are required")
     result = []
-    for path, name, serial in ((target, "target", TARGET_SERIAL),
-                               (control, "control", CONTROL_SERIAL)):
+    for path, name, serial, readonly in devices:
         if (path.parent != scratch or path.is_symlink()
                 or not stat.S_ISREG(path.stat().st_mode)
                 or path.stat().st_nlink != 1):
             raise ValueError("only new regular scratch disk files are permitted")
-        result.extend(["-drive", f"if=none,id={name},file={path},format=raw",
+        drive = f"if=none,id={name},file={path},format=raw"
+        if readonly:
+            drive += ",readonly=on"
+        result.extend(["-drive", drive,
                        "-device", f"virtio-blk-pci,drive={name},serial={serial}"])
     return result
+
+
+def read_evidence(path):
+    if not path.is_file():
+        return []
+    records = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue  # Last record can still be in flight while QEMU runs.
+        if isinstance(record, dict):
+            records.append(record)
+    return records
+
+
+def assess_backend(record):
+    """Observe actual guided eligibility, not permission to write or manual refusal."""
+    if record.get("type") != "storage":
+        raise ValueError("missing completed backend snapshot")
+    storage, guided = record["storage"], record["guided"]
+    if storage.get("status") != "DONE" or guided.get("status") != "DONE":
+        raise ValueError("backend probe not completed")
+    devices = record["inventory"]["blockdevices"]
+    expected = {TARGET_SERIAL, CONTROL_SERIAL, READONLY_SERIAL, LUKS_SERIAL}
+    physical = [d for d in devices if d.get("type") == "disk"]
+    if len(physical) != len(expected) or {d.get("serial") for d in physical} != expected:
+        raise ValueError("unexpected guest physical disks")
+    by_serial = {d["serial"]: d for d in physical}
+    if by_serial[READONLY_SERIAL].get("ro") is not True:
+        raise ValueError("read-only fixture was not read-only in the guest")
+    if by_serial[LUKS_SERIAL].get("fstype") != "crypto_LUKS":
+        raise ValueError("LUKS fixture not detected by guest lsblk")
+    control = by_serial[CONTROL_SERIAL]
+    if control.get("pttype") != "gpt" or not any(
+            p.get("fstype") == "ext4" for p in (control.get("children") or [])):
+        raise ValueError("existing GPT/ext4 control fixture not detected")
+    if not isinstance(storage.get("disks"), list) or not isinstance(guided.get("targets"), list):
+        raise ValueError("malformed backend response")
+    disk_paths = {}
+    disk_ids = set()
+    for disk in storage["disks"]:
+        disk_id = disk.get("id")
+        path = disk.get("path")
+        if not isinstance(disk_id, str) or disk_id in disk_ids:
+            raise ValueError("ambiguous backend disk id")
+        disk_ids.add(disk_id)
+        if path:
+            if path in disk_paths:
+                raise ValueError("ambiguous backend disk path")
+            disk_paths[path] = disk_id
+    offered = {}
+    for target in guided["targets"]:
+        allowed = target.get("allowed")
+        if not isinstance(allowed, list):
+            raise ValueError("unknown guided capability list")
+        disk_id = target.get("disk_id")
+        if disk_id is None:
+            continue  # Manual mode has no disk id: cannot prove manual exclusion.
+        if disk_id not in disk_ids:
+            raise ValueError("guided target references unknown backend disk")
+        offered.setdefault(disk_id, set()).update(str(capability) for capability in allowed)
+
+    def observation(path):
+        disk_id = disk_paths.get(path)
+        capabilities = sorted(offered.get(disk_id, set()))
+        return {"path": path, "backend_disk_id": disk_id,
+                "allowed_guided_capabilities": capabilities,
+                "guided_offered": bool(capabilities)}
+
+    target = observation(by_serial[TARGET_SERIAL]["path"])
+    if not target["guided_offered"]:
+        raise ValueError("positive control target is not offered for guided install")
+    media_path = record.get("live_source")
+    if not any(d.get("type") == "rom" and d.get("path") == media_path and
+               d.get("ro") is True for d in devices):
+        raise ValueError("could not bind mounted Live optical medium to guest inventory")
+    protected = {READONLY_SERIAL: observation(by_serial[READONLY_SERIAL]["path"]),
+                 LUKS_SERIAL: observation(by_serial[LUKS_SERIAL]["path"]),
+                 "live-medium": observation(media_path)}
+    return {"target": target, "control": observation(control["path"]),
+            "protected": protected,
+            "protected_guided_offered": [name for name, result in protected.items()
+                                         if result["guided_offered"]],
+            "manual_path_unverified": True, "write_boundary_verified": False}
 
 
 def frame(qmp, output, name, records):
@@ -189,21 +303,26 @@ def main():
     with tempfile.TemporaryDirectory(prefix="localzet-interactive-") as temp:
         scratch = Path(temp)
         target, control = create_disks(scratch)
-        report["before"] = {p.name: digest(p) for p in (target, control)}
+        protected = create_protected_disks(scratch)
+        disks = (target, control, *protected)
+        report["before"] = {p.name: digest(p) for p in disks}
         serial = args.out / "guest-serial.log"
         stderr = args.out / "qemu-stderr.log"
         monitor = scratch / "qmp.sock"
         agent_socket = scratch / "agent.sock"
+        evidence_file = args.out / "guest-storage-evidence.jsonl"
         command = ["qemu-system-x86_64", "-machine", "q35", "-accel", accel,
                    "-cpu", "host" if accel == "kvm" else "max", "-m", "6144", "-smp", "2",
                    "-nic", "user,model=virtio-net-pci", "-device", f"virtio-vga,xres={WIDTH},yres={HEIGHT},edid=on",
                    "-device", "qemu-xhci,id=xhci", "-device", "usb-tablet,bus=xhci.0",
                    "-device", "virtio-serial-pci", "-chardev", f"socket,id=visual-control,path={agent_socket},server=on,wait=off",
                    "-device", "virtserialport,chardev=visual-control,name=org.localzet.visual-test",
+                   "-chardev", f"file,id=installer-evidence,path={evidence_file}",
+                   "-device", "virtserialport,chardev=installer-evidence,name=org.localzet.installer-evidence",
                    "-display", "none", "-monitor", "none", "-no-reboot",
                    "-qmp", f"unix:{monitor},server=on,wait=off", "-serial", f"file:{serial}",
                    "-cdrom", str(iso), "-boot", "order=d",
-                   *disk_arguments(scratch, target, control)]
+                   *disk_arguments(scratch, target, control, protected)]
         if args.firmware == "uefi":
             variables = scratch / "vars.fd"
             shutil.copyfile(args.ovmf_vars, variables)
@@ -286,6 +405,11 @@ def main():
                         raise RuntimeError("inactive navigation frame")
                 else:
                     raise RuntimeError("guided disk chooser not reached within navigation limit")
+                deadline = time.monotonic() + 45
+                while time.monotonic() < deadline:
+                    if any(r.get("type") == "storage" for r in read_evidence(evidence_file)):
+                        break
+                    time.sleep(1)
             except Exception as error:
                 report["error"] = str(error)
                 if qmp:
@@ -306,11 +430,23 @@ def main():
                     agent.close()
                 if qmp:
                     qmp.close()
-                report["after"] = {p.name: digest(p) for p in (target, control)}
+                guest_records = read_evidence(evidence_file)
+                storage_record = next((r for r in guest_records if r.get("type") == "storage"), None)
+                try:
+                    report["backend_assessment"] = assess_backend(storage_record or {})
+                except (KeyError, TypeError, ValueError) as error:
+                    report["backend_assessment_error"] = str(error)
+                report["after"] = {p.name: digest(p) for p in disks}
                 report["disks_unchanged"] = report["before"] == report["after"]
                 (args.out / "manifest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
                 if not report["disks_unchanged"]:
                     raise RuntimeError("a disposable disk changed before final confirmation")
+                if "error" not in report:
+                    if "backend_assessment_error" in report:
+                        raise RuntimeError(report["backend_assessment_error"])
+                    if report["backend_assessment"]["protected_guided_offered"]:
+                        raise RuntimeError("protected disk offered by real guided storage API: " +
+                                           repr(report["backend_assessment"]["protected_guided_offered"]))
     print("Discovery evidence captured; visual review and destructive confirmation remain blocked.", flush=True)
 
 

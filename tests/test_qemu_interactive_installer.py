@@ -34,6 +34,67 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         for value in ("install", "erase disk", "confirm", "установить", "стереть диск"):
             self.assertNotIn(value, interactive.NEXT)
 
+    def test_backend_assessment_distinguishes_actual_guided_candidates_from_policy(self):
+        def disk(serial, path, **kwargs):
+            return {"type": "disk", "serial": serial, "path": path, **kwargs}
+        record = {"type": "storage", "live_source": "/dev/sr0",
+                  "inventory": {"blockdevices": [
+                      disk(interactive.TARGET_SERIAL, "/dev/vda"),
+                      disk(interactive.CONTROL_SERIAL, "/dev/vdb", pttype="gpt",
+                           children=[{"fstype": "ext4"}]),
+                      disk(interactive.READONLY_SERIAL, "/dev/vdc", ro=True),
+                      disk(interactive.LUKS_SERIAL, "/dev/vdd", fstype="crypto_LUKS"),
+                      {"type": "rom", "path": "/dev/sr0", "ro": True},
+                  ]},
+                  "storage": {"status": "DONE", "disks": [
+                      {"id": "target", "path": "/dev/vda"},
+                      {"id": "control", "path": "/dev/vdb"},
+                      {"id": "encrypted", "path": "/dev/vdd"},
+                  ]},
+                  "guided": {"status": "DONE", "targets": [
+                      {"disk_id": "target", "allowed": ["DIRECT"]},
+                      {"disk_id": "control", "allowed": ["DIRECT"]},
+                      {"disk_id": "encrypted", "allowed": ["DIRECT"]},
+                      {"allowed": ["MANUAL"]},
+                  ]}}
+        result = interactive.assess_backend(record)
+        self.assertEqual(result["protected_guided_offered"], [interactive.LUKS_SERIAL])
+        self.assertTrue(result["manual_path_unverified"])
+        self.assertFalse(result["write_boundary_verified"])
+        record["guided"]["targets"][2]["allowed"] = []
+        self.assertEqual(interactive.assess_backend(record)["protected_guided_offered"], [])
+        record["guided"]["targets"][0]["allowed"] = []
+        with self.assertRaisesRegex(ValueError, "positive control"):
+            interactive.assess_backend(record)
+
+    def test_readonly_fixture_is_enforced_by_qemu_not_only_metadata(self):
+        with tempfile.TemporaryDirectory() as temp:
+            scratch = Path(temp)
+            target, control, readonly, luks = [scratch / name for name in
+                                              ("target.raw", "control.raw", "readonly.raw", "luks.raw")]
+            for path in (target, control, readonly, luks):
+                path.touch()
+            args = interactive.disk_arguments(scratch, target, control, (readonly, luks))
+            self.assertIn(f"if=none,id=readonly,file={readonly},format=raw,readonly=on", args)
+            self.assertIn("virtio-blk-pci,drive=luks,serial=LZ_UI_LUKS", args)
+            with self.assertRaises(ValueError):
+                interactive.disk_arguments(scratch, target, control, (target, luks))
+
+    def test_guest_probe_rejects_non_get_allowlist_and_is_not_in_regular_builder(self):
+        root = SCRIPTS.parent
+        probe = root / "packaging/installer/interactive-evidence.py"
+        spec = importlib.util.spec_from_file_location("evidence", probe)
+        evidence = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(evidence)
+        with self.assertRaisesRegex(ValueError, "unapproved"):
+            evidence.get_json("/storage/v2/reset")
+        unit = (root / "packaging/installer/localzet-interactive-evidence.service").read_text()
+        self.assertIn("ConditionKernelCommandLine=boot=casper", unit)
+        self.assertIn("ConditionKernelCommandLine=localzet.visual-test=1", unit)
+        self.assertIn("ConditionVirtualization=vm", unit)
+        self.assertNotIn("interactive-evidence.py", (root / "packaging/live/customize-rootfs.sh").read_text())
+        self.assertNotIn("interactive-evidence.py", (root / "scripts/build-live-rootfs.sh").read_text())
+
     def test_only_distinct_regular_scratch_disks(self):
         with tempfile.TemporaryDirectory() as temp:
             scratch = Path(temp)

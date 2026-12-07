@@ -238,7 +238,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y acl curl gpgv mmdebstrap ubuntu-keyring snapd squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf initramfs-tools-core fdisk e2fsprogs
+          sudo apt-get install -y acl curl gpgv mmdebstrap ubuntu-keyring snapd squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf initramfs-tools-core fdisk e2fsprogs cryptsetup-bin
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
@@ -288,6 +288,12 @@ jobs:
             LOCALZET_BASE_ISO="$LOCALZET_BASE_ISO" LOCALZET_LIVE_VISUAL_TEST=1 \
             bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/interactive-root" 2>&1 | tee dist/interactive-build.log
           test ! -e "$RUNNER_TEMP/interactive-root/usr/lib/localzet/vm-installed-ready.sh"
+          # Evidence collector exists only in this private disposable visual build.
+          sudo install -D -m 0644 packaging/installer/interactive-evidence.py \
+            "$RUNNER_TEMP/interactive-root/usr/lib/localzet/interactive-evidence.py"
+          sudo install -D -m 0644 packaging/installer/localzet-interactive-evidence.service \
+            "$RUNNER_TEMP/interactive-root/usr/lib/systemd/system/localzet-interactive-evidence.service"
+          sudo systemctl --root="$RUNNER_TEMP/interactive-root" enable localzet-interactive-evidence.service
           sudo bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/interactive-root" \
             "$RUNNER_TEMP/localzet-interactive-test.iso" "$LOCALZET_BASE_ISO" 2>&1 | tee dist/interactive-assemble.log
           sudo rm -rf -- "$RUNNER_TEMP/interactive-root"

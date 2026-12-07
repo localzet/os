@@ -176,10 +176,16 @@ class UbuntuIsoLayerTests(unittest.TestCase):
             {"path": "minimal.squashfs"}, available, boot_layer=leaf),
             ["minimal.squashfs", "minimal.ru.squashfs",
              "minimal.standard.squashfs", "minimal.standard.live.squashfs"])
-        self.assertEqual(subprocess.run(
+        self.write_metadata({"default": True, "type": "fsimage-layered", "path": "minimal.squashfs"})
+        file_list = self.root / "files"
+        file_list.write_text("\n".join(sorted(available)), encoding="utf-8")
+        cli = subprocess.run(
             [sys.executable, str(ROOT / "scripts/ubuntu_iso_layers.py"),
-             "rootfs-layers", str(self.metadata), str(self.root / "files"),
-             "--boot-config", str(grub)], capture_output=True).returncode, 2)
+             "rootfs-layers", str(self.metadata), str(file_list),
+             "--boot-config", str(grub)], capture_output=True, text=True, check=True)
+        self.assertEqual(cli.stdout.splitlines(),
+                         ["minimal.squashfs", "minimal.ru.squashfs",
+                          "minimal.standard.squashfs", "minimal.standard.live.squashfs"])
 
     def test_upstream_boot_layer_fails_closed_for_dynamic_missing_or_conflicting_paths(self):
         grub = self.root / "upstream-grub.cfg"

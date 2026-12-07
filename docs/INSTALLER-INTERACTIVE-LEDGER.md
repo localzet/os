@@ -50,3 +50,25 @@ Initial draft commit 42c0b269: [P0 source checks](https://github.com/localzet/os
 - Remove the existing experimental Live workflow's ISO artifact upload while this gate remains blocked. Only diagnostic artifacts are uploaded.
 
 Source checks, corrected normal Live boot, backend observations and fresh install smoke on the new head are still required. The initial GNOME Initial Setup screenshot is retained as negative evidence, not marked as UI acceptance.
+
+## Real backend guided eligibility probe
+
+A CI-only one-way virtio evidence channel captures actual guest `lsblk`,
+mounted optical source, installed Desktop Bootstrap revision and **GET** responses
+from the actual Subiquity `/storage/v2` and `/storage/v2/guided` Unix socket.
+The helper is not installed by the normal rootfs builder, runs only in an
+instrumented Casper QEMU guest, has no writable API methods, and excludes
+configured choices from evidence. Source references:
+[client endpoints](https://github.com/canonical/ubuntu-desktop-provision/blob/a953ec166c7a0d6fa76ef69467510fe9bee84126/packages/subiquity_client/lib/src/client.dart),
+[actual live socket](https://github.com/canonical/ubuntu-desktop-provision/blob/a953ec166c7a0d6fa76ef69467510fe9bee84126/packages/subiquity_client/lib/src/server/paths.dart).
+
+The two original 40 GiB disks are supplemented with equally sized disposable
+read-only and real LUKS-signature images. The RO fixture is attached with
+QEMU readonly=on, not a synthetic property; LUKS is formatted only in a fresh
+scratch file with an ephemeral random key. All four raw images must retain
+their whole-file SHA-256. The probe verifies the fixture signatures in the
+guest and requires a positive eligible blank target; it fails discovery if
+the protected devices or mounted Live optical medium are offered for a guided
+operation. Candidate exclusion does not establish refusal of manual partitioning
+or final writes; RAID, LVM, separately mounted data disk and final write-boundary
+tests still need actual VM coverage. No final confirmation is automated.
