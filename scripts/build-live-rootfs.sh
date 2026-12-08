@@ -162,12 +162,9 @@ EOF
     rm -f -- "$root/etc/resolv.conf"
     install -m 0644 "$build/resolv.conf.host" "$root/etc/resolv.conf"
     chroot "$root" apt-get "${apt_options[@]}" update
-    extra_packages=(lvm2)
+    chroot "$root" apt-get "${apt_options[@]}" install --yes --no-install-recommends --no-upgrade lvm2
     if [[ "$profile" == live && "${LOCALZET_LIVE_VISUAL_TEST:-0}" == 1 ]]; then
-        extra_packages+=(python3-pyatspi)
-    fi
-    chroot "$root" apt-get "${apt_options[@]}" install --yes --no-install-recommends --no-upgrade "${extra_packages[@]}"
-    if [[ "$profile" == live && "${LOCALZET_LIVE_VISUAL_TEST:-0}" == 1 ]]; then
+        chroot "$root" apt-get "${apt_options[@]}" install --yes --no-install-recommends --no-upgrade python3-pyatspi
         chroot "$root" /usr/bin/python3 -c 'import pyatspi; import gi'
         echo "PASS: disposable Live accessibility agent dependencies import"
     fi
