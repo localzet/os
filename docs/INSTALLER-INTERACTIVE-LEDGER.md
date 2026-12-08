@@ -120,3 +120,7 @@ is historical, not evidence that the new candidate boots.
 ## Evidence binding hardening
 
 While the upstream seed candidate runs, tighten discovery: every backend disk path must bind uniquely to an observed disposable fixture or the mounted optical medium. Unknown paths/aliases and diskless guided candidates other than MANUAL fail closed rather than being interpreted as protected-device exclusion. A recognized but unchanged desktop frame no longer counts as a successful installer launch. These are observation/test guard changes, not backend enforcement or proof of refusal.
+
+## Live initramfs profile correction
+
+[Installation smoke #540](https://github.com/localzet/os/actions/runs/48019849630) interactive job and [Live run](https://github.com/localzet/os/actions/runs/48019849650) passed native seed validation (`ubuntu-desktop-bootstrap_665.snap`) and reached the Localzet customizer. Both failed before ISO assembly with `No initramfs found`: the Live-only layer does not carry the installed-system initramfs. The corrected candidate requires a verified upstream Casper initrd and checks Intel VMD for the Live profile, skips the installed initramfs generation only for that profile, and keeps mandatory installed initramfs generation/validation on the install profile. Assembly checks the Live module tree against the installed kernel release, checks the installed kernel against the verified source ISO, and verifies VMD in the original Casper initrd. No live boot or installer safety acceptance yet.

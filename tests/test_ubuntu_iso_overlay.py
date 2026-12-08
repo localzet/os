@@ -304,6 +304,48 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
             self.assertIn("-t tmpfs -o mode=755 tmpfs", mounted)
             self.assertIn("update-initramfs -u -k all", command_log.read_text(encoding="utf-8"))
 
+            # A Live-only root has no installed initramfs. It must use the
+            # independently verified upstream one without running chroot
+            # update-initramfs or mounting runtime filesystems.
+            (rootfs / "boot/initrd.img-test").unlink()
+            casper = base / "upstream-initrd"
+            casper.write_bytes(b"upstream initrd")
+            native = stub_bin / "lsinitramfs"
+            native.write_text("#!/bin/sh\nprintf '%s\\n' 'usr/lib/modules/test/kernel/drivers/pci/controller/vmd.ko'\n")
+            native.chmod(0o755)
+            live_env = env | {
+                "LOCALZET_ROOTFS_PROFILE": "live",
+                "LOCALZET_DISPOSABLE_VM": "1",
+                "LOCALZET_BASE_ISO_VERIFIED": "1",
+                "LOCALZET_CASPER_INITRD": str(casper),
+            }
+            command_log.write_text("")
+            mount_log.write_text("")
+            live = subprocess.run(
+                ["bash", str(ROOT / "packaging/live/customize-rootfs.sh"), str(rootfs)],
+                env=live_env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(live.returncode, 0, live.stdout + live.stderr)
+            self.assertIn("PASS: Live profile uses verified upstream Casper initrd", live.stdout)
+            self.assertNotIn("update-initramfs", command_log.read_text())
+            self.assertEqual(mount_log.read_text(), "")
+            self.assertFalse((rootfs / "boot/initrd.img-test").exists())
+            denied = subprocess.run(
+                ["bash", str(ROOT / "packaging/live/customize-rootfs.sh"), str(rootfs)],
+                env=live_env | {"LOCALZET_BASE_ISO_VERIFIED": "0"},
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(denied.returncode, 0)
+            self.assertIn("requires a verified upstream Casper initrd", denied.stderr)
+            native.write_text("#!/bin/sh\nprintf '%s\\n' 'no-vmd-driver'\n")
+            denied = subprocess.run(
+                ["bash", str(ROOT / "packaging/live/customize-rootfs.sh"), str(rootfs)],
+                env=live_env, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(denied.returncode, 0)
+            self.assertIn("missing from verified Casper initrd", denied.stderr)
+            (rootfs / "boot/initrd.img-test").write_bytes(b"initrd")
+
             failing_env = env | {
                 "FAIL_UPDATE_INITRAMFS": "1",
                 "FAIL_UNMOUNT_TARGET": str(rootfs / "run"),

@@ -23,11 +23,12 @@ if [[ -n "$base_iso" ]]; then
     }
     base_iso="$(realpath -e -- "$base_iso")"
     tools=(xorriso dpkg-deb chroot systemctl python3 mount umount mountpoint cp snap)
-    if [[ "$profile" == live ]]; then tools+=(unmkinitramfs); fi
+    if [[ "$profile" == live ]]; then tools+=(unmkinitramfs lsinitramfs); fi
     if [[ "$profile" == install && "${LOCALZET_LIVE_VISUAL_TEST:-0}" == 1 ]]; then
         echo "Visual test instrumentation is forbidden in the installed source" >&2; exit 2
     fi
 else
+    [[ "$profile" == install ]] || { echo "Live profile requires a verified base ISO" >&2; exit 2; }
     tools=(mmdebstrap dpkg-deb chroot systemctl mount umount)
     keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
     [[ -r "$keyring" ]] || { echo "Missing Ubuntu archive keyring" >&2; exit 2; }
@@ -185,7 +186,8 @@ EOF
         ! grep -Eq '^UBUNTU_CODENAME=resolute$' "$source_os_release"; then
             echo "Unsupported base image: expected Ubuntu 26.04 (resolute)" >&2; exit 2;
     fi
-    bash "$repo/packaging/live/customize-rootfs.sh" "$root"
+    LOCALZET_ROOTFS_PROFILE="$profile" LOCALZET_CASPER_INITRD="$build/upstream-initrd" \
+        bash "$repo/packaging/live/customize-rootfs.sh" "$root"
     printf '%s\n' "$profile" > "$root/usr/lib/localzet/rootfs-profile"
 else
 # Use a minimal GNOME stack, not the Ubuntu-branded desktop metapackage.
