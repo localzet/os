@@ -165,27 +165,42 @@ def assess_backend(record):
         raise ValueError("existing GPT/ext4 control fixture not detected")
     if not isinstance(storage.get("disks"), list) or not isinstance(guided.get("targets"), list):
         raise ValueError("malformed backend response")
+    media_path = record.get("live_source")
+    if not any(d.get("type") == "rom" and d.get("path") == media_path and
+               d.get("ro") is True for d in devices):
+        raise ValueError("could not bind mounted Live optical medium to guest inventory")
+    fixture_paths = [d.get("path") for d in physical] + [media_path]
+    if (any(not isinstance(path, str) or not re.fullmatch(r"/dev/[a-zA-Z0-9_-]+", path)
+            for path in fixture_paths) or len(set(fixture_paths)) != len(fixture_paths)):
+        raise ValueError("ambiguous or invalid guest fixture path")
     disk_paths = {}
     disk_ids = set()
     for disk in storage["disks"]:
         disk_id = disk.get("id")
         path = disk.get("path")
-        if not isinstance(disk_id, str) or disk_id in disk_ids:
+        if not isinstance(disk_id, str) or not disk_id or disk_id in disk_ids:
             raise ValueError("ambiguous backend disk id")
         disk_ids.add(disk_id)
-        if path:
-            if path in disk_paths:
-                raise ValueError("ambiguous backend disk path")
-            disk_paths[path] = disk_id
+        # Absence is meaningful only if every backend disk can be bound to
+        # exactly one observed fixture. Unknown aliases must fail closed;
+        # never infer a device identity from a label or enumeration order.
+        if not isinstance(path, str) or path not in fixture_paths:
+            raise ValueError(f"unbound backend disk path: {path!r}")
+        if path in disk_paths:
+            raise ValueError("ambiguous backend disk path")
+        disk_paths[path] = disk_id
     offered = {}
     for target in guided["targets"]:
         allowed = target.get("allowed")
-        if not isinstance(allowed, list):
+        if not isinstance(allowed, list) or any(
+                not isinstance(capability, str) or not capability for capability in allowed):
             raise ValueError("unknown guided capability list")
         disk_id = target.get("disk_id")
         if disk_id is None:
+            if allowed != ["MANUAL"]:
+                raise ValueError("unbound guided candidate is not the manual option")
             continue  # Manual mode has no disk id: cannot prove manual exclusion.
-        if disk_id not in disk_ids:
+        if not isinstance(disk_id, str) or disk_id not in disk_ids:
             raise ValueError("guided target references unknown backend disk")
         offered.setdefault(disk_id, set()).update(str(capability) for capability in allowed)
 
@@ -199,10 +214,6 @@ def assess_backend(record):
     target = observation(by_serial[TARGET_SERIAL]["path"])
     if not target["guided_offered"]:
         raise ValueError("positive control target is not offered for guided install")
-    media_path = record.get("live_source")
-    if not any(d.get("type") == "rom" and d.get("path") == media_path and
-               d.get("ro") is True for d in devices):
-        raise ValueError("could not bind mounted Live optical medium to guest inventory")
     protected = {READONLY_SERIAL: observation(by_serial[READONLY_SERIAL]["path"]),
                  LUKS_SERIAL: observation(by_serial[LUKS_SERIAL]["path"]),
                  "live-medium": observation(media_path)}
@@ -353,8 +364,9 @@ def main():
                         break
                     if time.monotonic() >= deadline:
                         break
-                if not current or not current["active_frame"] or not current["screen"]:
-                    raise RuntimeError("no recognized real installer screen after launch")
+                if (not current or not current["active_frame"] or not current["screen"]
+                        or current["sha256"] == desktop["sha256"]):
+                    raise RuntimeError("no distinct recognized real installer screen after launch")
                 for step in range(12):
                     screen = current["screen"]
                     if screen == "guided-storage":

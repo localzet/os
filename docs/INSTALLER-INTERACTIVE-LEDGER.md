@@ -116,3 +116,7 @@ is historical, not evidence that the new candidate boots.
 ## Seed conflict after corrected Live-layer discovery
 
 [Installation smoke #539](https://github.com/localzet/os/actions/runs/47856373362) and [Live ISO #659](https://github.com/localzet/os/actions/runs/47856373413) reached extraction of all four resolved upstream Live layers and failed before VM launch: `Snap 'ubuntu-desktop-bootstrap' is already present in the seed manifest`. This is a genuine existing upstream seed, not a reason to suppress duplicate checks. The new candidate preserves the original Live seed byte-for-byte, rejects malformed or unsafe installer entries, and calls native `snap debug validate-seed` to validate the assertion chain, digests and dependencies. Installed source must lack the installer seed entry; the bootstrap cloud-init patch is now applied only to the Live root. No snap download or replacement during the image build. The native seed validator and actual boot still require fresh CI evidence.
+
+## Evidence binding hardening
+
+While the upstream seed candidate runs, tighten discovery: every backend disk path must bind uniquely to an observed disposable fixture or the mounted optical medium. Unknown paths/aliases and diskless guided candidates other than MANUAL fail closed rather than being interpreted as protected-device exclusion. A recognized but unchanged desktop frame no longer counts as a successful installer launch. These are observation/test guard changes, not backend enforcement or proof of refusal.

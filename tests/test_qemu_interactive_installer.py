@@ -66,6 +66,21 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         record["guided"]["targets"][0]["allowed"] = []
         with self.assertRaisesRegex(ValueError, "positive control"):
             interactive.assess_backend(record)
+        record["guided"]["targets"][0]["allowed"] = ["DIRECT"]
+        # An unmapped device cannot be treated as an excluded protected disk.
+        for path in (None, "/dev/disk/by-id/unknown", "/dev/vdz", ""):
+            with self.subTest(path=path):
+                record["storage"]["disks"][2]["path"] = path
+                with self.assertRaisesRegex(ValueError, "unbound backend disk path"):
+                    interactive.assess_backend(record)
+        record["storage"]["disks"][2]["path"] = "/dev/vdd"
+        record["guided"]["targets"].append({"allowed": ["DIRECT"]})
+        with self.assertRaisesRegex(ValueError, "unbound guided candidate"):
+            interactive.assess_backend(record)
+        record["guided"]["targets"].pop()
+        record["guided"]["targets"].append({"disk_id": "unseen", "allowed": ["DIRECT"]})
+        with self.assertRaisesRegex(ValueError, "unknown backend disk"):
+            interactive.assess_backend(record)
 
     def test_readonly_fixture_is_enforced_by_qemu_not_only_metadata(self):
         with tempfile.TemporaryDirectory() as temp:
