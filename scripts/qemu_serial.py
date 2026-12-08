@@ -1,5 +1,6 @@
 """Helpers for exact readiness markers in QEMU serial output."""
 import re
+from pathlib import Path
 
 
 _ANSI_CONTROL_SEQUENCE = re.compile(
@@ -35,3 +36,21 @@ def serial_integer(data: bytes, key: bytes) -> int | None:
     if len(values) != 1:
         return None
     return int(values.pop())
+
+
+INSTALLED_EVIDENCE_PORT = "org.localzet.installed-evidence"
+INSTALLED_FAILURE_PREFIX = b"LOCALZET_INSTALLED_FAILED"
+
+
+def installed_evidence_args(log: Path) -> list[str]:
+    """One-way, non-console result channel for the detached test VM."""
+    if log.exists() or log.is_symlink() or "," in str(log):
+        raise ValueError("expected a fresh installed evidence log path")
+    return ["-device", "virtio-serial-pci",
+            "-chardev", f"file,id=installed-evidence,path={log}",
+            "-device", f"virtserialport,chardev=installed-evidence,name={INSTALLED_EVIDENCE_PORT}"]
+
+
+def installed_failure(data: bytes) -> bytes | None:
+    return next((line for line in normalized_serial_lines(data)
+                 if line.startswith(INSTALLED_FAILURE_PREFIX + b" ")), None)

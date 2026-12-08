@@ -1,6 +1,8 @@
 [Unit]
 Description=Capture Localzet disposable installer diagnostics
 ConditionVirtualization=vm
+ConditionKernelCommandLine=boot=casper
+ConditionKernelCommandLine=autoinstall
 
 [Timer]
 OnBootSec=90s

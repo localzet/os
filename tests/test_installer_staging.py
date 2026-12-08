@@ -50,6 +50,10 @@ class InstallerStagingTests(unittest.TestCase):
         self.assertIn("After=cloud-config.service display-manager.service", installed_service)
         self.assertIn("LOCALZET_INSTALLED_CHECKS_STARTED", ready)
         self.assertIn("LOCALZET_INSTALLED_FAILED", ready)
+        self.assertIn("/dev/virtio-ports/org.localzet.installed-evidence", ready)
+        self.assertNotIn("exec > /dev/ttyS0", ready)
+        self.assertIn("ConditionVirtualization=vm", installed_service)
+        self.assertIn("ConditionKernelCommandLine=!boot=casper", installed_service)
 
     def test_install_test_image_contains_bios_grub_modules(self):
         builder = (ROOT / "scripts/build-live-rootfs.sh").read_text()
