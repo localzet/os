@@ -169,25 +169,13 @@ EOF
     [[ -x "$root/usr/sbin/pvscan" || -x "$root/sbin/pvscan" ]] || {
         echo "Live installer is missing the LVM pvscan probe" >&2; exit 2;
     }
-    snap download --stable --target-directory="$build" core22
-    core_snaps=("$build"/core22_*.snap)
-    core_assertions=("$build"/core22_*.assert)
-    [[ ${#core_snaps[@]} == 1 && ${#core_assertions[@]} == 1 ]] || {
-        echo "Snap Store download did not produce one asserted core22 revision" >&2; exit 2;
-    }
-    python3 "$repo/scripts/snap_seed.py" "$root" "${core_snaps[0]}" \
-        "${core_assertions[0]}" --name core22 --channel stable
-    snap download --stable --target-directory="$build" ubuntu-desktop-bootstrap
-    bootstrap_snaps=("$build"/ubuntu-desktop-bootstrap_*.snap)
-    bootstrap_assertions=("$build"/ubuntu-desktop-bootstrap_*.assert)
-    [[ ${#bootstrap_snaps[@]} == 1 && ${#bootstrap_assertions[@]} == 1 ]] || {
-        echo "Snap Store download did not produce one asserted Desktop Bootstrap revision" >&2; exit 2;
-    }
-    python3 "$repo/scripts/snap_seed.py" "$root" "${bootstrap_snaps[0]}" \
-        "${bootstrap_assertions[0]}" --name ubuntu-desktop-bootstrap --channel stable --classic
-    if ! find "$root/var/lib/snapd/seed/snaps" -type f -name 'ubuntu-desktop-bootstrap_*.snap' -print -quit 2>/dev/null | grep -q .; then
-        echo "Desktop Bootstrap payload was not added to the first-boot snap seed" >&2
-        exit 2
+    # The complete verified upstream Live layer already provides an asserted
+    # Desktop Bootstrap seed and its dependencies. Preserve its exact revision.
+    # Installed sources must not acquire the Live installer.
+    if [[ "$profile" == live ]]; then
+        python3 "$repo/scripts/snap_seed.py" "$root" --name ubuntu-desktop-bootstrap --verify-existing
+    else
+        python3 "$repo/scripts/snap_seed.py" "$root" --name ubuntu-desktop-bootstrap --verify-absent
     fi
     source_os_release="$root/usr/lib/os-release"
     [[ -f "$source_os_release" ]] || source_os_release="$root/etc/os-release"

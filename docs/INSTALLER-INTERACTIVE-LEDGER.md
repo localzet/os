@@ -112,3 +112,7 @@ and [installation/discovery](https://github.com/localzet/os/actions/runs/4785617
 runs were queued or in progress at the time of this entry. The preceding
 [436-test source run](https://github.com/localzet/os/actions/runs/47854423760)
 is historical, not evidence that the new candidate boots.
+
+## Seed conflict after corrected Live-layer discovery
+
+[Installation smoke #539](https://github.com/localzet/os/actions/runs/47856373362) and [Live ISO #659](https://github.com/localzet/os/actions/runs/47856373413) reached extraction of all four resolved upstream Live layers and failed before VM launch: `Snap 'ubuntu-desktop-bootstrap' is already present in the seed manifest`. This is a genuine existing upstream seed, not a reason to suppress duplicate checks. The new candidate preserves the original Live seed byte-for-byte, rejects malformed or unsafe installer entries, and calls native `snap debug validate-seed` to validate the assertion chain, digests and dependencies. Installed source must lack the installer seed entry; the bootstrap cloud-init patch is now applied only to the Live root. No snap download or replacement during the image build. The native seed validator and actual boot still require fresh CI evidence.

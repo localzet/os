@@ -107,16 +107,8 @@ else
     source_name=filesystem
 fi
 if [[ -n "$base" ]]; then
-    # Patch both roots independently before packing them.
+    # Only the booted Live root runs the installer; leave installed cloud-init untouched.
     helper="$repo/scripts/ubuntu_iso_layers.py"
-    shopt -s nullglob
-    root_cloud_init_modules=("$root"/usr/lib/python*/site-packages/cloudinit/config/cc_ubuntu_autoinstall.py \
-                            "$root"/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py)
-    shopt -u nullglob
-    [[ ${#root_cloud_init_modules[@]} == 1 && -f "${root_cloud_init_modules[0]}" ]] || {
-        echo "Expected one Localzet root cloud-init Ubuntu autoinstall module" >&2; exit 2;
-    }
-    python3 "$helper" enable-desktop-bootstrap-autoinstall "${root_cloud_init_modules[0]}"
     shopt -s nullglob
     live_cloud_init_modules=("$live_root"/usr/lib/python*/site-packages/cloudinit/config/cc_ubuntu_autoinstall.py "$live_root"/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py)
     shopt -u nullglob

@@ -361,8 +361,10 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         try:
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("/casper/install-sources.yaml", result.stderr)
-            patched_module = Path(temporary.name) / "rootfs/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py"
+            patched_module = Path(temporary.name) / "live-rootfs/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py"
             self.assertIn("ubuntu-desktop-bootstrap", patched_module.read_text(encoding="utf-8"))
+            installed_module = Path(temporary.name) / "rootfs/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py"
+            self.assertNotIn("ubuntu-desktop-bootstrap", installed_module.read_text(encoding="utf-8"))
             self.assertFalse((Path(temporary.name) / "out.iso").exists())
         finally:
             temporary.cleanup()
@@ -380,10 +382,11 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn('"$stage/tree/boot/grub/grub.cfg" --layer "$casper_layer"', assembler)
         self.assertNotIn('"$stage/base-grub.cfg"', assembler)
         self.assertIn('casper_layer=localzet-live.squashfs', assembler)
-        root_patch = 'python3 "$helper" enable-desktop-bootstrap-autoinstall "${root_cloud_init_modules[0]}"'
+        root_patch = 'python3 "$helper" enable-desktop-bootstrap-autoinstall "${live_cloud_init_modules[0]}"'
         self.assertIn(root_patch, assembler)
         self.assertLess(assembler.index(root_patch), assembler.index('mksquashfs "$root"'))
-        self.assertIn('"$root"/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py', assembler)
+        self.assertIn('"$live_root"/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py', assembler)
+        self.assertNotIn("root_cloud_init_modules", assembler)
         self.assertIn('Full independent squashfs', assembler)
         self.assertNotIn('unsquashfs -no-progress -dest "$live_root"', assembler)
         self.assertNotIn('localzet.live.patched.squashfs', assembler)
@@ -408,13 +411,10 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn('--boot-config "$boot_config"', builder)
         self.assertIn('lower_dirs+=("$layer_mount")', builder)
         self.assertIn('for ((left=0, right=${#lower_dirs[@]}-1;', builder)
-        self.assertIn("snap download --stable --target-directory=\"$build\" ubuntu-desktop-bootstrap", builder)
-        self.assertIn("snap download --stable --target-directory=\"$build\" core22", builder)
-        self.assertIn("--name core22 --channel stable", builder)
-        self.assertIn("--name ubuntu-desktop-bootstrap --channel stable --classic", builder)
-        self.assertIn('core_snaps=("$build"/core22_*.snap)', builder)
-        self.assertIn("-name 'ubuntu-desktop-bootstrap_*.snap'", builder)
-        self.assertIn("/var/lib/snapd/seed/snaps", builder)
+        self.assertIn('--name ubuntu-desktop-bootstrap --verify-existing', builder)
+        self.assertIn('--name ubuntu-desktop-bootstrap --verify-absent', builder)
+        self.assertNotIn('snap download', builder)
+
 
 
 if __name__ == "__main__":
