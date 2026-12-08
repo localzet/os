@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch, Mock
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -95,6 +96,32 @@ class InteractiveDiscoveryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 interactive.disk_arguments(scratch, target, control, (target, luks))
 
+    def test_graphical_frame_selects_only_reported_vt_and_rejects_console(self):
+        qmp = Mock()
+        active = {"active_frame": True}
+        with patch.object(interactive.visual, "press") as press, \
+                patch.object(interactive.time, "sleep"), \
+                patch.object(interactive, "frame", side_effect=[{"active_frame": False}, active]):
+            self.assertIs(interactive.wait_for_graphical_frame(qmp, Path("."), [], 2), active)
+            press.assert_called_once_with(qmp, "ctrl", "alt", "f2")
+            with self.assertRaises(ValueError):
+                interactive.wait_for_graphical_frame(qmp, Path("."), [], 0)
+        with patch.object(interactive.visual, "press"), patch.object(interactive.time, "sleep"), \
+                patch.object(interactive, "frame", return_value={"active_frame": False}):
+            with self.assertRaisesRegex(RuntimeError, "no active graphical"):
+                interactive.wait_for_graphical_frame(qmp, Path("."), [], 2)
+
+    def test_snap_readiness_requires_real_guest_record(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "evidence.jsonl"
+            path.write_text('{"type":"boot"}\n{"type":"snap-ready","snap_list":"ubuntu-desktop-bootstrap 665"}\n')
+            process = Mock()
+            self.assertEqual(interactive.wait_for_snap_ready(path, process)["type"], "snap-ready")
+            path.write_text('{"type":"boot"}\n')
+            process.poll.return_value = 1
+            with self.assertRaisesRegex(RuntimeError, "guest exited"):
+                interactive.wait_for_snap_ready(path, process)
+
     def test_guest_probe_rejects_non_get_allowlist_and_is_not_in_regular_builder(self):
         root = SCRIPTS.parent
         probe = root / "packaging/installer/interactive-evidence.py"
@@ -107,6 +134,7 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         self.assertIn("ConditionKernelCommandLine=boot=casper", unit)
         self.assertIn("ConditionKernelCommandLine=localzet.visual-test=1", unit)
         self.assertIn("ConditionVirtualization=vm", unit)
+        self.assertIn("snapd.seeded.service", unit)
         self.assertNotIn("interactive-evidence.py", (root / "packaging/live/customize-rootfs.sh").read_text())
         self.assertNotIn("interactive-evidence.py", (root / "scripts/build-live-rootfs.sh").read_text())
 

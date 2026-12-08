@@ -456,6 +456,8 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn('--name ubuntu-desktop-bootstrap --verify-existing', builder)
         self.assertIn('--name ubuntu-desktop-bootstrap --verify-absent', builder)
         self.assertNotIn('snap download', builder)
+        self.assertIn('extra_packages+=(python3-pyatspi)', builder)
+        self.assertIn('chroot "$root" /usr/bin/python3 -c \'import pyatspi; import gi\'', builder)
 
 
 

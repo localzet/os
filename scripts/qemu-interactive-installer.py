@@ -279,6 +279,32 @@ def click_exact(qmp, png, choices, *, bottom=False):
     ]})
 
 
+def wait_for_graphical_frame(qmp, output, records, vt):
+    """Do not classify a stale kernel console as the Wayland desktop."""
+    if not isinstance(vt, int) or not 1 <= vt <= 12:
+        raise ValueError("invalid active graphical VT")
+    # Select only the VT reported by the real guest session probe.
+    visual.press(qmp, "ctrl", "alt", f"f{vt}")
+    for attempt in range(20):
+        time.sleep(3)
+        current = frame(qmp, output, f"00-graphical-{attempt:02d}", records)
+        if current["active_frame"]:
+            return current
+    raise RuntimeError("no active graphical QMP frame after GNOME readiness")
+
+
+def wait_for_snap_ready(evidence_file, process, timeout=180):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for record in read_evidence(evidence_file):
+            if record.get("type") == "snap-ready" and record.get("snap_list"):
+                return record
+        if process.poll() is not None:
+            raise RuntimeError("guest exited before installer snap was ready")
+        time.sleep(2)
+    raise RuntimeError("installer snap readiness not observed in guest evidence")
+
+
 def launch(qmp):
     visual.press(qmp, "alt", "f2")
     time.sleep(1)
@@ -347,26 +373,35 @@ def main():
                 agent = visual.GuestControl(agent_socket, timeout=30)
                 report["graphical_vt"] = visual.wait_for_ready(serial, process, 480, stderr)
                 report["wayland_agent"] = agent.wait_ready(timeout=90)
-                report["desktop"] = agent.call("desktop_ready")
-                desktop = frame(qmp, args.out, "00-live-desktop", records)
-                if not desktop["active_frame"] or not report["desktop"].get("ready"):
-                    raise RuntimeError("GNOME desktop was not visible")
-                # Allow the normal snap seed to settle; never launch a terminal.
-                time.sleep(20)
-                launch(qmp)
-                deadline = time.monotonic() + 180
-                current = None
-                for attempt in range(25):
-                    time.sleep(6)
-                    current = frame(qmp, args.out, f"01-launch-{attempt:02d}", records)
-                    if (current["active_frame"] and current["screen"]
-                            and current["sha256"] != desktop["sha256"]):
-                        break
-                    if time.monotonic() >= deadline:
-                        break
-                if (not current or not current["active_frame"] or not current["screen"]
-                        or current["sha256"] == desktop["sha256"]):
-                    raise RuntimeError("no distinct recognized real installer screen after launch")
+                desktop = wait_for_graphical_frame(qmp, args.out, records, report["graphical_vt"])
+                report["snap_ready"] = wait_for_snap_ready(evidence_file, process)
+                # The verified upstream Live session may already have started
+                # its installer. Do not start a second instance in that case.
+                current = frame(qmp, args.out, "00-after-snap-seed", records)
+                if not current["active_frame"]:
+                    raise RuntimeError("graphical frame lost while waiting for seed")
+                if current["screen"]:
+                    report["launch_method"] = "upstream-autostart"
+                else:
+                    report["desktop"] = agent.call("desktop_ready")
+                    if not report["desktop"].get("ready"):
+                        raise RuntimeError("GNOME desktop was not ready")
+                    desktop = current
+                    report["launch_method"] = "GNOME run dialog"
+                    launch(qmp)
+                    deadline = time.monotonic() + 180
+                    current = None
+                    for attempt in range(25):
+                        time.sleep(6)
+                        current = frame(qmp, args.out, f"01-launch-{attempt:02d}", records)
+                        if (current["active_frame"] and current["screen"]
+                                and current["sha256"] != desktop["sha256"]):
+                            break
+                        if time.monotonic() >= deadline:
+                            break
+                    if (not current or not current["active_frame"] or not current["screen"]
+                            or current["sha256"] == desktop["sha256"]):
+                        raise RuntimeError("no distinct recognized real installer screen after launch")
                 for step in range(12):
                     screen = current["screen"]
                     if screen == "guided-storage":

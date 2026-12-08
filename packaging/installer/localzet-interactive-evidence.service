@@ -5,7 +5,7 @@ ConditionKernelCommandLine=boot=casper
 ConditionKernelCommandLine=localzet.visual-test=1
 ConditionKernelCommandLine=!autoinstall
 ConditionPathExists=/dev/virtio-ports/org.localzet.installer-evidence
-After=systemd-udev-trigger.service
+After=systemd-udev-trigger.service snapd.seeded.service
 
 [Service]
 Type=simple

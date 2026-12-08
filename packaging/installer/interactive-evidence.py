@@ -82,6 +82,7 @@ def main():
         emit(channel, {"type": "boot", **state})
         deadline = time.monotonic() + 540
         last_error = "not ready"
+        snap_reported = False
         while time.monotonic() < deadline:
             try:
                 devices = inventory()
@@ -90,6 +91,9 @@ def main():
                 if serials != SERIALS:
                     raise RuntimeError("unexpected physical disk inventory")
                 snap = run("snap", "list", "ubuntu-desktop-bootstrap")
+                if not snap_reported:
+                    emit(channel, {"type": "snap-ready", "snap_list": snap})
+                    snap_reported = True
                 try:
                     media = run("findmnt", "-n", "-o", "SOURCE", "/cdrom")
                 except subprocess.SubprocessError:
@@ -111,7 +115,10 @@ def main():
                 return
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError,
                     http.client.HTTPException) as error:
-                message = str(error)[:300]
+                message = str(error)
+                if isinstance(error, subprocess.CalledProcessError) and error.stderr:
+                    message += ": " + str(error.stderr).strip()
+                message = message[:500]
                 if message != last_error:
                     emit(channel, {"type": "waiting", "reason": message})
                     last_error = message

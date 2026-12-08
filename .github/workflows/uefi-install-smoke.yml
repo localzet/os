@@ -225,6 +225,7 @@ jobs:
             dist/subiquity-logs-uefi/
             dist/subiquity-logs-bios/
             dist/rootfs-build.log
+            dist/live-rootfs-build.log
             dist/iso-assemble.log
             dist/upstream/
           if-no-files-found: warn
@@ -352,6 +353,7 @@ jobs:
             dist/interactive-bios/
             dist/interactive-uefi/
             dist/interactive-build.log
+            dist/interactive-install-build.log
             dist/interactive-assemble.log
             dist/upstream/
           if-no-files-found: warn
