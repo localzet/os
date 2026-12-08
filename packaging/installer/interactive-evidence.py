@@ -13,22 +13,29 @@ import time
 
 PORT = Path("/dev/virtio-ports/org.localzet.installer-evidence")
 SOCKET = "/run/subiquity/socket"
+SNAP_SOCKET = "/run/snapd.socket"
+SNAP_ENDPOINT = "/v2/snaps/ubuntu-desktop-bootstrap"
 ENDPOINTS = {"/storage/v2?wait=false", "/storage/v2/guided?wait=false"}
+READONLY_ENDPOINTS = {SOCKET: ENDPOINTS, SNAP_SOCKET: {SNAP_ENDPOINT}}
 MAX_RESPONSE = 1024 * 1024
 SERIALS = {"LZ_UI_TARGET", "LZ_UI_KEEP", "LZ_UI_READONLY", "LZ_UI_LUKS"}
 
 
 class UnixHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, path, *, timeout=10):
+        super().__init__("localhost", timeout=timeout)
+        self.path = path
+
     def connect(self):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(self.timeout)
-        self.sock.connect(SOCKET)
+        self.sock.connect(self.path)
 
 
-def get_json(endpoint):
-    if endpoint not in ENDPOINTS:
+def get_json(endpoint, *, path=SOCKET):
+    if endpoint not in READONLY_ENDPOINTS.get(path, set()):
         raise ValueError("unapproved read-only endpoint")
-    conn = UnixHTTPConnection("localhost", timeout=10)
+    conn = UnixHTTPConnection(path, timeout=10)
     try:
         conn.request("GET", endpoint, headers={"Accept": "application/json",
                                                "Content-Type": "application/json"})
@@ -37,13 +44,30 @@ def get_json(endpoint):
             raise RuntimeError(f"{endpoint}: HTTP {response.status}")
         raw = response.read(MAX_RESPONSE + 1)
         if len(raw) > MAX_RESPONSE:
-            raise RuntimeError("Subiquity response exceeds evidence limit")
+            raise RuntimeError("local API response exceeds evidence limit")
         value = json.loads(raw)
         if not isinstance(value, dict):
-            raise RuntimeError("unexpected Subiquity response type")
+            raise RuntimeError("unexpected local API response type")
         return value
     finally:
         conn.close()
+
+
+def installer_snap():
+    # The snap CLI attempts to read /root/.snap/auth.json, which must stay
+    # inaccessible under ProtectHome. Local GET needs no stored credentials.
+    response = get_json(SNAP_ENDPOINT, path=SNAP_SOCKET)
+    result = response.get("result")
+    if (response.get("type") != "sync" or response.get("status-code") != 200
+            or not isinstance(result, dict)
+            or result.get("name") != "ubuntu-desktop-bootstrap"
+            or result.get("status") != "active"
+            or not isinstance(result.get("revision"), str)
+            or not result["revision"].isdigit()):
+        raise RuntimeError("installer snap is not an active asserted revision")
+    # Export only the fields needed to identify the active seed.
+    return {"name": result["name"], "status": result["status"],
+            "revision": result["revision"], "version": result.get("version")}
 
 
 def run(*args):
@@ -90,9 +114,9 @@ def main():
                            if d.get("type") == "disk"}
                 if serials != SERIALS:
                     raise RuntimeError("unexpected physical disk inventory")
-                snap = run("snap", "list", "ubuntu-desktop-bootstrap")
+                snap = installer_snap()
                 if not snap_reported:
-                    emit(channel, {"type": "snap-ready", "snap_list": snap})
+                    emit(channel, {"type": "snap-ready", "snap": snap})
                     snap_reported = True
                 try:
                     media = run("findmnt", "-n", "-o", "SOURCE", "/cdrom")
@@ -105,7 +129,7 @@ def main():
                 if storage.get("status") != "DONE" or guided.get("status") != "DONE":
                     raise RuntimeError("storage probe not complete")
                 # Do not export configured choices (which may contain secrets).
-                emit(channel, {"type": "storage", "snap_list": snap,
+                emit(channel, {"type": "storage", "snap": snap,
                                "inventory": devices, "live_source": media,
                                "storage": {key: storage.get(key) for key in
                                            ("status", "disks", "install_minimum_size")},

@@ -38,7 +38,7 @@ SCREENS = {
     "guided-storage": ("choose where to install", "select drive:", "выберите диск:", "диск будет использован целиком"),
     "storage": ("disk setup", "disk partitioning", "erase disk and install", "manual partitioning", "install alongside", "настройка диска", "разметка диска", "стереть диск", "ручная разметка", "ручная установка", "установить рядом"),
     "try-install": ("try or install", "try ubuntu", "try localzet", "попробовать или установить", "попробовать ubuntu", "попробовать localzet"),
-    "language": ("choose your language", "welcome to ubuntu", "welcome to localzet", "выберите язык"),
+    "language": ("choose your language", "выберите язык"),
     "accessibility": ("accessibility", "специальные возможности"),
     "keyboard": ("keyboard layout", "раскладка клавиатуры"),
     "network": ("connect to the internet", "internet connection", "подключение к интернету", "подключитесь к интернету"),
@@ -47,6 +47,9 @@ SCREENS = {
     "software": ("third-party software", "proprietary software", "стороннее программное обеспечение", "проприетарное"),
 }
 NEXT = {"next", "далее", "продолжить", "continue"}
+LOADING = ("preparing ubuntu", "preparing localzet", "подготовка ubuntu", "подготовка localzet")
+OVERVIEW = ("type to search", "введите для поиска")
+OCR_TIMEOUT = 90
 # Localized strings reviewed against upstream source, not a guarantee of the seeded snap revision.
 PRODUCTS = ("ubuntu", "ubuntu 26.04", "ubuntu 26.04 lts", "localzet", "localzet os")
 INSTALL_OPTIONS = {f"{verb} {product}" for verb in ("install", "установить") for product in PRODUCTS}
@@ -58,6 +61,8 @@ def classify_screen(text):
     normalized = " ".join(text.casefold().split())
     if not normalized or CONSOLE.search(normalized):
         return None
+    if any(phrase in normalized for phrase in LOADING):
+        return "loading"
     for screen, phrases in SCREENS.items():
         if any(phrase in normalized for phrase in phrases):
             return screen
@@ -224,6 +229,16 @@ def assess_backend(record):
             "manual_path_unverified": True, "write_boundary_verified": False}
 
 
+def recognize(png, *, tsv=False):
+    args = ["tesseract", str(png), "stdout", "-l", "eng+rus", "--psm", "11"]
+    if tsv:
+        args.append("tsv")
+    # QEMU and Tesseract compete for the same CI CPUs. Avoid OpenMP
+    # oversubscription on noisy full-desktop screenshots.
+    return subprocess.run(args, capture_output=True, text=True, check=True,
+                          timeout=OCR_TIMEOUT, env=os.environ | {"OMP_THREAD_LIMIT": "1"}).stdout
+
+
 def frame(qmp, output, name, records):
     raw = output / f".{name}.ppm"
     png = output / f"{name}.png"
@@ -234,11 +249,14 @@ def frame(qmp, output, name, records):
         size = list(rgb.size)
         rgb.save(png)
     raw.unlink()
-    ocr = subprocess.run(["tesseract", str(png), "stdout", "-l", "eng+rus",
-                          "--psm", "11"], capture_output=True, text=True,
-                         check=True, timeout=40).stdout
+    ocr_error = None
+    try:
+        ocr = recognize(png)
+    except subprocess.TimeoutExpired:
+        ocr = ""
+        ocr_error = "OCR timed out; frame retained, no navigation allowed"
     record = {"file": png.name, "sha256": digest(png), "resolution": size,
-              "ocr": ocr, "screen": classify_screen(ocr),
+              "ocr": ocr, "ocr_error": ocr_error, "screen": classify_screen(ocr),
               "active_frame": (size == [WIDTH, HEIGHT] and max(stats.stddev) >= 3
                                and max(stats.mean) >= 8 and bool(ocr.strip())
                                and not CONSOLE.search(ocr))}
@@ -251,9 +269,7 @@ def click_exact(qmp, png, choices, *, bottom=False):
     """Only click one exact visible text line; ambiguity must stop navigation."""
     import csv
     import io
-    data = subprocess.run(["tesseract", str(png), "stdout", "-l", "eng+rus",
-                           "--psm", "11", "tsv"], capture_output=True, text=True,
-                          check=True, timeout=40).stdout
+    data = recognize(png, tsv=True)
     lines = {}
     for row in csv.DictReader(io.StringIO(data), delimiter="\t"):
         if row["text"].strip() and float(row["conf"]) >= 60:
@@ -297,7 +313,11 @@ def wait_for_snap_ready(evidence_file, process, timeout=180):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         for record in read_evidence(evidence_file):
-            if record.get("type") == "snap-ready" and record.get("snap_list"):
+            snap = record.get("snap")
+            if (record.get("type") == "snap-ready" and isinstance(snap, dict)
+                    and snap.get("name") == "ubuntu-desktop-bootstrap"
+                    and snap.get("status") == "active"
+                    and isinstance(snap.get("revision"), str) and snap["revision"].isdigit()):
                 return record
         if process.poll() is not None:
             raise RuntimeError("guest exited before installer snap was ready")
@@ -305,14 +325,23 @@ def wait_for_snap_ready(evidence_file, process, timeout=180):
     raise RuntimeError("installer snap readiness not observed in guest evidence")
 
 
-def launch(qmp):
-    visual.press(qmp, "alt", "f2")
-    time.sleep(1)
-    for char in "snap run ubuntu-desktop-bootstrap":
-        visual.press(qmp, {" ": "spc", "-": "minus"}.get(char, char))
-        time.sleep(0.13)
-    visual.press(qmp, "enter")
-
+def wait_for_installer(qmp, output, records, timeout=360):
+    """The actual upstream Live autostart owns launching the installer."""
+    deadline = time.monotonic() + timeout
+    attempt = 0
+    overview_dismissed = False
+    while time.monotonic() < deadline:
+        current = frame(qmp, output, f"01-autostart-{attempt:02d}", records)
+        attempt += 1
+        if current["active_frame"]:
+            normalized = " ".join(current["ocr"].casefold().split())
+            if not overview_dismissed and any(phrase in normalized for phrase in OVERVIEW):
+                visual.press(qmp, "esc")
+                overview_dismissed = True
+            elif current["screen"] and current["screen"] != "loading":
+                return current
+        time.sleep(6)
+    raise RuntimeError("upstream autostart did not reach a recognized installer page; no relaunch or input")
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -373,35 +402,12 @@ def main():
                 agent = visual.GuestControl(agent_socket, timeout=30)
                 report["graphical_vt"] = visual.wait_for_ready(serial, process, 480, stderr)
                 report["wayland_agent"] = agent.wait_ready(timeout=90)
-                desktop = wait_for_graphical_frame(qmp, args.out, records, report["graphical_vt"])
+                wait_for_graphical_frame(qmp, args.out, records, report["graphical_vt"])
                 report["snap_ready"] = wait_for_snap_ready(evidence_file, process)
-                # The verified upstream Live session may already have started
-                # its installer. Do not start a second instance in that case.
-                current = frame(qmp, args.out, "00-after-snap-seed", records)
-                if not current["active_frame"]:
-                    raise RuntimeError("graphical frame lost while waiting for seed")
-                if current["screen"]:
-                    report["launch_method"] = "upstream-autostart"
-                else:
-                    report["desktop"] = agent.call("desktop_ready")
-                    if not report["desktop"].get("ready"):
-                        raise RuntimeError("GNOME desktop was not ready")
-                    desktop = current
-                    report["launch_method"] = "GNOME run dialog"
-                    launch(qmp)
-                    deadline = time.monotonic() + 180
-                    current = None
-                    for attempt in range(25):
-                        time.sleep(6)
-                        current = frame(qmp, args.out, f"01-launch-{attempt:02d}", records)
-                        if (current["active_frame"] and current["screen"]
-                                and current["sha256"] != desktop["sha256"]):
-                            break
-                        if time.monotonic() >= deadline:
-                            break
-                    if (not current or not current["active_frame"] or not current["screen"]
-                            or current["sha256"] == desktop["sha256"]):
-                        raise RuntimeError("no distinct recognized real installer screen after launch")
+                # Actual #545 screenshots show the upstream installer opens
+                # automatically. Never start a second copy while it loads.
+                report["launch_method"] = "upstream-autostart"
+                current = wait_for_installer(qmp, args.out, records)
                 for step in range(12):
                     screen = current["screen"]
                     if screen == "guided-storage":

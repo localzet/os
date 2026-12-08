@@ -30,6 +30,8 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         self.assertIsNone(interactive.classify_screen("Applications"))
         self.assertIsNone(interactive.classify_screen("Добро пожаловать! Русский English"))
         self.assertNotIn("install", interactive.INSTALL_OPTIONS)
+        self.assertEqual(interactive.classify_screen("Добро пожаловать в Ubuntu Подготовка Ubuntu..."), "loading")
+        self.assertIsNone(interactive.classify_screen("Welcome to Ubuntu"))
 
     def test_no_destructive_navigation_actions(self):
         for value in ("install", "erase disk", "confirm", "установить", "стереть диск"):
@@ -114,13 +116,28 @@ class InteractiveDiscoveryTests(unittest.TestCase):
     def test_snap_readiness_requires_real_guest_record(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "evidence.jsonl"
-            path.write_text('{"type":"boot"}\n{"type":"snap-ready","snap_list":"ubuntu-desktop-bootstrap 665"}\n')
+            path.write_text('{"type":"boot"}\n{"type":"snap-ready","snap":{"name":"ubuntu-desktop-bootstrap","status":"active","revision":"665"}}\n')
             process = Mock()
             self.assertEqual(interactive.wait_for_snap_ready(path, process)["type"], "snap-ready")
             path.write_text('{"type":"boot"}\n')
             process.poll.return_value = 1
             with self.assertRaisesRegex(RuntimeError, "guest exited"):
                 interactive.wait_for_snap_ready(path, process)
+
+    def test_loading_page_is_not_navigated_and_autostart_is_not_relaunched(self):
+        qmp = Mock()
+        loading = {"active_frame": True, "ocr": "Подготовка Ubuntu...", "screen": "loading"}
+        language = {"active_frame": True, "ocr": "Выберите язык", "screen": "language"}
+        with patch.object(interactive, "frame", side_effect=[loading, language]), \
+                patch.object(interactive.time, "sleep"), patch.object(interactive.visual, "press") as press:
+            self.assertIs(interactive.wait_for_installer(qmp, Path("."), []), language)
+            press.assert_not_called()
+
+    def test_ocr_uses_bounded_thread_count(self):
+        with patch.object(interactive.subprocess, "run") as run:
+            interactive.recognize(Path("frame.png"))
+            self.assertEqual(run.call_args.kwargs["env"]["OMP_THREAD_LIMIT"], "1")
+            self.assertEqual(run.call_args.kwargs["timeout"], interactive.OCR_TIMEOUT)
 
     def test_guest_probe_rejects_non_get_allowlist_and_is_not_in_regular_builder(self):
         root = SCRIPTS.parent
@@ -130,6 +147,18 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         spec.loader.exec_module(evidence)
         with self.assertRaisesRegex(ValueError, "unapproved"):
             evidence.get_json("/storage/v2/reset")
+        with self.assertRaisesRegex(ValueError, "unapproved"):
+            evidence.get_json(evidence.SNAP_ENDPOINT)
+        with self.assertRaisesRegex(ValueError, "unapproved"):
+            evidence.get_json("/storage/v2?wait=false", path=evidence.SNAP_SOCKET)
+        result = {"name": "ubuntu-desktop-bootstrap", "status": "active", "revision": "665", "version": "26.04.1", "private": "do not export"}
+        with patch.object(evidence, "get_json", return_value={"type": "sync", "status-code": 200, "result": result}) as get:
+            self.assertEqual(evidence.installer_snap()["revision"], "665")
+            self.assertNotIn("private", evidence.installer_snap())
+            get.assert_called_with(evidence.SNAP_ENDPOINT, path=evidence.SNAP_SOCKET)
+            result["status"] = "installed"
+            with self.assertRaisesRegex(RuntimeError, "not an active"):
+                evidence.installer_snap()
         unit = (root / "packaging/installer/localzet-interactive-evidence.service").read_text()
         self.assertIn("ConditionKernelCommandLine=boot=casper", unit)
         self.assertIn("ConditionKernelCommandLine=localzet.visual-test=1", unit)
