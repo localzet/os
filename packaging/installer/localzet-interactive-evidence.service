@@ -1,0 +1,21 @@
+[Unit]
+Description=Localzet disposable installer read-only evidence channel
+ConditionVirtualization=vm
+ConditionKernelCommandLine=boot=casper
+ConditionKernelCommandLine=localzet.visual-test=1
+ConditionKernelCommandLine=!autoinstall
+ConditionPathExists=/dev/virtio-ports/org.localzet.installer-evidence
+After=systemd-udev-trigger.service snapd.seeded.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -u /usr/lib/localzet/interactive-evidence.py
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

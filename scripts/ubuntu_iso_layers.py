@@ -97,14 +97,51 @@ def live_layer_path(source: dict, available_paths: Iterable[str]) -> str:
     raise IsoSourceError(f"Casper root layer missing from ISO: expected {candidate} or {path}")
 
 
-def rootfs_layer_paths(source: dict, available_paths: Iterable[str], locale: str = "ru") -> list[str]:
-    """Return install layers followed by the live-session overlay layer."""
+def upstream_boot_layer(config: str | Path, initrd_default: str | Path | None = None) -> str:
+    """Resolve the actual static Casper boot leaf from verified upstream GRUB.
+
+    Never infer a live leaf from the default Subiquity source: Ubuntu can
+    boot a different, deeper layer than the install-source catalog names.
+    """
+    text = Path(config).read_text(encoding="utf-8")
+    text = re.sub(r"\\[ \t]*\r?\n", " ", text)
+    default = None
+    if initrd_default is not None:
+        assignments = [line.strip() for line in Path(initrd_default).read_text(encoding="utf-8").splitlines()
+                       if line.strip() and not line.lstrip().startswith("#")]
+        if len(assignments) != 1 or not assignments[0].startswith("LAYERFS_PATH="):
+            raise IsoSourceError("Expected one static initramfs LAYERFS_PATH assignment")
+        default = _source_path({"path": assignments[0].split("=", 1)[1]})
+    leaves = set()
+    for line in text.splitlines():
+        if not (re.match(r"^\s*linux(?:efi)?\s", line)
+                and (re.match(r"^\s*linux(?:efi)?\s+/casper/vmlinuz(?:\s|$)", line)
+                     or re.search(r"(?<!\S)boot=casper(?:\s|$)", line))):
+            continue
+        tokens = re.findall(r"(?<!\S)layerfs-path=([^\s]+)", line)
+        if len(tokens) > 1 or (not tokens and default is None):
+            raise IsoSourceError("Upstream Casper boot entry needs a unique static layerfs-path or verified initramfs default")
+        leaves.add(_source_path({"path": tokens[0] if tokens else default}))
+    if len(leaves) != 1:
+        raise IsoSourceError(f"Expected exactly one upstream Casper boot leaf, found {sorted(leaves)}")
+    return leaves.pop()
+
+
+def rootfs_layer_paths(source: dict, available_paths: Iterable[str], locale: str = "ru",
+                       *, boot_layer: str | None = None) -> list[str]:
+    """Resolve install source and every prefix of the actual Live boot leaf."""
     available = tuple(available_paths)
-    layers = layer_paths(source, available, locale)
-    live_layer = live_layer_path(source, available)
-    if live_layer not in layers:
-        layers.append(live_layer)
-    return layers
+    if boot_layer is None:
+        # Legacy inspection callers can still ask about the catalog. Production
+        # rootfs builds must supply the independently parsed upstream GRUB leaf.
+        boot_layer = live_layer_path(source, available)
+    install_chain = layer_paths(source, available, "")
+    boot_chain = layer_paths({"path": boot_layer}, available, "")
+    if boot_chain[:len(install_chain)] != install_chain:
+        raise IsoSourceError("Default install source is not an ancestor of the upstream Casper boot leaf")
+    # Keep locale of the chosen install source immediately above that source;
+    # all remaining verified upstream boot layers retain their prefix order.
+    return layer_paths(source, available, locale) + boot_chain[len(install_chain):]
 
 
 def enable_desktop_bootstrap_autoinstall(module_path: str | Path) -> None:
@@ -348,6 +385,8 @@ def _main() -> None:
     rootfs_layers_parser.add_argument("metadata")
     rootfs_layers_parser.add_argument("file_list")
     rootfs_layers_parser.add_argument("--locale", default="ru")
+    rootfs_layers_parser.add_argument("--boot-config", required=True, help="GRUB config extracted from the verified upstream ISO")
+    rootfs_layers_parser.add_argument("--initrd-default", help="Extracted verified Casper conf/conf.d/default-layer.conf")
     live_parser = subparsers.add_parser("live-layer")
     live_parser.add_argument("metadata")
     live_parser.add_argument("file_list")
@@ -379,7 +418,8 @@ def _main() -> None:
         elif args.command == "rootfs-layers":
             source = load_install_source(args.metadata)
             paths = Path(args.file_list).read_text(encoding="utf-8").splitlines()
-            print("\n".join(rootfs_layer_paths(source, paths, args.locale)))
+            print("\n".join(rootfs_layer_paths(source, paths, args.locale,
+                                            boot_layer=upstream_boot_layer(args.boot_config, args.initrd_default))))
         elif args.command == "live-layer":
             source = load_install_source(args.metadata)
             paths = Path(args.file_list).read_text(encoding="utf-8").splitlines()

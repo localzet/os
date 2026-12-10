@@ -58,7 +58,7 @@ jobs:
           available_kib="$(df --output=avail "$RUNNER_TEMP" | tail -n 1 | tr -d ' ')"
           test "$available_kib" -ge 40000000
           sudo apt-get update
-          sudo apt-get install -y acl curl gpgv mmdebstrap ubuntu-keyring squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf python3-pil python3-numpy python3-yaml tesseract-ocr
+          sudo apt-get install -y acl curl gpgv mmdebstrap ubuntu-keyring squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf initramfs-tools-core python3-pil python3-numpy python3-yaml tesseract-ocr
           df -h
           available_kib="$(df --output=avail "$RUNNER_TEMP" | tail -n 1 | tr -d ' ')"
           test "$available_kib" -ge 32000000
@@ -101,10 +101,11 @@ jobs:
           set -o pipefail
           export TMPDIR="$RUNNER_TEMP"
           mkdir -p dist
-          sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_LIVE_VISUAL_TEST=1 LOCALZET_BASE_ISO_VERIFIED=1 LOCALZET_BASE_ISO="$LOCALZET_BASE_ISO" bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/localzet-root" 2>&1 | tee dist/rootfs-build.log
-          sudo bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/localzet-root" "$PWD/dist/localzet-dev.iso" "$LOCALZET_BASE_ISO" 2>&1 | tee dist/iso-assemble.log
+          sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_LIVE_VISUAL_TEST=1 LOCALZET_ROOTFS_PROFILE=live LOCALZET_BASE_ISO_VERIFIED=1 LOCALZET_BASE_ISO="$LOCALZET_BASE_ISO" bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/localzet-root" 2>&1 | tee dist/rootfs-build.log
+          sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_ROOTFS_PROFILE=install LOCALZET_BASE_ISO_VERIFIED=1 LOCALZET_BASE_ISO="$LOCALZET_BASE_ISO" bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/localzet-install-root" 2>&1 | tee dist/install-rootfs-build.log
+          sudo env LOCALZET_LIVE_ROOTFS="$RUNNER_TEMP/localzet-root" bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/localzet-install-root" "$PWD/dist/localzet-dev.iso" "$LOCALZET_BASE_ISO" 2>&1 | tee dist/iso-assemble.log
           (cd dist && sha256sum -c localzet-dev.iso.sha256)
-          sudo rm -rf -- "$RUNNER_TEMP/localzet-root"
+          sudo rm -rf -- "$RUNNER_TEMP/localzet-root" "$RUNNER_TEMP/localzet-install-root"
           rm -f -- "$LOCALZET_BASE_ISO" "$RUNNER_TEMP/ubuntu-SHA256SUMS" "$RUNNER_TEMP/ubuntu-SHA256SUMS.gpg" "$RUNNER_TEMP/ubuntu-signature.status"
           df -h
       - name: BIOS smoke
@@ -150,13 +151,4 @@ jobs:
           path: dist/gnome-visual/
           if-no-files-found: warn
           retention-days: 7
-      - name: Upload development ISO
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: localzet-live-development
-          path: |
-            dist/localzet-dev.iso
-            dist/localzet-dev.iso.sha256
-          if-no-files-found: warn
-          retention-days: 3
+      # Deliberately do not upload any ISO while installer acceptance is blocked.

@@ -1,6 +1,7 @@
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import yaml
@@ -73,6 +74,43 @@ class SnapSeedTests(unittest.TestCase):
                 self.root, self.snap, self.assertion, "ubuntu-desktop-bootstrap"
             )
         self.assertEqual(manifest.read_text(encoding="utf-8"), "snaps:\n- name: ubuntu-desktop-bootstrap\n")
+
+    def test_preserves_upstream_seed_and_invokes_native_validator(self):
+        snap_seed.add_snap(self.root, self.snap, self.assertion, "ubuntu-desktop-bootstrap", classic=True)
+        seed = self.root / "var/lib/snapd/seed"
+        before = {p.relative_to(seed): p.read_bytes() for p in seed.rglob("*") if p.is_file()}
+        with patch.object(snap_seed.subprocess, "run") as run:
+            payload = snap_seed.verify_existing_seed(self.root, "ubuntu-desktop-bootstrap")
+            self.assertEqual(payload.name, self.snap.name)
+            run.assert_called_once_with(["snap", "debug", "validate-seed", str(seed / "seed.yaml")],
+                                        check=True, timeout=300)
+        self.assertEqual(before, {p.relative_to(seed): p.read_bytes() for p in seed.rglob("*") if p.is_file()})
+
+    def test_existing_seed_absence_and_missing_live_installer_fail_closed(self):
+        self.assertIsNone(snap_seed.existing_seed_payload(self.root, "ubuntu-desktop-bootstrap"))
+        with patch.object(snap_seed.subprocess, "run") as run:
+            with self.assertRaisesRegex(snap_seed.SeedError, "lacks"):
+                snap_seed.verify_existing_seed(self.root, "ubuntu-desktop-bootstrap")
+            run.assert_not_called()
+
+    def test_existing_seed_rejects_duplicate_unasserted_devmode_and_unsafe_payload(self):
+        snap_seed.add_snap(self.root, self.snap, self.assertion, "ubuntu-desktop-bootstrap", classic=True)
+        manifest = self.root / "var/lib/snapd/seed/seed.yaml"
+        entry = yaml.safe_load(manifest.read_text())["snaps"][0]
+        for entries in ([entry, entry], [entry | {"unasserted": True}],
+                        [entry | {"devmode": True}], [entry | {"file": "../escape.snap"}]):
+            with self.subTest(entries=entries):
+                manifest.write_text(yaml.safe_dump({"snaps": entries}))
+                with patch.object(snap_seed.subprocess, "run") as run:
+                    with self.assertRaises(snap_seed.SeedError):
+                        snap_seed.verify_existing_seed(self.root, "ubuntu-desktop-bootstrap")
+                    run.assert_not_called()
+
+    def test_native_validation_error_is_not_swallowed(self):
+        snap_seed.add_snap(self.root, self.snap, self.assertion, "ubuntu-desktop-bootstrap", classic=True)
+        with patch.object(snap_seed.subprocess, "run", side_effect=snap_seed.subprocess.CalledProcessError(1, ["snap"])):
+            with self.assertRaises(snap_seed.subprocess.CalledProcessError):
+                snap_seed.verify_existing_seed(self.root, "ubuntu-desktop-bootstrap")
 
     def test_rejects_mismatched_download_pair_before_writing(self):
         other_assertion = Path(self.temporary.name) / "ubuntu-desktop-bootstrap_124.assert"

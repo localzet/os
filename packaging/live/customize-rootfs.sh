@@ -3,6 +3,22 @@
 set -euo pipefail
 root="$(realpath -e -- "$1")"
 [[ "$root" != / && -n "${LOCALZET_REPO:-}" && -f "${LOCALZET_DESKTOP_DEB:-}" ]] || exit 2
+profile="${LOCALZET_ROOTFS_PROFILE:-install}"
+[[ "$profile" == install || "$profile" == live ]] || { echo "Unknown rootfs profile" >&2; exit 2; }
+if [[ "$profile" == live ]]; then
+    # The verified upstream Casper initrd boots the Live profile. Do not
+    # fabricate an installed-system initrd in a Live-only filesystem.
+    casper_initrd="${LOCALZET_CASPER_INITRD:-}"
+    [[ "${LOCALZET_DISPOSABLE_VM:-}" == 1 && "${LOCALZET_BASE_ISO_VERIFIED:-}" == 1 \
+        && -n "$casper_initrd" && -f "$casper_initrd" && ! -L "$casper_initrd" && -s "$casper_initrd" ]] || {
+        echo "Live profile requires a verified upstream Casper initrd" >&2; exit 2;
+    }
+    casper_listing="$(lsinitramfs "$casper_initrd")"
+    if ! grep -Eq '(^|/)vmd\.ko(\.(zst|xz|gz))?$' <<< "$casper_listing"; then
+        echo "Intel VMD driver is missing from verified Casper initrd" >&2; exit 2
+    fi
+    echo "PASS: Live profile uses verified upstream Casper initrd with Intel VMD"
+fi
 install -m 0644 "$LOCALZET_DESKTOP_DEB" "$root/tmp/localzet-desktop.deb"
 chroot "$root" dpkg -i /tmp/localzet-desktop.deb
 rm "$root/tmp/localzet-desktop.deb"
@@ -94,67 +110,69 @@ done
 [[ -L "$root/etc/systemd/system/display-manager.service" ]] || {
     echo "GDM display-manager alias missing" >&2; exit 2;
 }
-# Generate the installed-system initramfs with the target's Dracut modules.
-initramfs_mounts=()
-cleanup_initramfs_mounts() {
-    local index mount_name status=$? cleanup_status=0
-    local -a failed_mounts=()
-    trap - EXIT
-    for ((index=${#initramfs_mounts[@]}-1; index>=0; index--)); do
-        mount_name="${initramfs_mounts[$index]}"
-        if umount "$root/$mount_name"; then
-            continue
-        else
-            cleanup_status=$?
-            failed_mounts+=("$root/$mount_name")
+if [[ "$profile" == install ]]; then
+    # Generate the installed-system initramfs with the target's modules.
+    initramfs_mounts=()
+    cleanup_initramfs_mounts() {
+        local index mount_name status=$? cleanup_status=0
+        local -a failed_mounts=()
+        trap - EXIT
+        for ((index=${#initramfs_mounts[@]}-1; index>=0; index--)); do
+            mount_name="${initramfs_mounts[$index]}"
+            if umount "$root/$mount_name"; then
+                continue
+            else
+                cleanup_status=$?
+                failed_mounts+=("$root/$mount_name")
+            fi
+        done
+        if [[ ${#failed_mounts[@]} -gt 0 ]]; then
+            printf 'Failed to unmount rootfs runtime filesystems: %s\n' "${failed_mounts[*]}" >&2
         fi
+        [[ $status == 0 ]] || return "$status"
+        return "$cleanup_status"
+    }
+    trap cleanup_initramfs_mounts EXIT
+    for mount_name in dev proc sys run; do
+        mkdir -p "$root/$mount_name"
     done
-    if [[ ${#failed_mounts[@]} -gt 0 ]]; then
-        printf 'Failed to unmount rootfs runtime filesystems: %s\n' "${failed_mounts[*]}" >&2
-    fi
-    [[ $status == 0 ]] || return "$status"
-    return "$cleanup_status"
-}
-trap cleanup_initramfs_mounts EXIT
-for mount_name in dev proc sys run; do
-    mkdir -p "$root/$mount_name"
-done
-mount --bind /dev "$root/dev"
-initramfs_mounts+=(dev)
-mount -t proc proc "$root/proc"
-initramfs_mounts+=(proc)
-mount -t sysfs sysfs "$root/sys"
-initramfs_mounts+=(sys)
-mount -t tmpfs -o mode=755 tmpfs "$root/run"
-initramfs_mounts+=(run)
-initramfs_modules="$root/etc/initramfs-tools/modules"
-mkdir -p "$(dirname "$initramfs_modules")"
-if [[ -L "$initramfs_modules" || ( -e "$initramfs_modules" && ! -f "$initramfs_modules" ) ]]; then
-    echo "Refusing an unsafe initramfs modules file" >&2
-    exit 2
-fi
-if [[ ! -e "$initramfs_modules" ]]; then
-    install -m 0644 /dev/null "$initramfs_modules"
-fi
-if ! grep -Fxq vmd "$initramfs_modules"; then
-    printf 'vmd\n' >> "$initramfs_modules"
-fi
-chroot "$root" update-initramfs -u -k all
-cleanup_initramfs_mounts
-trap - EXIT
-
-# The Live ISO uses Ubuntu's verified Casper initrd, not this installed root initrd.
-shopt -s nullglob
-initrds=("$root"/boot/initrd.img-*)
-[[ ${#initrds[@]} -ge 1 ]] || { echo "No initramfs found" >&2; exit 2; }
-for initrd in "${initrds[@]}"; do
-    [[ -s "$initrd" ]] || { echo "Empty initramfs: ${initrd##*/}" >&2; exit 2; }
-    if ! chroot "$root" lsinitramfs "/boot/${initrd##*/}" \
-        | grep -Eq '(^|/)vmd\.ko(\.(zst|xz|gz))?$'; then
-        echo "Intel VMD driver is missing from ${initrd##*/}" >&2
+    mount --bind /dev "$root/dev"
+    initramfs_mounts+=(dev)
+    mount -t proc proc "$root/proc"
+    initramfs_mounts+=(proc)
+    mount -t sysfs sysfs "$root/sys"
+    initramfs_mounts+=(sys)
+    mount -t tmpfs -o mode=755 tmpfs "$root/run"
+    initramfs_mounts+=(run)
+    initramfs_modules="$root/etc/initramfs-tools/modules"
+    mkdir -p "$(dirname "$initramfs_modules")"
+    if [[ -L "$initramfs_modules" || ( -e "$initramfs_modules" && ! -f "$initramfs_modules" ) ]]; then
+        echo "Refusing an unsafe initramfs modules file" >&2
         exit 2
     fi
-done
+    if [[ ! -e "$initramfs_modules" ]]; then
+        install -m 0644 /dev/null "$initramfs_modules"
+    fi
+    if ! grep -Fxq vmd "$initramfs_modules"; then
+        printf 'vmd\n' >> "$initramfs_modules"
+    fi
+    chroot "$root" update-initramfs -u -k all
+    cleanup_initramfs_mounts
+    trap - EXIT
+
+    # The Live ISO uses Ubuntu's verified Casper initrd, not this installed root initrd.
+    shopt -s nullglob
+    initrds=("$root"/boot/initrd.img-*)
+    [[ ${#initrds[@]} -ge 1 ]] || { echo "No initramfs found" >&2; exit 2; }
+    for initrd in "${initrds[@]}"; do
+        [[ -s "$initrd" ]] || { echo "Empty initramfs: ${initrd##*/}" >&2; exit 2; }
+        if ! chroot "$root" lsinitramfs "/boot/${initrd##*/}" \
+            | grep -Eq '(^|/)vmd\.ko(\.(zst|xz|gz))?$'; then
+            echo "Intel VMD driver is missing from ${initrd##*/}" >&2
+            exit 2
+        fi
+    done
+fi
 # The Live user is generated by Casper at boot.
 if grep -q '^localzet:' "$root/etc/passwd"; then
     echo "Build rootfs already contains the Live user" >&2
@@ -192,15 +210,18 @@ fi
 
 # Add only a post-install probe to disposable Subiquity test images.
 if [[ "${LOCALZET_AUTOINSTALL_TEST:-0}" == 1 ]]; then
-    install -D -m 0644 "$LOCALZET_REPO/packaging/installer/vm-installed-ready.sh" \
-        "$root/usr/lib/localzet/vm-installed-ready.sh"
-    install -D -m 0644 "$LOCALZET_REPO/packaging/installer/localzet-installed-test.service" \
-        "$root/usr/lib/systemd/system/localzet-installed-test.service"
-    install -D -m 0755 "$LOCALZET_REPO/packaging/installer/autoinstall-diagnostics.sh" \
-        "$root/usr/lib/localzet/autoinstall-diagnostics.sh"
-    install -D -m 0644 "$LOCALZET_REPO/packaging/installer/localzet-autoinstall-diagnostics.service" \
-        "$root/usr/lib/systemd/system/localzet-autoinstall-diagnostics.service"
-    install -D -m 0644 "$LOCALZET_REPO/packaging/installer/localzet-autoinstall-diagnostics.timer" \
-        "$root/usr/lib/systemd/system/localzet-autoinstall-diagnostics.timer"
-    systemctl --root="$root" enable localzet-autoinstall-diagnostics.timer
+    if [[ "$profile" == install ]]; then
+        install -D -m 0644 "$LOCALZET_REPO/packaging/installer/vm-installed-ready.sh" \
+            "$root/usr/lib/localzet/vm-installed-ready.sh"
+        install -D -m 0644 "$LOCALZET_REPO/packaging/installer/localzet-installed-test.service" \
+            "$root/usr/lib/systemd/system/localzet-installed-test.service"
+    else
+        install -D -m 0755 "$LOCALZET_REPO/packaging/installer/autoinstall-diagnostics.sh" \
+            "$root/usr/lib/localzet/autoinstall-diagnostics.sh"
+        install -D -m 0644 "$LOCALZET_REPO/packaging/installer/localzet-autoinstall-diagnostics.service" \
+            "$root/usr/lib/systemd/system/localzet-autoinstall-diagnostics.service"
+        install -D -m 0644 "$LOCALZET_REPO/packaging/installer/localzet-autoinstall-diagnostics.timer" \
+            "$root/usr/lib/systemd/system/localzet-autoinstall-diagnostics.timer"
+        systemctl --root="$root" enable localzet-autoinstall-diagnostics.timer
+    fi
 fi

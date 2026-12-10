@@ -1,6 +1,8 @@
 [Unit]
 Description=Localzet disposable installer diagnostics
 ConditionVirtualization=vm
+ConditionKernelCommandLine=boot=casper
+ConditionKernelCommandLine=autoinstall
 
 [Service]
 Type=oneshot

@@ -114,6 +114,29 @@ def main():
             serial_write(f"LOCALZET_LIVE_WAIT {reason}\n".encode())
             previous = reason
         time.sleep(2)
+    # Distinguish a missing Casper account from GDM ignoring an existing
+    # account. Never emit /etc/shadow or change the greeter to pass CI.
+    account = run("getent", "passwd", "localzet")
+    fields = account.split(":")
+    if len(fields) == 7:
+        serial_write(("LOCALZET_LIVE_ACCOUNT " + repr({
+            "name": fields[0], "uid": fields[2], "gid": fields[3],
+            "home": fields[5], "shell": fields[6],
+        }) + "\n").encode())
+    else:
+        serial_write(b"LOCALZET_LIVE_ACCOUNT missing\n")
+    for config in (Path("/etc/gdm3/custom.conf"), Path("/run/gdm/custom.conf"),
+                   Path("/run/gdm3/custom.conf")):
+        try:
+            settings = [line.strip() for line in config.read_text().splitlines()
+                        if line.strip().split("=", 1)[0].strip().casefold() in
+                        {"automaticloginenable", "automaticlogin", "initialsetupenable",
+                         "timedloginenable", "timedlogin", "waylandenable"}]
+        except OSError:
+            settings = []
+        serial_write((f"LOCALZET_LIVE_GDM {config} {settings!r}\n").encode())
+    snap = run("snap", "list", "ubuntu-desktop-bootstrap")
+    serial_write((f"LOCALZET_LIVE_BOOTSTRAP_SNAP {snap!r}\n").encode())
     for unit in ("gdm.service", "systemd-logind.service"):
         output = run("journalctl", "-b", "-u", unit, "-n", "40", "--no-pager", "-o", "short-monotonic")
         serial_write((f"LOCALZET_LIVE_JOURNAL {unit}\n" + output + "\n").encode())

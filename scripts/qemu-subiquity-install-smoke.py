@@ -16,7 +16,7 @@ import time
 from qemu_accel import (
     choose_acceleration, ensure_kvm_access_for_user, validate_kvm_acl_user,
 )
-from qemu_serial import has_serial_marker
+from qemu_serial import has_serial_marker, installed_evidence_args, installed_failure
 from subiquity_autoinstall import KEEP_SERIAL, TARGET_SERIAL, prepare_autoinstall_iso
 
 TARGET_SIZE = 32 * 1024**3
@@ -88,6 +88,7 @@ def vm_command(args, iso: Path, target: Path, keep: Path | None,
     target_device = f"virtio-blk-pci,drive=target,serial={TARGET_SERIAL}"
     if keep is None:
         target_device += ",bootindex=1"
+        cmd += installed_evidence_args(args.logs / f"{label}.evidence.log")
     cmd += ["-drive", f"if=none,id=target,file={target},format=raw",
             "-device", target_device]
     if keep is not None:
@@ -135,7 +136,8 @@ def capture_framebuffer(destination: Path, qmp_path: Path) -> None:
 def run_guest(args, cmd: list[str], serial_path: Path, marker: bytes | None,
               label: str, timeout: int, wait_for_shutdown: bool = False,
               early_marker: bytes | None = None, early_timeout: int = 300,
-              timeout_label: str = "required guest marker") -> None:
+              timeout_label: str = "required guest marker",
+              marker_path: Path | None = None) -> None:
     failure = None
     with (args.logs / f"{label}.qemu.log").open("wb") as errors:
         if args.accel == "kvm" and args.kvm_acl_user:
@@ -158,7 +160,13 @@ def run_guest(args, cmd: list[str], serial_path: Path, marker: bytes | None,
                     print(f"PASS: {label}: {early_marker.decode()}", flush=True)
                     early_marker = None
                     early_seen = True
-                if marker is not None and has_serial_marker(serial, marker):
+                marker_data = serial
+                if marker_path is not None:
+                    marker_data = marker_path.read_bytes() if marker_path.is_file() else b""
+                    failure_line = installed_failure(marker_data)
+                    if failure_line is not None:
+                        raise RuntimeError(f"{label}: {failure_line.decode(errors='replace')}")
+                if marker is not None and has_serial_marker(marker_data, marker):
                     if not wait_for_shutdown:
                         print(f"PASS: {label}: {marker.decode()}", flush=True)
                         return
@@ -205,7 +213,9 @@ def run_guest(args, cmd: list[str], serial_path: Path, marker: bytes | None,
     if failure is not None:
         excerpt = serial_path.read_bytes()[-30000:].decode(errors="replace") if serial_path.exists() else ""
         qemu_output = (args.logs / f"{label}.qemu.log").read_text(errors="replace")
-        raise RuntimeError(f"{failure}\nSerial tail:\n{excerpt}\nQEMU tail:\n{qemu_output[-12000:]}") from failure
+        evidence = (marker_path.read_bytes()[-30000:].decode(errors="replace")
+                    if marker_path is not None and marker_path.is_file() else "")
+        raise RuntimeError(f"{failure}\nEvidence tail:\n{evidence}\nSerial tail:\n{excerpt}\nQEMU tail:\n{qemu_output[-12000:]}") from failure
 
 
 def main() -> int:
@@ -270,7 +280,8 @@ def main() -> int:
         run_guest(args, vm_command(args, args.iso, target, None, scratch, "installed-boot",
                                    network="isolated"),
                   boot_serial, b"LOCALZET_INSTALLED_READY", "installed-boot", args.boot_timeout,
-                  timeout_label="installed boot-ready marker")
+                  timeout_label="installed boot-ready marker",
+                  marker_path=args.logs / "installed-boot.evidence.log")
     return 0
 
 

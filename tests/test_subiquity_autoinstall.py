@@ -119,6 +119,34 @@ class SubiquityAutoinstallTests(unittest.TestCase):
         self.assertTrue(any("bootindex=1" in argument for argument in standalone))
         self.assertNotIn("order=c", standalone)
         self.assertIn("order=d", installer)
+        self.assertIn("virtserialport,chardev=installed-evidence,name=org.localzet.installed-evidence", standalone)
+        self.assertFalse(any("installed-evidence" in value for value in installer))
+
+    def test_installed_boot_requires_evidence_channel_not_console(self):
+        class ExitedGuest:
+            returncode = 0
+
+            @staticmethod
+            def poll():
+                return 0
+
+        with tempfile.TemporaryDirectory() as directory:
+            logs = Path(directory)
+            serial = logs / "serial.log"
+            serial.write_bytes(b"LOCALZET_INSTALLED_READY\n")
+            evidence = logs / "installed-boot.evidence.log"
+            args = SimpleNamespace(logs=logs, accel="tcg", kvm_acl_user=None)
+            with patch.object(qemu_smoke.subprocess, "Popen", return_value=ExitedGuest()):
+                with self.assertRaisesRegex(RuntimeError, "exited before the required marker"):
+                    qemu_smoke.run_guest(args, ["qemu"], serial, b"LOCALZET_INSTALLED_READY",
+                                         "installed-boot", 1, marker_path=evidence)
+                evidence.write_bytes(b"LOCALZET_INSTALLED_FAILED stage=graphical status=1\n")
+                with self.assertRaisesRegex(RuntimeError, "LOCALZET_INSTALLED_FAILED stage=graphical"):
+                    qemu_smoke.run_guest(args, ["qemu"], serial, b"LOCALZET_INSTALLED_READY",
+                                         "installed-boot", 1, marker_path=evidence)
+                evidence.write_bytes(b"LOCALZET_INSTALLED_READY\n")
+                qemu_smoke.run_guest(args, ["qemu"], serial, b"LOCALZET_INSTALLED_READY",
+                                     "installed-boot", 1, marker_path=evidence)
 
     def test_installed_boot_smoke_captures_qmp_framebuffer_on_failure(self):
         source = (Path(__file__).resolve().parents[1] / "scripts/qemu-subiquity-install-smoke.py").read_text()

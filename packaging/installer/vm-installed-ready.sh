@@ -1,17 +1,26 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-exec > /dev/ttyS0 2>&1
+# A separate, guest-to-host test channel avoids serial-getty resetting the
+# console file descriptor while the installed graphical session starts.
+# No fallback to a console marker is accepted by the host.
+port=/dev/virtio-ports/org.localzet.installed-evidence
+for attempt in $(seq 1 30); do
+    [[ -c "$port" ]] && break
+    sleep 1
+done
+[[ -c "$port" ]] || { echo "Missing installed VM evidence channel" >&2; exit 2; }
+exec > "$port" 2>&1
 stage=starting
 on_exit() {
-    status=$?
+    local status="$1" failed_command="$2"
     if (( status != 0 )); then
         printf '\nLOCALZET_INSTALLED_FAILED stage=%s status=%s command=%s\n' \
-            "$stage" "$status" "$BASH_COMMAND"
+            "$stage" "$status" "$failed_command"
         systemctl --no-pager --full status localzet-installed-test.service display-manager.service || true
         journalctl -b --no-pager -u localzet-installed-test.service -u display-manager.service -n 40 || true
     fi
 }
-trap on_exit EXIT
+trap 'on_exit "$?" "$BASH_COMMAND"' EXIT
 printf '\nLOCALZET_INSTALLED_CHECKS_STARTED\n'
 stage=installed-boot-mode
 printf 'CHECK installed boot mode\n'
@@ -45,10 +54,11 @@ PYTHONPATH=/opt/localzet-os/src python3 -m localzet.installer.audit /
 stage=graphical-desktop-readiness
 printf 'CHECK graphical desktop readiness\n'
 for attempt in $(seq 1 90); do
-    if (( attempt % 15 == 0 )); then
+    if (( attempt == 1 || attempt % 15 == 0 )); then
         printf 'WAIT display-manager=%s gnome-shell=%s\n' \
             "$(systemctl is-active display-manager.service || true)" \
             "$(pgrep -ax gnome-shell || true)"
+        loginctl list-sessions --no-legend --no-pager || true
     fi
     if systemctl is-active --quiet display-manager.service && pgrep -x gnome-shell >/dev/null; then
         printf '\nLOCALZET_INSTALLED_READY\n'

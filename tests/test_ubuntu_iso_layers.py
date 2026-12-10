@@ -160,6 +160,70 @@ class UbuntuIsoLayerTests(unittest.TestCase):
             ],
         )
 
+    def test_upstream_grub_leaf_can_be_deeper_than_default_install_source(self):
+        grub = self.root / "upstream-grub.cfg"
+        grub.write_text(
+            "menuentry 'Try or Install Ubuntu' {\n"
+            " linux /casper/vmlinuz boot=casper layerfs-path=minimal.standard.live.squashfs quiet ---\n"
+            "}\nmenuentry 'Safe graphics' {\n"
+            " linux /casper/vmlinuz boot=casper layerfs-path=minimal.standard.live.squashfs nomodeset ---\n"
+            "}\n", encoding="utf-8")
+        available = {"minimal.squashfs", "minimal.ru.squashfs",
+                     "minimal.standard.squashfs", "minimal.standard.live.squashfs"}
+        leaf = layers.upstream_boot_layer(grub)
+        self.assertEqual(leaf, "minimal.standard.live.squashfs")
+        self.assertEqual(layers.rootfs_layer_paths(
+            {"path": "minimal.squashfs"}, available, boot_layer=leaf),
+            ["minimal.squashfs", "minimal.ru.squashfs",
+             "minimal.standard.squashfs", "minimal.standard.live.squashfs"])
+        self.write_metadata({"default": True, "type": "fsimage-layered", "path": "minimal.squashfs"})
+        file_list = self.root / "files"
+        file_list.write_text("\n".join(sorted(available)), encoding="utf-8")
+        cli = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/ubuntu_iso_layers.py"),
+             "rootfs-layers", str(self.metadata), str(file_list),
+             "--boot-config", str(grub)], capture_output=True, text=True, check=True)
+        self.assertEqual(cli.stdout.splitlines(),
+                         ["minimal.squashfs", "minimal.ru.squashfs",
+                          "minimal.standard.squashfs", "minimal.standard.live.squashfs"])
+
+    def test_verified_ubuntu_grub_uses_initramfs_default_layer(self):
+        grub = self.root / "upstream-grub.cfg"
+        grub.write_text("linux /casper/vmlinuz --- quiet splash\n"
+                        "linux /casper/vmlinuz nomodeset --- quiet splash\n", encoding="utf-8")
+        default = self.root / "default-layer.conf"
+        default.write_text("LAYERFS_PATH=minimal.standard.live.squashfs\n", encoding="utf-8")
+        self.assertEqual(layers.upstream_boot_layer(grub, default), "minimal.standard.live.squashfs")
+        for invalid in ("LAYERFS_PATH=$layer\n", "LAYERFS_PATH=../evil.squashfs\n",
+                        "LAYERFS_PATH=a.squashfs\nLAYERFS_PATH=b.squashfs\n"):
+            default.write_text(invalid, encoding="utf-8")
+            with self.assertRaises(layers.IsoSourceError):
+                layers.upstream_boot_layer(grub, default)
+
+    def test_upstream_boot_layer_fails_closed_for_dynamic_missing_or_conflicting_paths(self):
+        grub = self.root / "upstream-grub.cfg"
+        for text in (
+            "linux /casper/vmlinuz boot=casper quiet ---\n",
+            "linux /casper/vmlinuz boot=casper layerfs-path=$layer ---\n",
+            "linux /casper/vmlinuz boot=casper layerfs-path=../other.squashfs ---\n",
+            "linux /casper/vmlinuz boot=casper layerfs-path=a.squashfs layerfs-path=b.squashfs ---\n",
+            "linux /casper/vmlinuz boot=casper layerfs-path=a.squashfs ---\n"
+            "linux /casper/vmlinuz boot=casper layerfs-path=b.squashfs ---\n",
+        ):
+            with self.subTest(text=text):
+                grub.write_text(text, encoding="utf-8")
+                with self.assertRaises(layers.IsoSourceError):
+                    layers.upstream_boot_layer(grub)
+
+    def test_boot_chain_requires_all_prefixes_and_catalog_ancestry(self):
+        with self.assertRaisesRegex(layers.IsoSourceError, "missing"):
+            layers.rootfs_layer_paths({"path": "minimal.squashfs"},
+                {"minimal.squashfs", "minimal.standard.live.squashfs"},
+                boot_layer="minimal.standard.live.squashfs")
+        with self.assertRaisesRegex(layers.IsoSourceError, "not an ancestor"):
+            layers.rootfs_layer_paths({"path": "minimal.squashfs"},
+                {"minimal.squashfs", "other.squashfs"}, boot_layer="other.squashfs")
+
     def test_rootfs_layer_paths_do_not_duplicate_live_layer_when_source_is_live_root(self):
         source = {"path": "minimal.squashfs"}
 

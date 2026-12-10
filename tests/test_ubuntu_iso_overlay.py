@@ -172,8 +172,12 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
             (stub_bin / name).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             (stub_bin / name).chmod(0o755)
 
+        live = base / "live-rootfs"
+        shutil.copytree(rootfs, live, symlinks=True)
+        (rootfs / "usr/lib/localzet/rootfs-profile").write_text("install\n")
+        (live / "usr/lib/localzet/rootfs-profile").write_text("live\n")
         env = os.environ.copy()
-        env.update({"PATH": f"{stub_bin}:{env['PATH']}", "MOCK_ISO_FILES": iso_files})
+        env.update({"PATH": f"{stub_bin}:{env['PATH']}", "MOCK_ISO_FILES": iso_files, "LOCALZET_LIVE_ROOTFS": str(live)})
         result = subprocess.run(
             [
                 "bash",
@@ -300,6 +304,48 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
             self.assertIn("-t tmpfs -o mode=755 tmpfs", mounted)
             self.assertIn("update-initramfs -u -k all", command_log.read_text(encoding="utf-8"))
 
+            # A Live-only root has no installed initramfs. It must use the
+            # independently verified upstream one without running chroot
+            # update-initramfs or mounting runtime filesystems.
+            (rootfs / "boot/initrd.img-test").unlink()
+            casper = base / "upstream-initrd"
+            casper.write_bytes(b"upstream initrd")
+            native = stub_bin / "lsinitramfs"
+            native.write_text("#!/bin/sh\nprintf '%s\\n' 'usr/lib/modules/test/kernel/drivers/pci/controller/vmd.ko'\n")
+            native.chmod(0o755)
+            live_env = env | {
+                "LOCALZET_ROOTFS_PROFILE": "live",
+                "LOCALZET_DISPOSABLE_VM": "1",
+                "LOCALZET_BASE_ISO_VERIFIED": "1",
+                "LOCALZET_CASPER_INITRD": str(casper),
+            }
+            command_log.write_text("")
+            mount_log.write_text("")
+            live = subprocess.run(
+                ["bash", str(ROOT / "packaging/live/customize-rootfs.sh"), str(rootfs)],
+                env=live_env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(live.returncode, 0, live.stdout + live.stderr)
+            self.assertIn("PASS: Live profile uses verified upstream Casper initrd", live.stdout)
+            self.assertNotIn("update-initramfs", command_log.read_text())
+            self.assertEqual(mount_log.read_text(), "")
+            self.assertFalse((rootfs / "boot/initrd.img-test").exists())
+            denied = subprocess.run(
+                ["bash", str(ROOT / "packaging/live/customize-rootfs.sh"), str(rootfs)],
+                env=live_env | {"LOCALZET_BASE_ISO_VERIFIED": "0"},
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(denied.returncode, 0)
+            self.assertIn("requires a verified upstream Casper initrd", denied.stderr)
+            native.write_text("#!/bin/sh\nprintf '%s\\n' 'no-vmd-driver'\n")
+            denied = subprocess.run(
+                ["bash", str(ROOT / "packaging/live/customize-rootfs.sh"), str(rootfs)],
+                env=live_env, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(denied.returncode, 0)
+            self.assertIn("missing from verified Casper initrd", denied.stderr)
+            (rootfs / "boot/initrd.img-test").write_bytes(b"initrd")
+
             failing_env = env | {
                 "FAIL_UPDATE_INITRAMFS": "1",
                 "FAIL_UNMOUNT_TARGET": str(rootfs / "run"),
@@ -357,8 +403,10 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         try:
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("/casper/install-sources.yaml", result.stderr)
-            patched_module = Path(temporary.name) / "rootfs/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py"
+            patched_module = Path(temporary.name) / "live-rootfs/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py"
             self.assertIn("ubuntu-desktop-bootstrap", patched_module.read_text(encoding="utf-8"))
+            installed_module = Path(temporary.name) / "rootfs/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py"
+            self.assertNotIn("ubuntu-desktop-bootstrap", installed_module.read_text(encoding="utf-8"))
             self.assertFalse((Path(temporary.name) / "out.iso").exists())
         finally:
             temporary.cleanup()
@@ -375,12 +423,13 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn('patch-grub "$stage/tree/boot/grub/grub.cfg" \\', assembler)
         self.assertIn('"$stage/tree/boot/grub/grub.cfg" --layer "$casper_layer"', assembler)
         self.assertNotIn('"$stage/base-grub.cfg"', assembler)
-        self.assertIn('casper_layer=localzet.squashfs', assembler)
-        root_patch = 'python3 "$helper" enable-desktop-bootstrap-autoinstall "${root_cloud_init_modules[0]}"'
+        self.assertIn('casper_layer=localzet-live.squashfs', assembler)
+        root_patch = 'python3 "$helper" enable-desktop-bootstrap-autoinstall "${live_cloud_init_modules[0]}"'
         self.assertIn(root_patch, assembler)
         self.assertLess(assembler.index(root_patch), assembler.index('mksquashfs "$root"'))
-        self.assertIn('"$root"/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py', assembler)
-        self.assertIn('build-live-rootfs merges the install and live-only layers', assembler)
+        self.assertIn('"$live_root"/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py', assembler)
+        self.assertNotIn("root_cloud_init_modules", assembler)
+        self.assertIn('Full independent squashfs', assembler)
         self.assertNotIn('unsquashfs -no-progress -dest "$live_root"', assembler)
         self.assertNotIn('localzet.live.patched.squashfs', assembler)
         self.assertIn('printf -- "-rm \'%s\'\\n" "$path" >> "$remove_commands"', assembler)
@@ -388,7 +437,7 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         self.assertIn('compare-boot-catalogs', assembler)
         self.assertNotIn('Repacked ISO changed BIOS/UEFI boot entries', assembler)
         self.assertIn('"layerfs-path=$casper_layer"', assembler)
-        self.assertIn('if [[ -f "$root/usr/lib/localzet/localzet-visual-test-mode" ]]; then', assembler)
+        self.assertIn('if [[ -f "$live_root/usr/lib/localzet/localzet-visual-test-mode" ]]; then', assembler)
         self.assertIn('append-kernel-parameter', assembler)
         self.assertIn('localzet.visual-test=1', assembler)
         self.assertIn('-extract /casper/initrd "$stage/base-initrd"', assembler)
@@ -400,15 +449,17 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         builder = (ROOT / "scripts/build-live-rootfs.sh").read_text(encoding="utf-8")
 
         self.assertIn('"$helper" rootfs-layers "$install_sources" "$build/base-files.txt"', builder)
+        self.assertIn('-extract /boot/grub/grub.cfg "$boot_config"', builder)
+        self.assertIn('--boot-config "$boot_config"', builder)
         self.assertIn('lower_dirs+=("$layer_mount")', builder)
         self.assertIn('for ((left=0, right=${#lower_dirs[@]}-1;', builder)
-        self.assertIn("snap download --stable --target-directory=\"$build\" ubuntu-desktop-bootstrap", builder)
-        self.assertIn("snap download --stable --target-directory=\"$build\" core22", builder)
-        self.assertIn("--name core22 --channel stable", builder)
-        self.assertIn("--name ubuntu-desktop-bootstrap --channel stable --classic", builder)
-        self.assertIn('core_snaps=("$build"/core22_*.snap)', builder)
-        self.assertIn("-name 'ubuntu-desktop-bootstrap_*.snap'", builder)
-        self.assertIn("/var/lib/snapd/seed/snaps", builder)
+        self.assertIn('--name ubuntu-desktop-bootstrap --verify-existing', builder)
+        self.assertIn('--name ubuntu-desktop-bootstrap --verify-absent', builder)
+        self.assertNotIn('snap download', builder)
+        self.assertIn('apt-get "${apt_options[@]}" install --yes --no-install-recommends --no-upgrade python3-pyatspi', builder)
+        self.assertIn('if [[ "$profile" == live && "${LOCALZET_LIVE_VISUAL_TEST:-0}" == 1 ]]; then\n        chroot "$root" apt-get', builder)
+        self.assertIn('chroot "$root" /usr/bin/python3 -c \'import pyatspi; import gi\'', builder)
+
 
 
 if __name__ == "__main__":

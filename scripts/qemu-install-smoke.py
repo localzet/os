@@ -13,7 +13,7 @@ import time
 from qemu_accel import (
     choose_acceleration, ensure_kvm_access_for_user, validate_kvm_acl_user,
 )
-from qemu_serial import has_serial_marker, normalized_serial_lines
+from qemu_serial import has_serial_marker, normalized_serial_lines, installed_evidence_args, installed_failure
 
 SIZE = 32 * 1024**3
 KEEP_SIZE = 64 * 1024**2
@@ -65,6 +65,8 @@ def boot(args, scratch: Path, target: Path, sentinel: Path | None,
         cmd += ["-boot", "order=d", "-cdrom", str(args.iso)]
     else:
         cmd += ["-boot", "order=c"]
+        cmd += installed_evidence_args(args.logs / f"{label}.evidence.log")
+    marker_path = serial if sentinel is not None else args.logs / f"{label}.evidence.log"
     print(f"Starting {label}: {accel}/{cpu}", flush=True)
     with errors.open("wb") as stream:
         if accel == "kvm" and args.kvm_acl_user:
@@ -74,12 +76,12 @@ def boot(args, scratch: Path, target: Path, sentinel: Path | None,
         try:
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
-                data = serial.read_bytes() if serial.exists() else b""
+                data = marker_path.read_bytes() if marker_path.exists() else b""
                 lines = normalized_serial_lines(data)
                 if has_serial_marker(data, marker.encode()):
                     found = True
                     break
-                if any(line.startswith(b"LOCALZET_INSTALL_FAILED") for line in lines):
+                if installed_failure(data) is not None or any(line.startswith(b"LOCALZET_INSTALL_FAILED") for line in lines):
                     break
                 if proc.poll() is not None:
                     break
@@ -93,6 +95,8 @@ def boot(args, scratch: Path, target: Path, sentinel: Path | None,
                     proc.kill()
                     proc.wait()
     if not found:
+        if marker_path != serial and marker_path.is_file():
+            print(marker_path.read_bytes()[-30000:].decode(errors="replace"), flush=True)
         if serial.exists():
             print(serial.read_bytes()[-30000:].decode(errors="replace"), flush=True)
         if errors.exists():
