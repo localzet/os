@@ -90,6 +90,7 @@ OPERATIONS = NO_ARGUMENTS | {
     "close_app", "open_app", "open_page", "open_popup", "select_theme",
     "wait_window", "wait_popup", "set_display_scale", "media_control",
     "wait_media_control_state", "glass_state", "installer_action", "installer_inspect",
+    "installer_select",
 }
 INSTALLER_PAGES = {
     "try-install": ("try or install", "try ubuntu", "try localzet", "попробовать или установить", "попробовать ubuntu", "попробовать localzet"),
@@ -121,13 +122,18 @@ STORAGE_OPTIONS = {
         "ручная установка", "ручная разметка",
     },
 }
+ENCRYPTION_OPTIONS = {
+    "none": {"no encryption", "without encryption", "без шифрования"},
+    "encrypted": {"encrypt the installation", "encrypt my installation",
+                  "use encryption", "шифровать установку", "зашифровать систему"},
+}
 SELECTABLE_CONTROL_ROLES = {
     "radio button", "radio", "check box", "checkbox", "toggle button",
     "switch", "button", "push button", "list item",
 }
 INSTALLER_ACTION_PAGES = {
-    # These screens can bind or activate a storage target implicitly.
-    "next": set(INSTALLER_PAGES) - {"storage", "filesystem-encryption"},
+    # Storage navigation is allowed only after an exact safe choice is verified.
+    "next": set(INSTALLER_PAGES) - {"confirmation", "guided-storage"},
 }
 INSTALLER_BRAND_TOKENS = ("ubuntu", "localzet")
 INSTALLER_APP_TOKENS = ("bootstrap", "install", "установ")
@@ -178,6 +184,7 @@ def validate_request(request: object) -> tuple[int, str, dict[str, str]]:
         "glass_state": {"app"},
         "installer_action": {"action", "page"},
         "installer_inspect": {"page"},
+        "installer_select": {"page", "option"},
         "wait_popup": {"popup"},
     }.get(operation, set())
     if set(arguments) != required:
@@ -204,8 +211,14 @@ def validate_request(request: object) -> tuple[int, str, dict[str, str]]:
             raise RequestError("unsupported installer UI action or page")
         if page not in INSTALLER_ACTION_PAGES[action]:
             raise RequestError("installer UI action is not allowed on this page")
-    if operation == "installer_inspect" and arguments.get("page") != "storage":
-        raise RequestError("installer inspection is restricted to the storage page")
+    if operation == "installer_inspect" and arguments.get("page") not in {
+        "storage", "filesystem-encryption",
+    }:
+        raise RequestError("unsupported installer inspection page")
+    if operation == "installer_select" and (arguments.get("page"), arguments.get("option")) not in {
+        ("storage", "erase"), ("filesystem-encryption", "none"),
+    }:
+        raise RequestError("unsupported installer selection")
     if operation == "wait_popup" and arguments.get("popup") not in POPUPS:
         raise RequestError("unsupported shell popup")
     return request_id, operation, arguments
@@ -553,10 +566,10 @@ def _selected_storage_option(nodes, pyatspi) -> str:
     return selected[0]
 
 
-def _installer_inspect_storage() -> dict:
-    """Read the selected storage mode without changing the installer UI."""
-    import pyatspi
-
+def _active_installer_page(page: str, pyatspi):
+    """Resolve one active, recognized installer window and requested page."""
+    if page not in INSTALLER_PAGES:
+        raise RequestError("unsupported installer page")
     windows = [node for node in _accessible_nodes()
                if _role_name(node) in {"frame", "window"}
                and _is_showing(node)
@@ -577,12 +590,106 @@ def _installer_inspect_storage() -> dict:
         )
     nodes = list(_descendants(window))
     accessible_text = " ".join(_node_name(node).casefold() for node in nodes)
-    page_marker = next((marker for marker in INSTALLER_PAGES["storage"]
+    page_marker = next((marker for marker in INSTALLER_PAGES[page]
                         if marker in accessible_text), None)
     if page_marker is None:
-        raise RuntimeError("active installer window does not expose the storage page")
-    return {"window": title, "page": "storage", "page_marker": page_marker,
-            "selected_option": _selected_storage_option(nodes, pyatspi)}
+        raise RuntimeError(f"active installer window does not expose the {page} page")
+    return window, title, nodes, page_marker
+
+
+def _selected_encryption_option(nodes, pyatspi) -> str:
+    """Read a unique no-encryption choice or a single encryption toggle."""
+    choices = []
+    for node in nodes:
+        role = _role_name(node)
+        name = " ".join(_node_name(node).casefold().split())
+        if role not in SELECTABLE_CONTROL_ROLES or not name or not _is_showing(node):
+            continue
+        if hasattr(pyatspi, "STATE_INDETERMINATE") and _has_accessible_state(
+            node, pyatspi.STATE_INDETERMINATE
+        ):
+            if any(word in name for word in ("encrypt", "encryption", "шифр")):
+                raise RuntimeError("filesystem encryption control has an indeterminate state")
+        selected = any(_has_accessible_state(node, state) for state in (
+            pyatspi.STATE_CHECKED, pyatspi.STATE_SELECTED, pyatspi.STATE_PRESSED,
+        ))
+        for option, labels in ENCRYPTION_OPTIONS.items():
+            if any(name == label or name.startswith(label + " ") for label in labels):
+                choices.append((option, node, selected))
+    matched = {option: [item for item in choices if item[0] == option]
+               for option in ENCRYPTION_OPTIONS}
+    if all(len(items) == 1 for items in matched.values()):
+        selected = [option for option, items in matched.items() if items[0][2]]
+        if len(selected) == 1:
+            return selected[0]
+
+    encryption_words = ("encrypt", "encryption", "шифр")
+    toggles = [node for node in nodes
+               if _role_name(node) in {"check box", "checkbox", "switch", "toggle button"}
+               and _is_showing(node)
+               and any(word in _node_name(node).casefold() for word in encryption_words)]
+    if len(toggles) == 1 and (not choices or all(item[1] is toggles[0] for item in choices)):
+        node = toggles[0]
+        selected = any(_has_accessible_state(node, state) for state in (
+            pyatspi.STATE_CHECKED, pyatspi.STATE_SELECTED, pyatspi.STATE_PRESSED,
+        ))
+        return "encrypted" if selected else "none"
+    raise RuntimeError("cannot confirm one filesystem encryption choice from active AT-SPI state")
+
+
+def _installer_inspect(page: str = "storage") -> dict:
+    """Read a selected installer choice without changing the UI."""
+    import pyatspi
+    _window, title, nodes, page_marker = _active_installer_page(page, pyatspi)
+    selected = (_selected_storage_option(nodes, pyatspi) if page == "storage"
+                else _selected_encryption_option(nodes, pyatspi))
+    return {"window": title, "page": page, "page_marker": page_marker,
+            "selected_option": selected}
+
+
+def _installer_select(page: str, option: str) -> dict:
+    """Select only the single approved storage mode or no-encryption option."""
+    import pyatspi
+
+    if (page, option) not in {("storage", "erase"), ("filesystem-encryption", "none")}:
+        raise RequestError("unsupported installer selection")
+    _window, title, nodes, page_marker = _active_installer_page(page, pyatspi)
+    selected = (_selected_storage_option(nodes, pyatspi) if page == "storage"
+                else _selected_encryption_option(nodes, pyatspi))
+    if selected != option:
+        target_labels = (STORAGE_OPTIONS[option] if page == "storage"
+                         else ENCRYPTION_OPTIONS[option])
+        candidates = []
+        for node in nodes:
+            role = _role_name(node)
+            name = " ".join(_node_name(node).casefold().split())
+            if (role not in SELECTABLE_CONTROL_ROLES or not _is_showing(node)
+                    or not _has_accessible_state(node, pyatspi.STATE_ENABLED)):
+                continue
+            is_no_encryption_toggle = (
+                page == "filesystem-encryption" and option == "none"
+                and role in {"check box", "checkbox", "switch", "toggle button"}
+                and any(word in name for word in ("encrypt", "encryption", "шифр"))
+            )
+            if (is_no_encryption_toggle or any(
+                name == label or name.startswith(label + " ") for label in target_labels
+            )):
+                try:
+                    if node.queryAction().nActions == 1:
+                        candidates.append(node)
+                except Exception:
+                    continue
+        if len(candidates) != 1:
+            raise RuntimeError(f"expected one actionable {option} option; found {len(candidates)}")
+        if not candidates[0].queryAction().doAction(0):
+            raise RuntimeError(f"AT-SPI could not select the {option} option")
+        _window, title, nodes, page_marker = _active_installer_page(page, pyatspi)
+        selected = (_selected_storage_option(nodes, pyatspi) if page == "storage"
+                    else _selected_encryption_option(nodes, pyatspi))
+        if selected != option:
+            raise RuntimeError(f"AT-SPI did not confirm the requested {option} selection")
+    return {"window": title, "page": page, "page_marker": page_marker,
+            "selected_option": selected}
 
 
 def _installer_action(action: str, page: str) -> dict:
@@ -619,6 +726,16 @@ def _installer_action(action: str, page: str) -> dict:
     if page_marker is None:
         raise RuntimeError(f"active installer window does not expose the {page} page")
 
+    selected_option = None
+    if page == "storage":
+        selected_option = _selected_storage_option(nodes, pyatspi)
+        if selected_option != "erase":
+            raise RuntimeError("refusing Next unless erase mode is visibly selected")
+    elif page == "filesystem-encryption":
+        selected_option = _selected_encryption_option(nodes, pyatspi)
+        if selected_option != "none":
+            raise RuntimeError("refusing Next unless no-encryption is visibly selected")
+
     matches = []
     for node in nodes:
         if _role_name(node) not in {"button", "push button"}:
@@ -641,6 +758,8 @@ def _installer_action(action: str, page: str) -> dict:
         raise RuntimeError(f"AT-SPI action failed: {name}")
     result = {"window": title, "page": page, "page_marker": page_marker,
               "action": action, "button": name}
+    if selected_option is not None:
+        result["selected_option"] = selected_option
     return result
 
 
@@ -1411,7 +1530,9 @@ def dispatch(operation: str, arguments: dict[str, str]) -> dict:
     if operation == "installer_action":
         return _installer_action(arguments["action"], arguments["page"])
     if operation == "installer_inspect":
-        return _installer_inspect_storage()
+        return _installer_inspect(arguments["page"])
+    if operation == "installer_select":
+        return _installer_select(arguments["page"], arguments["option"])
     if operation == "prime_restore_source":
         wallpaper = "file:///usr/share/backgrounds/localzet/aurora-black.webp"
         for key, value in (

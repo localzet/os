@@ -44,8 +44,8 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         self.assertNotIn("install", interactive.ACCESSIBLE_ACTION_BUTTONS["next"])
         self.assertIn("try-install", interactive.ACCESSIBLE_ACTION_PAGES["next"])
         self.assertIn("installation-mode", interactive.ACCESSIBLE_ACTION_PAGES["next"])
-        self.assertNotIn("storage", interactive.ACCESSIBLE_ACTION_PAGES["next"])
-        self.assertNotIn("filesystem-encryption", interactive.ACCESSIBLE_ACTION_PAGES["next"])
+        self.assertIn("storage", interactive.ACCESSIBLE_ACTION_PAGES["next"])
+        self.assertIn("filesystem-encryption", interactive.ACCESSIBLE_ACTION_PAGES["next"])
         self.assertNotIn("erase-mode", interactive.ACCESSIBLE_ACTION_BUTTONS)
         self.assertNotIn("try-install", interactive.ACCESSIBLE_ACTION_BUTTONS)
         self.assertNotIn("interactive-install", interactive.ACCESSIBLE_ACTION_BUTTONS)
@@ -60,7 +60,7 @@ class InteractiveDiscoveryTests(unittest.TestCase):
 
     def test_installer_actions_require_structured_guest_confirmation(self):
         class Control:
-            selected_option = "без шифрования"
+            selections = {"storage": "alongside", "filesystem-encryption": "encrypted"}
 
             def call(self, operation, arguments):
                 self.request = (operation, arguments)
@@ -68,29 +68,42 @@ class InteractiveDiscoveryTests(unittest.TestCase):
                            "storage": "настройка диска",
                            "filesystem-encryption": "файловая система и шифрование"}
                 if operation == "installer_inspect":
-                    return {"page": "storage", "page_marker": markers["storage"],
+                    page = arguments["page"]
+                    return {"page": page, "page_marker": markers[page],
                             "window": "Ubuntu Desktop Bootstrap",
-                            "selected_option": self.selected_option}
+                            "selected_option": self.selections[page]}
+                if operation == "installer_select":
+                    page = arguments["page"]
+                    self.selections[page] = arguments["option"]
+                    return {"page": page, "page_marker": markers[page],
+                            "window": "Ubuntu Desktop Bootstrap",
+                            "selected_option": self.selections[page]}
                 return {"action": arguments["action"], "page": arguments["page"],
                         "page_marker": markers[arguments["page"]],
                         "window": "Ubuntu Desktop Bootstrap", "button": "Next",
-                        "selected_option": self.selected_option}
+                        "selected_option": self.selections.get(arguments["page"])}
 
         control = Control()
         result = interactive.activate_installer_action(control, "next", "language")
         self.assertEqual(control.request, ("installer_action", {"action": "next", "page": "language"}))
         self.assertEqual(result["button"], "Next")
-        control.selected_option = "alongside"
         result = interactive.inspect_storage_mode(control)
         self.assertEqual(control.request, ("installer_inspect", {"page": "storage"}))
         self.assertEqual(result["selected_option"], "alongside")
-        for page in ("storage", "filesystem-encryption"):
-            with self.subTest(page=page):
-                with self.assertRaises(ValueError):
-                    interactive.activate_installer_action(control, "next", page)
-        control.selected_option = "erase disk"
-        with self.assertRaisesRegex(RuntimeError, "did not confirm the selected storage mode"):
-            interactive.inspect_storage_mode(control)
+        with self.assertRaisesRegex(RuntimeError, "erase mode is selected"):
+            interactive.activate_installer_action(control, "next", "storage")
+        with self.assertRaisesRegex(RuntimeError, "filesystem encryption is disabled"):
+            interactive.activate_installer_action(control, "next", "filesystem-encryption")
+        result = interactive.select_installer_option(control, "storage", "erase")
+        self.assertEqual(result["selected_option"], "erase")
+        result = interactive.activate_installer_action(control, "next", "storage")
+        self.assertEqual(result["selected_option"], "erase")
+        result = interactive.select_installer_option(control, "filesystem-encryption", "none")
+        self.assertEqual(result["selected_option"], "none")
+        result = interactive.activate_installer_action(control, "next", "filesystem-encryption")
+        self.assertEqual(result["selected_option"], "none")
+        with self.assertRaises(ValueError):
+            interactive.select_installer_option(control, "storage", "manual")
         for action in ("confirm", "select-target", "install"):
             with self.subTest(action=action):
                 with self.assertRaises(ValueError):

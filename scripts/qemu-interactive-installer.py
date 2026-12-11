@@ -263,18 +263,23 @@ ACCESSIBLE_ACTION_BUTTONS = {
     "next": NEXT,
 }
 ACCESSIBLE_ACTION_PAGES = {
-    # Storage and encryption Next actions can implicitly bind a disk, so
-    # discovery only reads those pages and stops before advancing.
     "next": set(SCREENS) - {
-        "confirmation", "guided-storage", "loading", "storage",
-        "filesystem-encryption",
+        "confirmation", "guided-storage", "loading",
     },
 }
 STORAGE_OPTIONS = {"alongside", "erase", "manual"}
+KNOWN_INSTALLER_OPTIONS = {
+    "storage": STORAGE_OPTIONS,
+    "filesystem-encryption": {"none", "encrypted"},
+}
+SAFE_ACTION_OPTIONS = {
+    "storage": {"erase"},
+    "filesystem-encryption": {"none"},
+}
 
 
 def activate_installer_action(agent, action, page):
-    """Use the test-only AT-SPI agent; QMP remains the framebuffer channel."""
+    """Use AT-SPI only after the guest validates any storage choice."""
     if (action not in ACCESSIBLE_ACTION_BUTTONS
             or page not in ACCESSIBLE_ACTION_PAGES[action]):
         raise ValueError(f"unapproved installer UI action/page: {action}/{page}")
@@ -287,21 +292,41 @@ def activate_installer_action(agent, action, page):
             or not result.get("page_marker")):
         raise RuntimeError(f"guest did not confirm the requested accessible installer action: {result}")
     if (page == "filesystem-encryption"
-            and result.get("selected_option", "").casefold()
-            not in {"no encryption", "without encryption", "без шифрования"}):
+            and result.get("selected_option") != "none"):
         raise RuntimeError("guest did not confirm that filesystem encryption is disabled")
+    if page == "storage" and result.get("selected_option") != "erase":
+        raise RuntimeError("guest did not confirm that erase mode is selected")
+    return result
+
+
+def inspect_installer_option(agent, page):
+    """Read the selected option on one known storage-related page."""
+    if page not in SAFE_ACTION_OPTIONS:
+        raise ValueError(f"unsupported installer inspection page: {page}")
+    result = agent.call("installer_inspect", {"page": page})
+    if (result.get("page") != page
+            or result.get("page_marker", "").casefold() not in SCREENS[page]
+            or result.get("selected_option") not in KNOWN_INSTALLER_OPTIONS[page]
+            or not any(token in result.get("window", "").casefold()
+                       for token in ("ubuntu", "localzet"))):
+        raise RuntimeError(f"guest did not confirm the selected {page} option: {result}")
     return result
 
 
 def inspect_storage_mode(agent):
-    """Read the selected card without activating a storage action."""
-    result = agent.call("installer_inspect", {"page": "storage"})
-    if (result.get("page") != "storage"
-            or result.get("page_marker", "").casefold() not in SCREENS["storage"]
-            or result.get("selected_option") not in STORAGE_OPTIONS
+    return inspect_installer_option(agent, "storage")
+
+
+def select_installer_option(agent, page, option):
+    """Set one explicitly approved non-write choice and verify it in guest."""
+    if option not in SAFE_ACTION_OPTIONS.get(page, set()):
+        raise ValueError(f"unapproved installer option: {page}/{option}")
+    result = agent.call("installer_select", {"page": page, "option": option})
+    if (result.get("page") != page or result.get("selected_option") != option
+            or result.get("page_marker", "").casefold() not in SCREENS.get(page, ())
             or not any(token in result.get("window", "").casefold()
                        for token in ("ubuntu", "localzet"))):
-        raise RuntimeError(f"guest did not confirm the selected storage mode: {result}")
+        raise RuntimeError(f"guest did not confirm the requested installer option: {result}")
     return result
 
 
@@ -448,11 +473,39 @@ def main():
                         report["storage_mode_frame"] = current["file"]
                         if not current["active_frame"]:
                             raise RuntimeError("inactive framebuffer on storage mode page")
-                        report["storage_selection"] = inspect_storage_mode(agent)
-                        report["status"] = "storage-mode-captured-review-required"
-                        # The next page can silently preselect an unidentified
-                        # disk; retain this real frame and stop without advancing.
-                        break
+                        report["storage_initial_selection"] = inspect_storage_mode(agent)
+                        report["storage_selection"] = select_installer_option(
+                            agent, "storage", "erase")
+                        selected_frame = frame(qmp, args.out, f"03-storage-selected-{step:02d}", records)
+                        if not selected_frame["active_frame"] or selected_frame["screen"] != "storage":
+                            raise RuntimeError("storage mode selection did not remain on the storage page")
+                        report.setdefault("actions", []).append(
+                            activate_installer_action(agent, "next", "storage"))
+                        time.sleep(5)
+                        current = frame(qmp, args.out, f"04-navigation-{step:02d}", records)
+                        require_screen_transition("storage", current)
+                        if current["screen"] == "loading":
+                            current = wait_for_installer(qmp, args.out, records)
+                            require_screen_transition("storage", current)
+                        continue
+                    if screen == "filesystem-encryption":
+                        report["encryption_initial_selection"] = inspect_installer_option(
+                            agent, "filesystem-encryption")
+                        report["encryption_selection"] = select_installer_option(
+                            agent, "filesystem-encryption", "none")
+                        selected_frame = frame(qmp, args.out, f"05-encryption-selected-{step:02d}", records)
+                        if (not selected_frame["active_frame"]
+                                or selected_frame["screen"] != "filesystem-encryption"):
+                            raise RuntimeError("encryption selection did not remain on its page")
+                        report.setdefault("actions", []).append(
+                            activate_installer_action(agent, "next", "filesystem-encryption"))
+                        time.sleep(5)
+                        current = frame(qmp, args.out, f"06-navigation-{step:02d}", records)
+                        require_screen_transition("filesystem-encryption", current)
+                        if current["screen"] == "loading":
+                            current = wait_for_installer(qmp, args.out, records)
+                            require_screen_transition("filesystem-encryption", current)
+                        continue
                     if screen not in {"language", "accessibility", "keyboard", "network",
                                       "installer-update",
                                       "applications", "try-install", "installation-mode", "software"}:
