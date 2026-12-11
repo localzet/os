@@ -127,6 +127,12 @@ class InstallerAccessibilityTests(unittest.TestCase):
         self.assertEqual(result["button"], "Next")
         self.assertEqual(self.button.action.calls, 1)
 
+    def test_applications_page_uses_exact_localized_heading(self):
+        self.label.name = "Какие приложения хотели бы установить для начала?"
+        result = agent._installer_action("next", "applications")
+        self.assertEqual(result["page_marker"], "какие приложения хотели бы установить")
+        self.assertEqual(result["button"], "Next")
+
     def test_zero_duplicate_disabled_or_hidden_actions_fail_closed(self):
         cases = (
             ([Node("Continue", "push button", states={"showing", "enabled"}, actions=0)],

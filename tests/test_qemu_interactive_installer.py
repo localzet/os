@@ -29,6 +29,10 @@ class InteractiveDiscoveryTests(unittest.TestCase):
             "installer-update",
         )
         self.assertEqual(interactive.classify_screen("Тип установки Интерактивная установка"), "installation-mode")
+        self.assertEqual(
+            interactive.classify_screen("Приложения Какие приложения хотели бы установить для начала?"),
+            "applications",
+        )
         self.assertEqual(interactive.classify_screen("Choose where to install Ubuntu Erase disk and install Ubuntu"), "guided-storage")
         self.assertEqual(interactive.classify_screen("Просмотрите свой выбор Стереть диск"), "confirmation")
         self.assertIsNone(interactive.classify_screen("Applications"))
