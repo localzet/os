@@ -106,14 +106,8 @@ INSTALLER_PAGES = {
 INSTALLER_ACTIONS = {
     "next": {"next", "continue", "далее", "продолжить", "skip", "пропустить"},
 }
-INSTALLER_PRODUCTS = ("ubuntu", "ubuntu 26.04", "ubuntu 26.04 lts", "localzet", "localzet os")
-INSTALLER_ACTIONS["erase-mode"] = {
-    f"{verb} {product}" for verb in ("erase disk and install", "стереть диск и установить")
-    for product in INSTALLER_PRODUCTS
-}
 INSTALLER_ACTION_PAGES = {
     "next": set(INSTALLER_PAGES),
-    "erase-mode": {"storage"},
 }
 INSTALLER_BRAND_TOKENS = ("ubuntu", "localzet")
 INSTALLER_APP_TOKENS = ("bootstrap", "install", "установ")

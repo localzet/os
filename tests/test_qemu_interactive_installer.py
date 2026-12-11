@@ -40,6 +40,8 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         self.assertNotIn("install", interactive.ACCESSIBLE_ACTION_BUTTONS["next"])
         self.assertIn("try-install", interactive.ACCESSIBLE_ACTION_PAGES["next"])
         self.assertIn("installation-mode", interactive.ACCESSIBLE_ACTION_PAGES["next"])
+        self.assertIn("storage", interactive.ACCESSIBLE_ACTION_PAGES["next"])
+        self.assertNotIn("erase-mode", interactive.ACCESSIBLE_ACTION_BUTTONS)
         self.assertNotIn("try-install", interactive.ACCESSIBLE_ACTION_BUTTONS)
         self.assertNotIn("interactive-install", interactive.ACCESSIBLE_ACTION_BUTTONS)
         self.assertEqual(interactive.classify_screen("Добро пожаловать в Ubuntu Подготовка Ubuntu..."), "loading")
@@ -55,14 +57,19 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         class Control:
             def call(self, operation, arguments):
                 self.request = (operation, arguments)
-                return {"action": "next", "page": "language",
-                        "page_marker": "choose your language",
+                markers = {"language": "choose your language",
+                           "storage": "настройка диска"}
+                return {"action": arguments["action"], "page": arguments["page"],
+                        "page_marker": markers[arguments["page"]],
                         "window": "Ubuntu Desktop Bootstrap", "button": "Next"}
 
         control = Control()
         result = interactive.activate_installer_action(control, "next", "language")
         self.assertEqual(control.request, ("installer_action", {"action": "next", "page": "language"}))
         self.assertEqual(result["button"], "Next")
+        result = interactive.activate_installer_action(control, "next", "storage")
+        self.assertEqual(control.request, ("installer_action", {"action": "next", "page": "storage"}))
+        self.assertEqual(result["page"], "storage")
         for action in ("confirm", "select-target", "install"):
             with self.subTest(action=action):
                 with self.assertRaises(ValueError):

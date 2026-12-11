@@ -133,6 +133,13 @@ class InstallerAccessibilityTests(unittest.TestCase):
         self.assertEqual(result["page_marker"], "какие приложения хотели бы установить")
         self.assertEqual(result["button"], "Next")
 
+    def test_storage_page_advances_only_through_next_to_disk_chooser(self):
+        self.label.name = "Настройка диска"
+        result = agent._installer_action("next", "storage")
+        self.assertEqual(result["page_marker"], "настройка диска")
+        self.assertEqual(result["button"], "Next")
+        self.assertNotIn("erase-mode", agent.INSTALLER_ACTIONS)
+
     def test_zero_duplicate_disabled_or_hidden_actions_fail_closed(self):
         cases = (
             ([Node("Continue", "push button", states={"showing", "enabled"}, actions=0)],

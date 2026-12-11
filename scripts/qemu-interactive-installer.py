@@ -263,15 +263,9 @@ def frame(qmp, output, name, records):
 
 ACCESSIBLE_ACTION_BUTTONS = {
     "next": NEXT,
-    "erase-mode": {
-        f"{verb} {product}"
-        for verb in ("erase disk and install", "стереть диск и установить")
-        for product in ("ubuntu", "ubuntu 26.04", "ubuntu 26.04 lts", "localzet", "localzet os")
-    },
 }
 ACCESSIBLE_ACTION_PAGES = {
     "next": set(SCREENS) - {"confirmation", "guided-storage", "loading"},
-    "erase-mode": {"storage"},
 }
 
 
@@ -426,15 +420,9 @@ def main():
                         normalized = " ".join(current["ocr"].casefold().split())
                         if not any(warning in normalized for warning in DATA_LOSS):
                             raise RuntimeError("no visible data-loss warning on storage mode page")
-                        # This chooses a storage *mode*, not a target disk and not
-                        # the final Install action. Upstream renders the disk chooser next.
+                        # The destructive mode is a preselected radio card. Advance
+                        # only to inspect the separate disk chooser; never select a disk.
                         report.setdefault("actions", []).append(
-                            activate_installer_action(agent, "erase-mode", "storage"))
-                        time.sleep(1)
-                        current = frame(qmp, args.out, f"04-erase-mode-{step:02d}", records)
-                        if not current["active_frame"] or current["screen"] != "storage":
-                            raise RuntimeError("unexpected state after choosing storage mode")
-                        report["actions"].append(
                             activate_installer_action(agent, "next", "storage"))
                         time.sleep(5)
                         current = frame(qmp, args.out, f"05-guided-disk-{step:02d}", records)
