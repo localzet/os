@@ -122,6 +122,10 @@ STORAGE_OPTIONS = {
         "ручная установка", "ручная разметка",
     },
 }
+ALLOWED_STORAGE_OPTION_SETS = {
+    frozenset({"erase", "manual"}),
+    frozenset({"alongside", "erase", "manual"}),
+}
 ENCRYPTION_OPTIONS = {
     "none": {"no encryption", "without encryption", "без шифрования"},
     "encrypted": {"encrypt the installation", "encrypt my installation",
@@ -550,11 +554,20 @@ def _selected_storage_option(nodes, pyatspi) -> str:
                  if matches_choice(name, labels)]
         for option, labels in STORAGE_OPTIONS.items()
     }
-    selected = [option for option, items in matched.items()
+    available = {option: items for option, items in matched.items() if items}
+    selected = [option for option, items in available.items()
                 if len(items) == 1 and items[0][2]]
-    valid = (all(len(items) == 1 for items in matched.values())
+    unknown_selected = [name for role, name, checked in choices
+                        if checked and not any(
+                            role == matched_role and name == matched_name
+                            for items in available.values()
+                            for matched_role, matched_name, _checked in items
+                        )]
+    valid = (frozenset(available) in ALLOWED_STORAGE_OPTION_SETS
+             and all(len(items) == 1 for items in available.values())
              and len(selected) == 1
              and sum(1 for _role, _name, checked in choices if checked) == 1)
+    valid = valid and not unknown_selected
     if not valid:
         summary = ", ".join(
             f"{role} {name!r} state={flags}" for role, name, flags in observed[:40]

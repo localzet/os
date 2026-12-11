@@ -202,6 +202,36 @@ class InstallerAccessibilityTests(unittest.TestCase):
         self.assertEqual(result["selected_option"], "alongside")
         self.assertEqual(self.button.action.calls, 0)
 
+    def test_storage_inspection_accepts_bootstrap_variant_without_alongside_option(self):
+        self.label.name = "Настройка диска Предупреждение: будут удалены все данные"
+        erase = Node("Стереть диск и установить Ubuntu Предупреждение: будут удалены данные",
+                     "check box", states={"showing", "checked"})
+        manual = Node("Ручная установка для опытных пользователей",
+                      "check box", states={"showing"})
+        self.window.children.extend((erase, manual))
+        self.nodes.extend((erase, manual))
+
+        result = agent._installer_inspect("storage")
+
+        self.assertEqual(result["selected_option"], "erase")
+        self.assertEqual(self.button.action.calls, 0)
+
+    def test_storage_inspection_rejects_unobserved_option_subsets(self):
+        self.label.name = "Настройка диска"
+        controls = [
+            Node("Установить Ubuntu рядом с другими разделами", "check box",
+                 states={"showing"}),
+            Node("Стереть диск и установить Ubuntu", "check box",
+                 states={"showing", "checked"}),
+        ]
+        self.window.children.extend(controls)
+        self.nodes.extend(controls)
+
+        with self.assertRaisesRegex(RuntimeError, "cannot confirm one storage mode"):
+            agent._installer_inspect("storage")
+
+        self.assertEqual(self.button.action.calls, 0)
+
     def test_storage_page_fails_closed_for_missing_ambiguous_or_unknown_selection(self):
         self.label.name = "Настройка диска"
         cases = [
