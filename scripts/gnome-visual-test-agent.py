@@ -123,7 +123,9 @@ INSTALLER_ACTION_PAGES = {
 }
 INSTALLER_BRAND_TOKENS = ("ubuntu", "localzet")
 INSTALLER_APP_TOKENS = ("bootstrap", "install", "установ")
-INSTALLER_WELCOME_TITLES = {"welcome to ubuntu", "добро пожаловать в ubuntu"}
+INSTALLER_WELCOME_TITLES = {
+    "welcome to ubuntu", "добро пожаловать в ubuntu", "localzet os",
+}
 MEDIA_CONTROLS = {
     "pause": "Пауза",
     "play": "Воспроизвести",

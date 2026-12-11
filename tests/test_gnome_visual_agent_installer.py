@@ -97,6 +97,13 @@ class InstallerAccessibilityTests(unittest.TestCase):
         self.assertEqual(result["page_marker"], "choose your language")
         self.assertEqual(self.button.action.calls, 1)
 
+    def test_exact_localzet_shell_title_is_allowed_only_with_installer_page(self):
+        self.window.name = "Localzet OS"
+        result = agent._installer_action("next", "language")
+        self.assertEqual(result["window"], "Localzet OS")
+        self.assertEqual(result["page_marker"], "choose your language")
+        self.assertEqual(self.button.action.calls, 1)
+
     def test_zero_duplicate_disabled_or_hidden_actions_fail_closed(self):
         cases = (
             ([Node("Continue", "push button", states={"showing", "enabled"}, actions=0)],
