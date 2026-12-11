@@ -263,11 +263,6 @@ def frame(qmp, output, name, records):
 
 ACCESSIBLE_ACTION_BUTTONS = {
     "next": NEXT,
-    "try-install": {
-        f"{verb} {product}"
-        for verb in ("install", "установить")
-        for product in ("ubuntu", "ubuntu 26.04", "ubuntu 26.04 lts", "localzet", "localzet os")
-    },
     "interactive-install": {"interactive installation", "интерактивная установка"},
     "erase-mode": {
         f"{verb} {product}"
@@ -277,7 +272,6 @@ ACCESSIBLE_ACTION_BUTTONS = {
 }
 ACCESSIBLE_ACTION_PAGES = {
     "next": set(SCREENS) - {"confirmation", "guided-storage", "loading"},
-    "try-install": {"try-install"},
     "interactive-install": {"installation-mode"},
     "erase-mode": {"storage"},
 }
@@ -453,11 +447,6 @@ def main():
                                       "installer-update",
                                       "applications", "try-install", "installation-mode", "software"}:
                         raise RuntimeError(f"stopping at unapproved navigation state: {screen}")
-                    if screen == "try-install":
-                        report.setdefault("actions", []).append(
-                            activate_installer_action(agent, "try-install", screen))
-                        time.sleep(1)
-                        current = frame(qmp, args.out, f"02-choice-{step:02d}", records)
                     if screen == "installation-mode":
                         report.setdefault("actions", []).append(
                             activate_installer_action(agent, "interactive-install", screen))

@@ -34,7 +34,8 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         self.assertIsNone(interactive.classify_screen("Applications"))
         self.assertIsNone(interactive.classify_screen("Добро пожаловать! Русский English"))
         self.assertNotIn("install", interactive.ACCESSIBLE_ACTION_BUTTONS["next"])
-        self.assertIn("install ubuntu", interactive.ACCESSIBLE_ACTION_BUTTONS["try-install"])
+        self.assertIn("try-install", interactive.ACCESSIBLE_ACTION_PAGES["next"])
+        self.assertNotIn("try-install", interactive.ACCESSIBLE_ACTION_BUTTONS)
         self.assertEqual(interactive.classify_screen("Добро пожаловать в Ubuntu Подготовка Ubuntu..."), "loading")
         self.assertIsNone(interactive.classify_screen("Welcome to Ubuntu"))
 
@@ -61,7 +62,7 @@ class InteractiveDiscoveryTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     interactive.activate_installer_action(control, action, "language")
         for action, page in (("next", "confirmation"), ("next", "guided-storage"),
-                             ("erase-mode", "language")):
+                             ("erase-mode", "language"), ("try-install", "try-install")):
             with self.subTest(action=action, page=page):
                 with self.assertRaises(ValueError):
                     interactive.activate_installer_action(control, action, page)

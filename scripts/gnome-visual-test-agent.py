@@ -108,17 +108,12 @@ INSTALLER_ACTIONS = {
     "interactive-install": {"interactive installation", "интерактивная установка"},
 }
 INSTALLER_PRODUCTS = ("ubuntu", "ubuntu 26.04", "ubuntu 26.04 lts", "localzet", "localzet os")
-INSTALLER_ACTIONS["try-install"] = {
-    f"{verb} {product}" for verb in ("install", "установить")
-    for product in INSTALLER_PRODUCTS
-}
 INSTALLER_ACTIONS["erase-mode"] = {
     f"{verb} {product}" for verb in ("erase disk and install", "стереть диск и установить")
     for product in INSTALLER_PRODUCTS
 }
 INSTALLER_ACTION_PAGES = {
     "next": set(INSTALLER_PAGES),
-    "try-install": {"try-install"},
     "interactive-install": {"installation-mode"},
     "erase-mode": {"storage"},
 }
