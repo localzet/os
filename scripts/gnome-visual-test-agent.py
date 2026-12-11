@@ -89,8 +89,40 @@ NO_ARGUMENTS = {
 OPERATIONS = NO_ARGUMENTS | {
     "close_app", "open_app", "open_page", "open_popup", "select_theme",
     "wait_window", "wait_popup", "set_display_scale", "media_control",
-    "wait_media_control_state", "glass_state",
+    "wait_media_control_state", "glass_state", "installer_action",
 }
+INSTALLER_PAGES = {
+    "try-install": ("try or install", "try ubuntu", "try localzet", "попробовать или установить", "попробовать ubuntu", "попробовать localzet"),
+    "language": ("choose your language", "выберите язык"),
+    "accessibility": ("accessibility", "специальные возможности"),
+    "keyboard": ("keyboard layout", "раскладка клавиатуры"),
+    "network": ("connect to the internet", "internet connection", "подключение к интернету", "подключитесь к интернету"),
+    "applications": ("what apps", "default selection", "extended selection", "выбор приложений", "набор приложений"),
+    "installation-mode": ("interactive installation", "интерактивная установка"),
+    "software": ("third-party software", "proprietary software", "стороннее программное обеспечение", "проприетарное"),
+    "storage": ("disk setup", "disk partitioning", "erase disk and install", "manual partitioning", "install alongside", "настройка диска", "разметка диска", "стереть диск", "ручная разметка", "ручная установка", "установить рядом"),
+}
+INSTALLER_ACTIONS = {
+    "next": {"next", "continue", "далее", "продолжить"},
+    "interactive-install": {"interactive installation", "интерактивная установка"},
+}
+INSTALLER_PRODUCTS = ("ubuntu", "ubuntu 26.04", "ubuntu 26.04 lts", "localzet", "localzet os")
+INSTALLER_ACTIONS["try-install"] = {
+    f"{verb} {product}" for verb in ("install", "установить")
+    for product in INSTALLER_PRODUCTS
+}
+INSTALLER_ACTIONS["erase-mode"] = {
+    f"{verb} {product}" for verb in ("erase disk and install", "стереть диск и установить")
+    for product in INSTALLER_PRODUCTS
+}
+INSTALLER_ACTION_PAGES = {
+    "next": set(INSTALLER_PAGES),
+    "try-install": {"try-install"},
+    "interactive-install": {"installation-mode"},
+    "erase-mode": {"storage"},
+}
+INSTALLER_BRAND_TOKENS = ("ubuntu", "localzet")
+INSTALLER_APP_TOKENS = ("bootstrap", "install", "установ")
 MEDIA_CONTROLS = {
     "pause": "Пауза",
     "play": "Воспроизвести",
@@ -133,6 +165,7 @@ def validate_request(request: object) -> tuple[int, str, dict[str, str]]:
         "set_display_scale": {"scale"},
         "wait_window": {"app"},
         "glass_state": {"app"},
+        "installer_action": {"action", "page"},
         "wait_popup": {"popup"},
     }.get(operation, set())
     if set(arguments) != required:
@@ -153,6 +186,12 @@ def validate_request(request: object) -> tuple[int, str, dict[str, str]]:
         raise RequestError("unsupported Aurora theme")
     if operation == "set_display_scale" and arguments.get("scale") not in DISPLAY_SCALES:
         raise RequestError("unsupported display scale")
+    if operation == "installer_action":
+        action, page = arguments["action"], arguments["page"]
+        if action not in INSTALLER_ACTIONS or page not in INSTALLER_PAGES:
+            raise RequestError("unsupported installer UI action or page")
+        if page not in INSTALLER_ACTION_PAGES[action]:
+            raise RequestError("installer UI action is not allowed on this page")
     if operation == "wait_popup" and arguments.get("popup") not in POPUPS:
         raise RequestError("unsupported shell popup")
     return request_id, operation, arguments
@@ -432,6 +471,79 @@ def _is_showing(node) -> bool:
         return node.getState().contains(pyatspi.STATE_SHOWING)
     except Exception:
         return False
+
+
+def _has_accessible_state(node, state) -> bool:
+    try:
+        return node.getState().contains(state)
+    except Exception:
+        return False
+
+
+def _descendants(root, limit: int = 5000):
+    pending = [root]
+    visited = 0
+    while pending and visited < limit:
+        node = pending.pop()
+        visited += 1
+        yield node
+        try:
+            pending.extend(node.getChildAtIndex(index)
+                           for index in range(min(node.getChildCount(), 500)))
+        except Exception:
+            continue
+
+
+def _installer_action(action: str, page: str) -> dict:
+    """Activate one fixed non-destructive Bootstrap action through AT-SPI."""
+    import pyatspi
+
+    if (action not in INSTALLER_ACTIONS or page not in INSTALLER_PAGES
+            or page not in INSTALLER_ACTION_PAGES[action]):
+        raise RequestError("unsupported installer UI action or page")
+
+    windows = [node for node in _accessible_nodes()
+               if _role_name(node) in {"frame", "window"}
+               and _is_showing(node)
+               and _has_accessible_state(node, pyatspi.STATE_ACTIVE)]
+    if len(windows) != 1:
+        raise RuntimeError(f"expected one active installer window; found {len(windows)}")
+    window = windows[0]
+    title = _node_name(window)
+    normalized_title = title.casefold()
+    if (not any(token in normalized_title for token in INSTALLER_BRAND_TOKENS)
+            or not any(token in normalized_title for token in INSTALLER_APP_TOKENS)):
+        raise RuntimeError("active window is not the Ubuntu Desktop Bootstrap installer")
+
+    nodes = list(_descendants(window))
+    accessible_text = " ".join(_node_name(node).casefold() for node in nodes)
+    page_marker = next((marker for marker in INSTALLER_PAGES[page]
+                        if marker in accessible_text), None)
+    if page_marker is None:
+        raise RuntimeError(f"active installer window does not expose the {page} page")
+
+    matches = []
+    for node in nodes:
+        if _role_name(node) not in {"button", "push button"}:
+            continue
+        if not _is_showing(node) or not _has_accessible_state(node, pyatspi.STATE_ENABLED):
+            continue
+        name = _node_name(node)
+        if name.casefold() not in INSTALLER_ACTIONS[action]:
+            continue
+        try:
+            if node.queryAction().nActions >= 1:
+                matches.append((node, name))
+        except Exception:
+            continue
+    if len(matches) != 1:
+        raise RuntimeError(f"expected exactly one actionable {action} control; found {len(matches)}")
+
+    button, name = matches[0]
+    if not button.queryAction().doAction(0):
+        raise RuntimeError(f"AT-SPI action failed: {name}")
+    return {"window": title, "page": page, "page_marker": page_marker,
+            "action": action, "button": name}
 
 
 def _find_name(
@@ -1198,6 +1310,8 @@ def _icon_resolution() -> dict:
 def dispatch(operation: str, arguments: dict[str, str]) -> dict:
     if operation == "state":
         return _state()
+    if operation == "installer_action":
+        return _installer_action(arguments["action"], arguments["page"])
     if operation == "prime_restore_source":
         wallpaper = "file:///usr/share/backgrounds/localzet/aurora-black.webp"
         for key, value in (

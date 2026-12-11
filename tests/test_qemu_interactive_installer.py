@@ -29,13 +29,76 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         self.assertEqual(interactive.classify_screen("Просмотрите свой выбор Стереть диск"), "confirmation")
         self.assertIsNone(interactive.classify_screen("Applications"))
         self.assertIsNone(interactive.classify_screen("Добро пожаловать! Русский English"))
-        self.assertNotIn("install", interactive.INSTALL_OPTIONS)
+        self.assertNotIn("install", interactive.ACCESSIBLE_ACTION_BUTTONS["next"])
+        self.assertIn("install ubuntu", interactive.ACCESSIBLE_ACTION_BUTTONS["try-install"])
         self.assertEqual(interactive.classify_screen("Добро пожаловать в Ubuntu Подготовка Ubuntu..."), "loading")
         self.assertIsNone(interactive.classify_screen("Welcome to Ubuntu"))
 
     def test_no_destructive_navigation_actions(self):
         for value in ("install", "erase disk", "confirm", "установить", "стереть диск"):
             self.assertNotIn(value, interactive.NEXT)
+
+    def test_installer_actions_require_structured_guest_confirmation(self):
+        class Control:
+            def call(self, operation, arguments):
+                self.request = (operation, arguments)
+                return {"action": "next", "page": "language",
+                        "page_marker": "choose your language",
+                        "window": "Ubuntu Desktop Bootstrap", "button": "Next"}
+
+        control = Control()
+        result = interactive.activate_installer_action(control, "next", "language")
+        self.assertEqual(control.request, ("installer_action", {"action": "next", "page": "language"}))
+        self.assertEqual(result["button"], "Next")
+        for action in ("confirm", "select-target", "install"):
+            with self.subTest(action=action):
+                with self.assertRaises(ValueError):
+                    interactive.activate_installer_action(control, action, "language")
+        for action, page in (("next", "confirmation"), ("next", "guided-storage"),
+                             ("erase-mode", "language")):
+            with self.subTest(action=action, page=page):
+                with self.assertRaises(ValueError):
+                    interactive.activate_installer_action(control, action, page)
+
+    def test_installer_action_refuses_wrong_window_or_result(self):
+        class Control:
+            result = {"action": "next", "page": "language",
+                      "page_marker": "choose your language",
+                      "window": "Ubuntu Desktop Bootstrap", "button": "Next"}
+
+            def call(self, _operation, _arguments):
+                return self.result
+
+        control = Control()
+        for field, value in (("window", "Files"), ("page", "storage"),
+                             ("button", "Erase disk and install Ubuntu"),
+                             ("page_marker", "")):
+            with self.subTest(field=field):
+                original = control.result.copy()
+                control.result[field] = value
+                with self.assertRaisesRegex(RuntimeError, "did not confirm"):
+                    interactive.activate_installer_action(control, "next", "language")
+                control.result = original
+
+    def test_installer_navigation_requires_a_new_real_frame(self):
+        self.assertEqual(
+            interactive.require_screen_transition(
+                "language", {"active_frame": True, "screen": "keyboard"}
+            )["screen"],
+            "keyboard",
+        )
+        self.assertEqual(
+            interactive.require_screen_transition(
+                "language", {"active_frame": True, "screen": "loading"}
+            )["screen"],
+            "loading",
+        )
+        for frame in ({"active_frame": False, "screen": "keyboard"},
+                      {"active_frame": True, "screen": "language"},
+                      {"active_frame": True, "screen": None}):
+            with self.subTest(frame=frame):
+                with self.assertRaises(RuntimeError):
+                    interactive.require_screen_transition("language", frame)
 
     def test_backend_assessment_distinguishes_actual_guided_candidates_from_policy(self):
         def disk(serial, path, **kwargs):

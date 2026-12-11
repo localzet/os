@@ -51,9 +51,6 @@ LOADING = ("preparing ubuntu", "preparing localzet", "подготовка ubunt
 OVERVIEW = ("type to search", "введите для поиска")
 OCR_TIMEOUT = 90
 # Localized strings reviewed against upstream source, not a guarantee of the seeded snap revision.
-PRODUCTS = ("ubuntu", "ubuntu 26.04", "ubuntu 26.04 lts", "localzet", "localzet os")
-INSTALL_OPTIONS = {f"{verb} {product}" for verb in ("install", "установить") for product in PRODUCTS}
-ERASE_OPTIONS = {f"{verb} {product}" for verb in ("erase disk and install", "стереть диск и установить") for product in PRODUCTS}
 DATA_LOSS = ("all data and partitions on the disk will be erased", "all data", "все данные", "все разделы")
 
 
@@ -229,10 +226,8 @@ def assess_backend(record):
             "manual_path_unverified": True, "write_boundary_verified": False}
 
 
-def recognize(png, *, tsv=False):
+def recognize(png):
     args = ["tesseract", str(png), "stdout", "-l", "eng+rus", "--psm", "11"]
-    if tsv:
-        args.append("tsv")
     # QEMU and Tesseract compete for the same CI CPUs. Avoid OpenMP
     # oversubscription on noisy full-desktop screenshots.
     return subprocess.run(args, capture_output=True, text=True, check=True,
@@ -265,34 +260,50 @@ def frame(qmp, output, name, records):
     return record
 
 
-def click_exact(qmp, png, choices, *, bottom=False):
-    """Only click one exact visible text line; ambiguity must stop navigation."""
-    import csv
-    import io
-    data = recognize(png, tsv=True)
-    lines = {}
-    for row in csv.DictReader(io.StringIO(data), delimiter="\t"):
-        if row["text"].strip() and float(row["conf"]) >= 60:
-            key = tuple(row[k] for k in ("block_num", "par_num", "line_num"))
-            lines.setdefault(key, []).append(row)
-    matches = []
-    for words in lines.values():
-        text = " ".join(w["text"].casefold() for w in words)
-        if text not in choices:
-            continue
-        x = (int(words[0]["left"]) + int(words[-1]["left"]) + int(words[-1]["width"])) // 2
-        y = int(words[0]["top"]) + int(words[0]["height"]) // 2
-        if not bottom or y >= HEIGHT * 2 // 3:
-            matches.append((x, y))
-    if len(matches) != 1:
-        raise RuntimeError(f"expected exactly one safe visible action {sorted(choices)}; found {matches}")
-    x, y = matches[0]
-    qmp.execute("input-send-event", {"events": [
-        {"type": "abs", "data": {"axis": "x", "value": round(x * 32767 / (WIDTH - 1))}},
-        {"type": "abs", "data": {"axis": "y", "value": round(y * 32767 / (HEIGHT - 1))}},
-        {"type": "btn", "data": {"button": "left", "down": True}},
-        {"type": "btn", "data": {"button": "left", "down": False}},
-    ]})
+ACCESSIBLE_ACTION_BUTTONS = {
+    "next": NEXT,
+    "try-install": {
+        f"{verb} {product}"
+        for verb in ("install", "установить")
+        for product in ("ubuntu", "ubuntu 26.04", "ubuntu 26.04 lts", "localzet", "localzet os")
+    },
+    "interactive-install": {"interactive installation", "интерактивная установка"},
+    "erase-mode": {
+        f"{verb} {product}"
+        for verb in ("erase disk and install", "стереть диск и установить")
+        for product in ("ubuntu", "ubuntu 26.04", "ubuntu 26.04 lts", "localzet", "localzet os")
+    },
+}
+ACCESSIBLE_ACTION_PAGES = {
+    "next": set(SCREENS) - {"confirmation", "guided-storage", "loading"},
+    "try-install": {"try-install"},
+    "interactive-install": {"installation-mode"},
+    "erase-mode": {"storage"},
+}
+
+
+def activate_installer_action(agent, action, page):
+    """Use the test-only AT-SPI agent; QMP remains the framebuffer channel."""
+    if (action not in ACCESSIBLE_ACTION_BUTTONS
+            or page not in ACCESSIBLE_ACTION_PAGES[action]):
+        raise ValueError(f"unapproved installer UI action/page: {action}/{page}")
+    result = agent.call("installer_action", {"action": action, "page": page})
+    if (result.get("action") != action or result.get("page") != page
+            or result.get("button", "").casefold() not in ACCESSIBLE_ACTION_BUTTONS[action]
+            or result.get("page_marker", "").casefold() not in SCREENS.get(page, ())
+            or not any(token in result.get("window", "").casefold()
+                       for token in ("ubuntu", "localzet"))
+            or not result.get("page_marker")):
+        raise RuntimeError(f"guest did not confirm the requested accessible installer action: {result}")
+    return result
+
+
+def require_screen_transition(previous, current):
+    if not current.get("active_frame"):
+        raise RuntimeError("inactive QMP framebuffer after installer action")
+    if not current.get("screen") or current["screen"] == previous:
+        raise RuntimeError(f"installer page did not advance from {previous}: {current.get('screen')}")
+    return current
 
 
 def wait_for_graphical_frame(qmp, output, records, vt):
@@ -424,12 +435,14 @@ def main():
                             raise RuntimeError("no visible data-loss warning on storage mode page")
                         # This chooses a storage *mode*, not a target disk and not
                         # the final Install action. Upstream renders the disk chooser next.
-                        click_exact(qmp, args.out / current["file"], ERASE_OPTIONS)
+                        report.setdefault("actions", []).append(
+                            activate_installer_action(agent, "erase-mode", "storage"))
                         time.sleep(1)
                         current = frame(qmp, args.out, f"04-erase-mode-{step:02d}", records)
                         if not current["active_frame"] or current["screen"] != "storage":
                             raise RuntimeError("unexpected state after choosing storage mode")
-                        click_exact(qmp, args.out / current["file"], NEXT, bottom=True)
+                        report["actions"].append(
+                            activate_installer_action(agent, "next", "storage"))
                         time.sleep(5)
                         current = frame(qmp, args.out, f"05-guided-disk-{step:02d}", records)
                         if not current["active_frame"] or current["screen"] != "guided-storage":
@@ -438,24 +451,26 @@ def main():
                     if screen not in {"language", "accessibility", "keyboard", "network",
                                       "applications", "try-install", "installation-mode", "software"}:
                         raise RuntimeError(f"stopping at unapproved navigation state: {screen}")
-                    png = args.out / current["file"]
                     if screen == "try-install":
-                        click_exact(qmp, png, INSTALL_OPTIONS)
+                        report.setdefault("actions", []).append(
+                            activate_installer_action(agent, "try-install", screen))
                         time.sleep(1)
                         current = frame(qmp, args.out, f"02-choice-{step:02d}", records)
-                        png = args.out / current["file"]
                     if screen == "installation-mode":
-                        click_exact(qmp, png, {"interactive installation", "интерактивная установка"})
+                        report.setdefault("actions", []).append(
+                            activate_installer_action(agent, "interactive-install", screen))
                         time.sleep(1)
                         current = frame(qmp, args.out, f"02-mode-{step:02d}", records)
-                        png = args.out / current["file"]
                     if not current["active_frame"] or current["screen"] != screen:
                         raise RuntimeError("unexpected screen after non-destructive selection")
-                    click_exact(qmp, png, NEXT, bottom=True)
+                    report.setdefault("actions", []).append(
+                        activate_installer_action(agent, "next", screen))
                     time.sleep(5)
                     current = frame(qmp, args.out, f"03-navigation-{step:02d}", records)
-                    if not current["active_frame"]:
-                        raise RuntimeError("inactive navigation frame")
+                    require_screen_transition(screen, current)
+                    if current["screen"] == "loading":
+                        current = wait_for_installer(qmp, args.out, records)
+                        require_screen_transition(screen, current)
                 else:
                     raise RuntimeError("guided disk chooser not reached within navigation limit")
                 deadline = time.monotonic() + 45
