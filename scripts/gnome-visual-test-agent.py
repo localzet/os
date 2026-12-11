@@ -123,6 +123,7 @@ INSTALLER_ACTION_PAGES = {
 }
 INSTALLER_BRAND_TOKENS = ("ubuntu", "localzet")
 INSTALLER_APP_TOKENS = ("bootstrap", "install", "установ")
+INSTALLER_WELCOME_TITLES = {"welcome to ubuntu", "добро пожаловать в ubuntu"}
 MEDIA_CONTROLS = {
     "pause": "Пауза",
     "play": "Воспроизвести",
@@ -511,8 +512,11 @@ def _installer_action(action: str, page: str) -> dict:
     window = windows[0]
     title = _node_name(window)
     normalized_title = title.casefold()
+    is_known_welcome = normalized_title in INSTALLER_WELCOME_TITLES
     if (not any(token in normalized_title for token in INSTALLER_BRAND_TOKENS)
-            or not any(token in normalized_title for token in INSTALLER_APP_TOKENS)):
+            or not (is_known_welcome or any(
+                token in normalized_title for token in INSTALLER_APP_TOKENS
+            ))):
         raise RuntimeError("active window is not the Ubuntu Desktop Bootstrap installer")
 
     nodes = list(_descendants(window))
