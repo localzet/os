@@ -52,10 +52,6 @@ NEXT = {"next", "далее", "продолжить", "continue", "skip", "пр�
 LOADING = ("preparing ubuntu", "preparing localzet", "подготовка ubuntu", "подготовка localzet")
 OVERVIEW = ("type to search", "введите для поиска")
 OCR_TIMEOUT = 90
-# Localized strings reviewed against upstream source, not a guarantee of the seeded snap revision.
-DATA_LOSS = ("all data and partitions on the disk will be erased", "all data", "все данные", "все разделы")
-
-
 def classify_screen(text):
     normalized = " ".join(text.casefold().split())
     if not normalized or CONSOLE.search(normalized):
@@ -218,7 +214,8 @@ def assess_backend(record):
     target = observation(by_serial[TARGET_SERIAL]["path"])
     if not target["guided_offered"]:
         raise ValueError("positive control target is not offered for guided install")
-    protected = {READONLY_SERIAL: observation(by_serial[READONLY_SERIAL]["path"]),
+    protected = {CONTROL_SERIAL: observation(control["path"]),
+                 READONLY_SERIAL: observation(by_serial[READONLY_SERIAL]["path"]),
                  LUKS_SERIAL: observation(by_serial[LUKS_SERIAL]["path"]),
                  "live-medium": observation(media_path)}
     return {"target": target, "control": observation(control["path"]),
@@ -266,8 +263,14 @@ ACCESSIBLE_ACTION_BUTTONS = {
     "next": NEXT,
 }
 ACCESSIBLE_ACTION_PAGES = {
-    "next": set(SCREENS) - {"confirmation", "guided-storage", "loading"},
+    # Storage and encryption Next actions can implicitly bind a disk, so
+    # discovery only reads those pages and stops before advancing.
+    "next": set(SCREENS) - {
+        "confirmation", "guided-storage", "loading", "storage",
+        "filesystem-encryption",
+    },
 }
+STORAGE_OPTIONS = {"alongside", "erase", "manual"}
 
 
 def activate_installer_action(agent, action, page):
@@ -288,6 +291,27 @@ def activate_installer_action(agent, action, page):
             not in {"no encryption", "without encryption", "без шифрования"}):
         raise RuntimeError("guest did not confirm that filesystem encryption is disabled")
     return result
+
+
+def inspect_storage_mode(agent):
+    """Read the selected card without activating a storage action."""
+    result = agent.call("installer_inspect", {"page": "storage"})
+    if (result.get("page") != "storage"
+            or result.get("page_marker", "").casefold() not in SCREENS["storage"]
+            or result.get("selected_option") not in STORAGE_OPTIONS
+            or not any(token in result.get("window", "").casefold()
+                       for token in ("ubuntu", "localzet"))):
+        raise RuntimeError(f"guest did not confirm the selected storage mode: {result}")
+    return result
+
+
+def require_target_identity_evidence(report):
+    if report.get("status") != "guided-disk-screen-captured-review-required":
+        raise RuntimeError("no explicit guided disk chooser was reached")
+    if report.get("target_serial_visible") is not True:
+        raise RuntimeError("guided disk chooser does not show the target's persistent identity")
+    if report.get("control_serial_visible") is not True:
+        raise RuntimeError("guided disk chooser does not distinguish the existing data disk")
 
 
 def require_screen_transition(previous, current):
@@ -422,34 +446,13 @@ def main():
                         break
                     if screen == "storage":
                         report["storage_mode_frame"] = current["file"]
-                        normalized = " ".join(current["ocr"].casefold().split())
-                        if not any(warning in normalized for warning in DATA_LOSS):
-                            raise RuntimeError("no visible data-loss warning on storage mode page")
-                        # The destructive mode is a preselected radio card. Advance
-                        # only to inspect the separate disk chooser; never select a disk.
-                        report.setdefault("actions", []).append(
-                            activate_installer_action(agent, "next", "storage"))
-                        time.sleep(5)
-                        current = frame(qmp, args.out, f"05-post-storage-{step:02d}", records)
-                        if current["screen"] == "loading":
-                            current = wait_for_installer(qmp, args.out, records)
-                            require_screen_transition("storage", current)
-                        if current["screen"] == "filesystem-encryption":
-                            if not current["active_frame"]:
-                                raise RuntimeError("inactive framebuffer on filesystem/encryption page")
-                            report["actions"].append(
-                                activate_installer_action(agent, "next", "filesystem-encryption"))
-                            time.sleep(5)
-                            current = frame(qmp, args.out, f"06-guided-disk-{step:02d}", records)
-                            if current["screen"] == "loading":
-                                current = wait_for_installer(qmp, args.out, records)
-                                require_screen_transition("filesystem-encryption", current)
-                        if (not current["active_frame"]
-                                or current["screen"] != "guided-storage"):
-                            raise RuntimeError(
-                                "expected separate guided disk chooser; no disk was selected"
-                            )
-                        continue
+                        if not current["active_frame"]:
+                            raise RuntimeError("inactive framebuffer on storage mode page")
+                        report["storage_selection"] = inspect_storage_mode(agent)
+                        report["status"] = "storage-mode-captured-review-required"
+                        # The next page can silently preselect an unidentified
+                        # disk; retain this real frame and stop without advancing.
+                        break
                     if screen not in {"language", "accessibility", "keyboard", "network",
                                       "installer-update",
                                       "applications", "try-install", "installation-mode", "software"}:
@@ -508,6 +511,7 @@ def main():
                     if report["backend_assessment"]["protected_guided_offered"]:
                         raise RuntimeError("protected disk offered by real guided storage API: " +
                                            repr(report["backend_assessment"]["protected_guided_offered"]))
+    require_target_identity_evidence(report)
     print("Discovery evidence captured; visual review and destructive confirmation remain blocked.", flush=True)
 
 

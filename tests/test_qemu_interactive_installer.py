@@ -44,7 +44,8 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         self.assertNotIn("install", interactive.ACCESSIBLE_ACTION_BUTTONS["next"])
         self.assertIn("try-install", interactive.ACCESSIBLE_ACTION_PAGES["next"])
         self.assertIn("installation-mode", interactive.ACCESSIBLE_ACTION_PAGES["next"])
-        self.assertIn("storage", interactive.ACCESSIBLE_ACTION_PAGES["next"])
+        self.assertNotIn("storage", interactive.ACCESSIBLE_ACTION_PAGES["next"])
+        self.assertNotIn("filesystem-encryption", interactive.ACCESSIBLE_ACTION_PAGES["next"])
         self.assertNotIn("erase-mode", interactive.ACCESSIBLE_ACTION_BUTTONS)
         self.assertNotIn("try-install", interactive.ACCESSIBLE_ACTION_BUTTONS)
         self.assertNotIn("interactive-install", interactive.ACCESSIBLE_ACTION_BUTTONS)
@@ -66,6 +67,10 @@ class InteractiveDiscoveryTests(unittest.TestCase):
                 markers = {"language": "choose your language",
                            "storage": "настройка диска",
                            "filesystem-encryption": "файловая система и шифрование"}
+                if operation == "installer_inspect":
+                    return {"page": "storage", "page_marker": markers["storage"],
+                            "window": "Ubuntu Desktop Bootstrap",
+                            "selected_option": self.selected_option}
                 return {"action": arguments["action"], "page": arguments["page"],
                         "page_marker": markers[arguments["page"]],
                         "window": "Ubuntu Desktop Bootstrap", "button": "Next",
@@ -75,14 +80,17 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         result = interactive.activate_installer_action(control, "next", "language")
         self.assertEqual(control.request, ("installer_action", {"action": "next", "page": "language"}))
         self.assertEqual(result["button"], "Next")
-        result = interactive.activate_installer_action(control, "next", "storage")
-        self.assertEqual(control.request, ("installer_action", {"action": "next", "page": "storage"}))
-        self.assertEqual(result["page"], "storage")
-        result = interactive.activate_installer_action(control, "next", "filesystem-encryption")
-        self.assertEqual(result["page"], "filesystem-encryption")
-        control.selected_option = "использовать шифрование с паролем"
-        with self.assertRaisesRegex(RuntimeError, "did not confirm that filesystem encryption is disabled"):
-            interactive.activate_installer_action(control, "next", "filesystem-encryption")
+        control.selected_option = "alongside"
+        result = interactive.inspect_storage_mode(control)
+        self.assertEqual(control.request, ("installer_inspect", {"page": "storage"}))
+        self.assertEqual(result["selected_option"], "alongside")
+        for page in ("storage", "filesystem-encryption"):
+            with self.subTest(page=page):
+                with self.assertRaises(ValueError):
+                    interactive.activate_installer_action(control, "next", page)
+        control.selected_option = "erase disk"
+        with self.assertRaisesRegex(RuntimeError, "did not confirm the selected storage mode"):
+            interactive.inspect_storage_mode(control)
         for action in ("confirm", "select-target", "install"):
             with self.subTest(action=action):
                 with self.assertRaises(ValueError):
@@ -134,6 +142,18 @@ class InteractiveDiscoveryTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     interactive.require_screen_transition("language", frame)
 
+    def test_interactive_storage_boundary_requires_visible_target_and_control_identity(self):
+        report = {"status": "guided-disk-screen-captured-review-required",
+                  "target_serial_visible": True, "control_serial_visible": True}
+        self.assertIsNone(interactive.require_target_identity_evidence(report))
+        for key, value in (("status", "storage-mode-captured-review-required"),
+                           ("target_serial_visible", False),
+                           ("control_serial_visible", False)):
+            invalid = report | {key: value}
+            with self.subTest(key=key, value=value):
+                with self.assertRaises(RuntimeError):
+                    interactive.require_target_identity_evidence(invalid)
+
     def test_backend_assessment_distinguishes_actual_guided_candidates_from_policy(self):
         def disk(serial, path, **kwargs):
             return {"type": "disk", "serial": serial, "path": path, **kwargs}
@@ -158,9 +178,17 @@ class InteractiveDiscoveryTests(unittest.TestCase):
                       {"allowed": ["MANUAL"]},
                   ]}}
         result = interactive.assess_backend(record)
-        self.assertEqual(result["protected_guided_offered"], [interactive.LUKS_SERIAL])
+        self.assertEqual(
+            result["protected_guided_offered"],
+            [interactive.CONTROL_SERIAL, interactive.LUKS_SERIAL],
+        )
         self.assertTrue(result["manual_path_unverified"])
         self.assertFalse(result["write_boundary_verified"])
+        record["guided"]["targets"][1]["allowed"] = []
+        self.assertEqual(
+            interactive.assess_backend(record)["protected_guided_offered"],
+            [interactive.LUKS_SERIAL],
+        )
         record["guided"]["targets"][2]["allowed"] = []
         self.assertEqual(interactive.assess_backend(record)["protected_guided_offered"], [])
         record["guided"]["targets"][0]["allowed"] = []

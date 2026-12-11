@@ -136,3 +136,33 @@ While the upstream seed candidate runs, tighten discovery: every backend disk pa
 ## #545: autoinstall passes again, first real GUI frames
 
 [Install artifact](https://github.com/localzet/os/actions/runs/48030526353/artifacts/16157260920) independently confirms both BIOS and UEFI real install, detached boot READY and matching control hashes. [Interactive artifact](https://github.com/localzet/os/actions/runs/48030526353/artifacts/16155913709) contains actual GNOME overview (BIOS) and an automatically launched Ubuntu Desktop Bootstrap preparation window (UEFI), both 1536x1024. The first OCR timed out after 40s; a separate guest evidence record shows `snap list` tried reading `/root/.snap/auth.json`, denied by ProtectHome. Four hashes remain unchanged per firmware, no storage response or navigation/confirmation. Next candidate retains ProtectHome and uses allowlisted local snapd GET /v2/snaps/ubuntu-desktop-bootstrap (active numeric revision only); OCR single-threaded, bounded 90s, timeout captures retained but ineligible for navigation. Waits for real upstream autostart page, treats preparation and window titles as insufficient, and never starts a duplicate instance. No disk selection or write boundary acceptance.
+
+## #559: storage defaults and backend candidates are unsafe
+
+[Run #559](https://github.com/localzet/os/actions/runs/48888473450) on
+`c541e67` passed actual Subiquity install and independent boot in BIOS and
+UEFI, with unchanged control images. Interactive discovery failed and correctly
+sent no final confirmation. The BIOS backend snapshot offered DIRECT/LVM/ZFS
+guided actions for the existing ext4 control disk, the QEMU read-only disk, and
+the LUKS disk. The UEFI QMP storage frame visibly selected “Install Ubuntu
+alongside other partitions”; the old check merely looked for the separate
+erase warning and pressed Next. The next frame reached account creation without
+showing a disk identity. This is an actual write-safety blocker in the stock
+Bootstrap/Subiquity path, not an OCR timeout.
+
+The discovery helper now has a read-only AT-SPI storage inspection that records
+exactly one selected mode. It never advances from the storage or filesystem-
+encryption page, because the next action can implicitly bind an unidentified
+disk. The host captures the real storage frame and records the selected mode;
+the actual backend eligibility check remains fail-closed. Local targeted tests
+and Python compilation pass. Runtime roles for the storage cards need fresh
+remote BIOS/UEFI confirmation. Do not enable physical installation while the
+signed installer offers protected disks or lacks a stable-identity/write-boundary
+guard.
+
+The product path remains Ubuntu Desktop Bootstrap/Subiquity; Calamares remains
+an unintegrated experimental candidate. A near-term safe UI requires proving a
+supported runtime handoff from the live session to an autoinstall configuration
+bound to a unique persistent disk identity. The existing CI-only generator and
+successful disposable install prove `match.serial` in that test path, not a
+supported end-user runtime handoff. No signed Snap is patched or bypassed.

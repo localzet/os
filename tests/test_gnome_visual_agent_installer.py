@@ -134,47 +134,104 @@ class InstallerAccessibilityTests(unittest.TestCase):
         self.assertEqual(result["page_marker"], "какие приложения хотели бы установить")
         self.assertEqual(result["button"], "Next")
 
-    def test_storage_page_advances_only_through_next_to_disk_chooser(self):
-        self.label.name = "Настройка диска"
-        result = agent._installer_action("next", "storage")
-        self.assertEqual(result["page_marker"], "настройка диска")
-        self.assertEqual(result["button"], "Next")
+    def test_storage_page_is_observed_but_never_advanced(self):
+        self.label.name = "Настройка диска Установить Ubuntu рядом с другими разделами"
+        alongside = Node("Установить Ubuntu рядом с другими разделами", "radio button",
+                         states={"showing"})
+        erase = Node("Стереть диск и установить Ubuntu Предупреждение: будут удалены все данные",
+                     "radio button", states={"showing", "checked"})
+        manual = Node("Ручная установка", "radio button", states={"showing"})
+        self.window.children.extend((alongside, erase, manual))
+        self.nodes.extend((alongside, erase, manual))
+        with self.assertRaises(agent.RequestError):
+            agent._installer_action("next", "storage")
+        self.assertEqual(self.button.action.calls, 0)
         self.assertNotIn("erase-mode", agent.INSTALLER_ACTIONS)
 
-    def test_filesystem_encryption_page_uses_only_next_without_selecting_encryption(self):
-        self.label.name = "Файловая система и шифрование"
-        unencrypted = Node("Без шифрования", "radio button",
-                           states={"showing", "checked"})
-        encrypted = Node("Использовать шифрование с паролем", "radio button",
-                         states={"showing"})
-        self.window.children.extend((unencrypted, encrypted))
-        self.nodes.extend((unencrypted, encrypted))
-        result = agent._installer_action("next", "filesystem-encryption")
-        self.assertEqual(result["page_marker"], "файловая система и шифрование")
-        self.assertEqual(result["button"], "Next")
-        self.assertEqual(result["selected_option"], "без шифрования")
-
-    def test_filesystem_encryption_page_stops_without_proven_safe_selection(self):
-        self.label.name = "Файловая система и шифрование"
-        unencrypted = Node("Без шифрования", "radio button", states={"showing"})
-        encrypted = Node("Использовать шифрование с паролем", "radio button",
-                         states={"showing", "checked"})
-        self.window.children.extend((unencrypted, encrypted))
-        self.nodes.extend((unencrypted, encrypted))
-        with self.assertRaisesRegex(RuntimeError, "cannot confirm unencrypted"):
-            agent._installer_action("next", "filesystem-encryption")
+    def test_storage_warning_does_not_override_selected_alongside_option(self):
+        self.label.name = "Настройка диска Предупреждение: будут удалены все данные"
+        alongside = Node("Установить Ubuntu рядом с другими разделами", "radio button",
+                         states={"showing", "selected"})
+        erase = Node("Стереть диск и установить Ubuntu Предупреждение: будут удалены все данные",
+                     "radio button", states={"showing"})
+        manual = Node("Ручная установка", "radio button", states={"showing"})
+        self.window.children.extend((alongside, erase, manual))
+        self.nodes.extend((alongside, erase, manual))
+        result = agent._installer_inspect_storage()
+        self.assertEqual(result["selected_option"], "alongside")
         self.assertEqual(self.button.action.calls, 0)
 
-    def test_filesystem_encryption_page_accepts_pressed_toggle_state(self):
+    def test_storage_inspection_is_read_only_and_returns_the_selected_mode(self):
+        self.label.name = "Настройка диска Предупреждение: будут удалены все данные"
+        alongside = Node("Установить Ubuntu рядом с другими разделами", "radio button",
+                         states={"showing", "selected"})
+        erase = Node("Стереть диск и установить Ubuntu", "radio button", states={"showing"})
+        manual = Node("Ручная установка", "radio button", states={"showing"})
+        self.window.children.extend((alongside, erase, manual))
+        self.nodes.extend((alongside, erase, manual))
+        result = agent._installer_inspect_storage()
+        self.assertEqual(result["page"], "storage")
+        self.assertEqual(result["selected_option"], "alongside")
+        self.assertEqual(self.button.action.calls, 0)
+
+    def test_storage_page_fails_closed_for_missing_ambiguous_or_unknown_selection(self):
+        self.label.name = "Настройка диска"
+        cases = [
+            ({"alongside": {"showing"}, "erase": {"showing"}, "manual": {"showing"}},
+             "cannot confirm one storage mode"),
+            ({"alongside": {"showing", "checked"}, "erase": {"showing", "checked"},
+              "manual": {"showing"}}, "cannot confirm one storage mode"),
+        ]
+        labels = {
+            "alongside": "Установить Ubuntu рядом с другими разделами",
+            "erase": "Стереть диск и установить Ubuntu",
+            "manual": "Ручная установка",
+        }
+        for states, message in cases:
+            with self.subTest(states=states):
+                controls = [Node(labels[key], "radio button", states=value)
+                            for key, value in states.items()]
+                self.window.children.extend(controls)
+                self.nodes.extend(controls)
+                with self.assertRaisesRegex(RuntimeError, message):
+                    agent._installer_inspect_storage()
+                self.assertEqual(self.button.action.calls, 0)
+                self.window.children = [self.label, self.button]
+                self.nodes = [self.window, self.label, self.button]
+        controls = [
+            Node(labels["alongside"], "radio button", states={"showing"}),
+            Node(labels["erase"], "radio button", states={"showing"}),
+            Node(labels["manual"], "radio button", states={"showing"}),
+            Node("Install Ubuntu in a custom way", "radio button",
+                 states={"showing", "checked"}),
+        ]
+        self.window.children.extend(controls)
+        self.nodes.extend(controls)
+        with self.assertRaisesRegex(RuntimeError, "cannot confirm one storage mode"):
+            agent._installer_inspect_storage()
+        self.assertEqual(self.button.action.calls, 0)
+
+    def test_storage_page_rejects_duplicate_accessible_mode_and_does_not_click(self):
+        self.label.name = "Настройка диска"
+        controls = [
+            Node("Установить Ubuntu рядом с другими разделами", "radio button",
+                 states={"showing", "checked"}),
+            Node("Установить Ubuntu рядом с другими разделами", "radio button",
+                 states={"showing"}),
+            Node("Стереть диск и установить Ubuntu", "radio button", states={"showing"}),
+            Node("Ручная установка", "radio button", states={"showing"}),
+        ]
+        self.window.children.extend(controls)
+        self.nodes.extend(controls)
+        with self.assertRaisesRegex(RuntimeError, "cannot confirm one storage mode"):
+            agent._installer_inspect_storage()
+        self.assertEqual(self.button.action.calls, 0)
+
+    def test_filesystem_encryption_page_is_never_advanced(self):
         self.label.name = "Файловая система и шифрование"
-        unencrypted = Node("Без шифрования", "toggle button",
-                           states={"showing", "pressed"})
-        encrypted = Node("Использовать шифрование с паролем", "toggle button",
-                         states={"showing"})
-        self.window.children.extend((unencrypted, encrypted))
-        self.nodes.extend((unencrypted, encrypted))
-        result = agent._installer_action("next", "filesystem-encryption")
-        self.assertEqual(result["selected_option"], "без шифрования")
+        with self.assertRaises(agent.RequestError):
+            agent._installer_action("next", "filesystem-encryption")
+        self.assertEqual(self.button.action.calls, 0)
 
     def test_zero_duplicate_disabled_or_hidden_actions_fail_closed(self):
         cases = (
@@ -220,6 +277,14 @@ class InstallerAccessibilityTests(unittest.TestCase):
                 with self.assertRaises(agent.RequestError):
                     agent.validate_request({"id": 2, "op": "installer_action",
                                             "args": {"action": action, "page": page}})
+        self.assertEqual(
+            agent.validate_request({"id": 3, "op": "installer_inspect",
+                                    "args": {"page": "storage"}}),
+            (3, "installer_inspect", {"page": "storage"}),
+        )
+        with self.assertRaises(agent.RequestError):
+            agent.validate_request({"id": 4, "op": "installer_inspect",
+                                    "args": {"page": "filesystem-encryption"}})
 
     def test_control_agent_is_only_installed_for_visual_test_live(self):
         root = AGENT_PATH.parents[1]
