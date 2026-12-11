@@ -511,13 +511,16 @@ def _installer_action(action: str, page: str) -> dict:
         raise RuntimeError(f"expected one active installer window; found {len(windows)}")
     window = windows[0]
     title = _node_name(window)
-    normalized_title = title.casefold()
+    normalized_title = " ".join(title.casefold().split())
     is_known_welcome = normalized_title in INSTALLER_WELCOME_TITLES
     if (not any(token in normalized_title for token in INSTALLER_BRAND_TOKENS)
             or not (is_known_welcome or any(
                 token in normalized_title for token in INSTALLER_APP_TOKENS
             ))):
-        raise RuntimeError("active window is not the Ubuntu Desktop Bootstrap installer")
+        raise RuntimeError(
+            "active window is not the Ubuntu Desktop Bootstrap installer "
+            f"(accessible title: {title!r})"
+        )
 
     nodes = list(_descendants(window))
     accessible_text = " ".join(_node_name(node).casefold() for node in nodes)

@@ -91,9 +91,9 @@ class InstallerAccessibilityTests(unittest.TestCase):
         self.assertEqual(self.button.action.calls, 1)
 
     def test_localized_upstream_welcome_title_is_a_known_installer_window(self):
-        self.window.name = "Добро пожаловать в Ubuntu"
+        self.window.name = "Добро пожаловать\nв Ubuntu"
         result = agent._installer_action("next", "language")
-        self.assertEqual(result["window"], "Добро пожаловать в Ubuntu")
+        self.assertEqual(result["window"], "Добро пожаловать\nв Ubuntu")
         self.assertEqual(result["page_marker"], "choose your language")
         self.assertEqual(self.button.action.calls, 1)
 
