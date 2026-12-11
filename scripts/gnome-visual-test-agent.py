@@ -97,13 +97,14 @@ INSTALLER_PAGES = {
     "accessibility": ("accessibility", "специальные возможности"),
     "keyboard": ("keyboard layout", "раскладка клавиатуры"),
     "network": ("connect to the internet", "internet connection", "подключение к интернету", "подключитесь к интернету"),
+    "installer-update": ("update available for the installer", "installer update available", "доступно обновление для программы установки"),
     "applications": ("what apps", "default selection", "extended selection", "выбор приложений", "набор приложений"),
     "installation-mode": ("interactive installation", "интерактивная установка"),
     "software": ("third-party software", "proprietary software", "стороннее программное обеспечение", "проприетарное"),
     "storage": ("disk setup", "disk partitioning", "erase disk and install", "manual partitioning", "install alongside", "настройка диска", "разметка диска", "стереть диск", "ручная разметка", "ручная установка", "установить рядом"),
 }
 INSTALLER_ACTIONS = {
-    "next": {"next", "continue", "далее", "продолжить"},
+    "next": {"next", "continue", "далее", "продолжить", "skip", "пропустить"},
     "interactive-install": {"interactive installation", "интерактивная установка"},
 }
 INSTALLER_PRODUCTS = ("ubuntu", "ubuntu 26.04", "ubuntu 26.04 lts", "localzet", "localzet os")

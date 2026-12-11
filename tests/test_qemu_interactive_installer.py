@@ -24,6 +24,10 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         self.assertEqual(interactive.classify_screen("Ready to install Erase disk"), "confirmation")
         self.assertEqual(interactive.classify_screen("Разметка диска Далее"), "storage")
         self.assertEqual(interactive.classify_screen("Настройка диска Далее"), "storage")
+        self.assertEqual(
+            interactive.classify_screen("Доступно обновление для программы установки Пропустить"),
+            "installer-update",
+        )
         self.assertEqual(interactive.classify_screen("Тип установки Интерактивная установка"), "installation-mode")
         self.assertEqual(interactive.classify_screen("Choose where to install Ubuntu Erase disk and install Ubuntu"), "guided-storage")
         self.assertEqual(interactive.classify_screen("Просмотрите свой выбор Стереть диск"), "confirmation")
@@ -37,6 +41,8 @@ class InteractiveDiscoveryTests(unittest.TestCase):
     def test_no_destructive_navigation_actions(self):
         for value in ("install", "erase disk", "confirm", "установить", "стереть диск"):
             self.assertNotIn(value, interactive.NEXT)
+        self.assertIn("skip", interactive.NEXT)
+        self.assertIn("пропустить", interactive.NEXT)
 
     def test_installer_actions_require_structured_guest_confirmation(self):
         class Control:

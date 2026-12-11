@@ -42,11 +42,12 @@ SCREENS = {
     "accessibility": ("accessibility", "специальные возможности"),
     "keyboard": ("keyboard layout", "раскладка клавиатуры"),
     "network": ("connect to the internet", "internet connection", "подключение к интернету", "подключитесь к интернету"),
+    "installer-update": ("update available for the installer", "installer update available", "доступно обновление для программы установки"),
     "applications": ("what apps", "default selection", "extended selection", "выбор приложений", "набор приложений"),
     "installation-mode": ("interactive installation", "интерактивная установка"),
     "software": ("third-party software", "proprietary software", "стороннее программное обеспечение", "проприетарное"),
 }
-NEXT = {"next", "далее", "продолжить", "continue"}
+NEXT = {"next", "далее", "продолжить", "continue", "skip", "пропустить"}
 LOADING = ("preparing ubuntu", "preparing localzet", "подготовка ubuntu", "подготовка localzet")
 OVERVIEW = ("type to search", "введите для поиска")
 OCR_TIMEOUT = 90
@@ -449,6 +450,7 @@ def main():
                             raise RuntimeError("expected separate guided disk chooser; no further input sent")
                         continue
                     if screen not in {"language", "accessibility", "keyboard", "network",
+                                      "installer-update",
                                       "applications", "try-install", "installation-mode", "software"}:
                         raise RuntimeError(f"stopping at unapproved navigation state: {screen}")
                     if screen == "try-install":

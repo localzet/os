@@ -104,6 +104,15 @@ class InstallerAccessibilityTests(unittest.TestCase):
         self.assertEqual(result["page_marker"], "choose your language")
         self.assertEqual(self.button.action.calls, 1)
 
+    def test_exact_skip_button_advances_the_installer_update_page(self):
+        self.window.name = "Localzet OS"
+        self.button.name = "Пропустить"
+        self.label.name = "Доступно обновление для программы установки"
+        result = agent._installer_action("next", "installer-update")
+        self.assertEqual(result["page_marker"], "доступно обновление для программы установки")
+        self.assertEqual(result["button"], "Пропустить")
+        self.assertEqual(self.button.action.calls, 1)
+
     def test_zero_duplicate_disabled_or_hidden_actions_fail_closed(self):
         cases = (
             ([Node("Continue", "push button", states={"showing", "enabled"}, actions=0)],
