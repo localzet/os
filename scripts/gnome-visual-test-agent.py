@@ -105,7 +105,6 @@ INSTALLER_PAGES = {
 }
 INSTALLER_ACTIONS = {
     "next": {"next", "continue", "далее", "продолжить", "skip", "пропустить"},
-    "interactive-install": {"interactive installation", "интерактивная установка"},
 }
 INSTALLER_PRODUCTS = ("ubuntu", "ubuntu 26.04", "ubuntu 26.04 lts", "localzet", "localzet os")
 INSTALLER_ACTIONS["erase-mode"] = {
@@ -114,7 +113,6 @@ INSTALLER_ACTIONS["erase-mode"] = {
 }
 INSTALLER_ACTION_PAGES = {
     "next": set(INSTALLER_PAGES),
-    "interactive-install": {"installation-mode"},
     "erase-mode": {"storage"},
 }
 INSTALLER_BRAND_TOKENS = ("ubuntu", "localzet")

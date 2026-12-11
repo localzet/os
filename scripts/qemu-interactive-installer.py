@@ -263,7 +263,6 @@ def frame(qmp, output, name, records):
 
 ACCESSIBLE_ACTION_BUTTONS = {
     "next": NEXT,
-    "interactive-install": {"interactive installation", "интерактивная установка"},
     "erase-mode": {
         f"{verb} {product}"
         for verb in ("erase disk and install", "стереть диск и установить")
@@ -272,7 +271,6 @@ ACCESSIBLE_ACTION_BUTTONS = {
 }
 ACCESSIBLE_ACTION_PAGES = {
     "next": set(SCREENS) - {"confirmation", "guided-storage", "loading"},
-    "interactive-install": {"installation-mode"},
     "erase-mode": {"storage"},
 }
 
@@ -447,11 +445,6 @@ def main():
                                       "installer-update",
                                       "applications", "try-install", "installation-mode", "software"}:
                         raise RuntimeError(f"stopping at unapproved navigation state: {screen}")
-                    if screen == "installation-mode":
-                        report.setdefault("actions", []).append(
-                            activate_installer_action(agent, "interactive-install", screen))
-                        time.sleep(1)
-                        current = frame(qmp, args.out, f"02-mode-{step:02d}", records)
                     if not current["active_frame"] or current["screen"] != screen:
                         raise RuntimeError("unexpected screen after non-destructive selection")
                     report.setdefault("actions", []).append(

@@ -120,6 +120,13 @@ class InstallerAccessibilityTests(unittest.TestCase):
         self.assertEqual(result["button"], "Next")
         self.assertEqual(self.button.action.calls, 1)
 
+    def test_selected_interactive_install_mode_advances_with_next(self):
+        self.label.name = "Как Вы хотели бы установить Ubuntu? Интерактивная установка"
+        result = agent._installer_action("next", "installation-mode")
+        self.assertEqual(result["page_marker"], "интерактивная установка")
+        self.assertEqual(result["button"], "Next")
+        self.assertEqual(self.button.action.calls, 1)
+
     def test_zero_duplicate_disabled_or_hidden_actions_fail_closed(self):
         cases = (
             ([Node("Continue", "push button", states={"showing", "enabled"}, actions=0)],
@@ -158,6 +165,7 @@ class InstallerAccessibilityTests(unittest.TestCase):
         )
         for action, page in (("confirm", "confirmation"), ("erase-mode", "language"),
                              ("try-install", "try-install"),
+                             ("interactive-install", "installation-mode"),
                              ("next", "confirmation")):
             with self.subTest(action=action, page=page):
                 with self.assertRaises(agent.RequestError):
