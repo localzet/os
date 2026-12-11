@@ -65,7 +65,8 @@ class Node:
 class InstallerAccessibilityTests(unittest.TestCase):
     def setUp(self):
         self.pyatspi = types.SimpleNamespace(
-            STATE_ACTIVE="active", STATE_SHOWING="showing", STATE_ENABLED="enabled"
+            STATE_ACTIVE="active", STATE_SHOWING="showing", STATE_ENABLED="enabled",
+            STATE_CHECKED="checked", STATE_SELECTED="selected",
         )
         self.button = Node("Next", "push button", states={"showing", "enabled"}, actions=1)
         self.label = Node("Choose your language", "label", states={"showing"})
@@ -139,6 +140,30 @@ class InstallerAccessibilityTests(unittest.TestCase):
         self.assertEqual(result["page_marker"], "настройка диска")
         self.assertEqual(result["button"], "Next")
         self.assertNotIn("erase-mode", agent.INSTALLER_ACTIONS)
+
+    def test_filesystem_encryption_page_uses_only_next_without_selecting_encryption(self):
+        self.label.name = "Файловая система и шифрование"
+        unencrypted = Node("Без шифрования", "radio button",
+                           states={"showing", "checked"})
+        encrypted = Node("Использовать шифрование с паролем", "radio button",
+                         states={"showing"})
+        self.window.children.extend((unencrypted, encrypted))
+        self.nodes.extend((unencrypted, encrypted))
+        result = agent._installer_action("next", "filesystem-encryption")
+        self.assertEqual(result["page_marker"], "файловая система и шифрование")
+        self.assertEqual(result["button"], "Next")
+        self.assertEqual(result["selected_option"], "без шифрования")
+
+    def test_filesystem_encryption_page_stops_without_proven_safe_selection(self):
+        self.label.name = "Файловая система и шифрование"
+        unencrypted = Node("Без шифрования", "radio button", states={"showing"})
+        encrypted = Node("Использовать шифрование с паролем", "radio button",
+                         states={"showing", "checked"})
+        self.window.children.extend((unencrypted, encrypted))
+        self.nodes.extend((unencrypted, encrypted))
+        with self.assertRaisesRegex(RuntimeError, "cannot confirm unencrypted"):
+            agent._installer_action("next", "filesystem-encryption")
+        self.assertEqual(self.button.action.calls, 0)
 
     def test_zero_duplicate_disabled_or_hidden_actions_fail_closed(self):
         cases = (

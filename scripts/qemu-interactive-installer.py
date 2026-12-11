@@ -36,6 +36,7 @@ CONSOLE = re.compile(r"gnu grub|kernel panic|display output is not active|system
 SCREENS = {
     "confirmation": ("ready to install", "review your choices", "confirm installation", "write changes to disk", "готово к установке", "просмотрите свой выбор", "подтвердите установку", "записать изменения"),
     "guided-storage": ("choose where to install", "select drive:", "выберите диск:", "диск будет использован целиком"),
+    "filesystem-encryption": ("file system and encryption", "filesystem and encryption", "файловая система и шифрование"),
     "storage": ("disk setup", "disk partitioning", "erase disk and install", "manual partitioning", "install alongside", "настройка диска", "разметка диска", "стереть диск", "ручная разметка", "ручная установка", "установить рядом"),
     "try-install": ("try or install", "try ubuntu", "try localzet", "попробовать или установить", "попробовать ubuntu", "попробовать localzet"),
     "language": ("choose your language", "выберите язык"),
@@ -282,6 +283,10 @@ def activate_installer_action(agent, action, page):
                        for token in ("ubuntu", "localzet"))
             or not result.get("page_marker")):
         raise RuntimeError(f"guest did not confirm the requested accessible installer action: {result}")
+    if (page == "filesystem-encryption"
+            and result.get("selected_option", "").casefold()
+            not in {"no encryption", "without encryption", "без шифрования"}):
+        raise RuntimeError("guest did not confirm that filesystem encryption is disabled")
     return result
 
 
@@ -425,9 +430,25 @@ def main():
                         report.setdefault("actions", []).append(
                             activate_installer_action(agent, "next", "storage"))
                         time.sleep(5)
-                        current = frame(qmp, args.out, f"05-guided-disk-{step:02d}", records)
-                        if not current["active_frame"] or current["screen"] != "guided-storage":
-                            raise RuntimeError("expected separate guided disk chooser; no further input sent")
+                        current = frame(qmp, args.out, f"05-post-storage-{step:02d}", records)
+                        if current["screen"] == "loading":
+                            current = wait_for_installer(qmp, args.out, records)
+                            require_screen_transition("storage", current)
+                        if current["screen"] == "filesystem-encryption":
+                            if not current["active_frame"]:
+                                raise RuntimeError("inactive framebuffer on filesystem/encryption page")
+                            report["actions"].append(
+                                activate_installer_action(agent, "next", "filesystem-encryption"))
+                            time.sleep(5)
+                            current = frame(qmp, args.out, f"06-guided-disk-{step:02d}", records)
+                            if current["screen"] == "loading":
+                                current = wait_for_installer(qmp, args.out, records)
+                                require_screen_transition("filesystem-encryption", current)
+                        if (not current["active_frame"]
+                                or current["screen"] != "guided-storage"):
+                            raise RuntimeError(
+                                "expected separate guided disk chooser; no disk was selected"
+                            )
                         continue
                     if screen not in {"language", "accessibility", "keyboard", "network",
                                       "installer-update",

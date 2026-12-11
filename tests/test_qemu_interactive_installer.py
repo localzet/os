@@ -25,6 +25,10 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         self.assertEqual(interactive.classify_screen("Разметка диска Далее"), "storage")
         self.assertEqual(interactive.classify_screen("Настройка диска Далее"), "storage")
         self.assertEqual(
+            interactive.classify_screen("Файловая система и шифрование Без шифрования"),
+            "filesystem-encryption",
+        )
+        self.assertEqual(
             interactive.classify_screen("Доступно обновление для программы установки Пропустить"),
             "installer-update",
         )
@@ -55,13 +59,17 @@ class InteractiveDiscoveryTests(unittest.TestCase):
 
     def test_installer_actions_require_structured_guest_confirmation(self):
         class Control:
+            selected_option = "без шифрования"
+
             def call(self, operation, arguments):
                 self.request = (operation, arguments)
                 markers = {"language": "choose your language",
-                           "storage": "настройка диска"}
+                           "storage": "настройка диска",
+                           "filesystem-encryption": "файловая система и шифрование"}
                 return {"action": arguments["action"], "page": arguments["page"],
                         "page_marker": markers[arguments["page"]],
-                        "window": "Ubuntu Desktop Bootstrap", "button": "Next"}
+                        "window": "Ubuntu Desktop Bootstrap", "button": "Next",
+                        "selected_option": self.selected_option}
 
         control = Control()
         result = interactive.activate_installer_action(control, "next", "language")
@@ -70,6 +78,11 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         result = interactive.activate_installer_action(control, "next", "storage")
         self.assertEqual(control.request, ("installer_action", {"action": "next", "page": "storage"}))
         self.assertEqual(result["page"], "storage")
+        result = interactive.activate_installer_action(control, "next", "filesystem-encryption")
+        self.assertEqual(result["page"], "filesystem-encryption")
+        control.selected_option = "использовать шифрование с паролем"
+        with self.assertRaisesRegex(RuntimeError, "did not confirm that filesystem encryption is disabled"):
+            interactive.activate_installer_action(control, "next", "filesystem-encryption")
         for action in ("confirm", "select-target", "install"):
             with self.subTest(action=action):
                 with self.assertRaises(ValueError):

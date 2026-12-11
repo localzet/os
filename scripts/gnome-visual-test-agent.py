@@ -96,6 +96,7 @@ INSTALLER_PAGES = {
     "language": ("choose your language", "выберите язык"),
     "accessibility": ("accessibility", "специальные возможности"),
     "keyboard": ("keyboard layout", "раскладка клавиатуры"),
+    "filesystem-encryption": ("file system and encryption", "filesystem and encryption", "файловая система и шифрование"),
     "network": ("connect to the internet", "internet connection", "подключение к интернету", "подключитесь к интернету"),
     "installer-update": ("update available for the installer", "installer update available", "доступно обновление для программы установки"),
     "applications": ("what apps", "default selection", "extended selection", "выбор приложений", "набор приложений", "какие приложения хотели бы установить"),
@@ -105,6 +106,11 @@ INSTALLER_PAGES = {
 }
 INSTALLER_ACTIONS = {
     "next": {"next", "continue", "далее", "продолжить", "skip", "пропустить"},
+}
+UNENCRYPTED_OPTIONS = {"no encryption", "without encryption", "без шифрования"}
+ENCRYPTED_OPTIONS = {
+    "use encryption with a password", "use encryption with password",
+    "использовать шифрование с паролем",
 }
 INSTALLER_ACTION_PAGES = {
     "next": set(INSTALLER_PAGES),
@@ -519,6 +525,32 @@ def _installer_action(action: str, page: str) -> dict:
     if page_marker is None:
         raise RuntimeError(f"active installer window does not expose the {page} page")
 
+    selected_option = None
+    if page == "filesystem-encryption":
+        choices = []
+        for node in nodes:
+            if _role_name(node) not in {"radio button", "radio"} or not _is_showing(node):
+                continue
+            name = " ".join(_node_name(node).casefold().split())
+            checked = any(_has_accessible_state(node, state) for state in (
+                pyatspi.STATE_CHECKED, pyatspi.STATE_SELECTED,
+            ))
+            choices.append((name, checked))
+        unencrypted = [name for name, _ in choices if name in UNENCRYPTED_OPTIONS]
+        encrypted = [name for name, _ in choices if name in ENCRYPTED_OPTIONS]
+        selected_unencrypted = [name for name, checked in choices
+                                if name in UNENCRYPTED_OPTIONS and checked]
+        selected_encrypted = [name for name, checked in choices
+                              if name in ENCRYPTED_OPTIONS and checked]
+        if (len(unencrypted) != 1 or len(encrypted) != 1
+                or len(selected_unencrypted) != 1 or selected_encrypted):
+            observed = ", ".join(f"{name!r} checked={checked}" for name, checked in choices)
+            raise RuntimeError(
+                "cannot confirm unencrypted storage choice from active AT-SPI state; "
+                f"observed radio controls: {observed or 'none'}"
+            )
+        selected_option = selected_unencrypted[0]
+
     matches = []
     for node in nodes:
         if _role_name(node) not in {"button", "push button"}:
@@ -539,8 +571,11 @@ def _installer_action(action: str, page: str) -> dict:
     button, name = matches[0]
     if not button.queryAction().doAction(0):
         raise RuntimeError(f"AT-SPI action failed: {name}")
-    return {"window": title, "page": page, "page_marker": page_marker,
-            "action": action, "button": name}
+    result = {"window": title, "page": page, "page_marker": page_marker,
+              "action": action, "button": name}
+    if selected_option:
+        result["selected_option"] = selected_option
+    return result
 
 
 def _find_name(
