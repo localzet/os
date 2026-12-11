@@ -112,6 +112,10 @@ ENCRYPTED_OPTIONS = {
     "use encryption with a password", "use encryption with password",
     "использовать шифрование с паролем",
 }
+ENCRYPTION_CONTROL_ROLES = {
+    "radio button", "radio", "check box", "checkbox", "toggle button",
+    "switch", "button", "push button", "list item",
+}
 INSTALLER_ACTION_PAGES = {
     "next": set(INSTALLER_PAGES),
 }
@@ -528,28 +532,43 @@ def _installer_action(action: str, page: str) -> dict:
     selected_option = None
     if page == "filesystem-encryption":
         choices = []
+        observed = []
         for node in nodes:
-            if _role_name(node) not in {"radio button", "radio"} or not _is_showing(node):
-                continue
+            role = _role_name(node)
             name = " ".join(_node_name(node).casefold().split())
-            checked = any(_has_accessible_state(node, state) for state in (
-                pyatspi.STATE_CHECKED, pyatspi.STATE_SELECTED,
-            ))
-            choices.append((name, checked))
-        unencrypted = [name for name, _ in choices if name in UNENCRYPTED_OPTIONS]
-        encrypted = [name for name, _ in choices if name in ENCRYPTED_OPTIONS]
-        selected_unencrypted = [name for name, checked in choices
-                                if name in UNENCRYPTED_OPTIONS and checked]
-        selected_encrypted = [name for name, checked in choices
-                              if name in ENCRYPTED_OPTIONS and checked]
+            if not name or not _is_showing(node):
+                continue
+            flags = {
+                "checked": _has_accessible_state(node, pyatspi.STATE_CHECKED),
+                "selected": _has_accessible_state(node, pyatspi.STATE_SELECTED),
+                "pressed": _has_accessible_state(node, pyatspi.STATE_PRESSED),
+            }
+            if (role in ENCRYPTION_CONTROL_ROLES
+                    or any(token in name for token in ("шифр", "encrypt"))):
+                observed.append((role, name, flags))
+            if role in ENCRYPTION_CONTROL_ROLES:
+                checked = any(flags.values())
+                choices.append((role, name, checked))
+
+        def matches_choice(name, labels):
+            return any(name == label or name.startswith(label + " ") for label in labels)
+
+        unencrypted = [(role, name, checked) for role, name, checked in choices
+                       if matches_choice(name, UNENCRYPTED_OPTIONS)]
+        encrypted = [(role, name, checked) for role, name, checked in choices
+                     if matches_choice(name, ENCRYPTED_OPTIONS)]
+        selected_unencrypted = [item for item in unencrypted if item[2]]
+        selected_encrypted = [item for item in encrypted if item[2]]
         if (len(unencrypted) != 1 or len(encrypted) != 1
                 or len(selected_unencrypted) != 1 or selected_encrypted):
-            observed = ", ".join(f"{name!r} checked={checked}" for name, checked in choices)
+            summary = ", ".join(
+                f"{role} {name!r} state={flags}" for role, name, flags in observed[:40]
+            )
             raise RuntimeError(
                 "cannot confirm unencrypted storage choice from active AT-SPI state; "
-                f"observed radio controls: {observed or 'none'}"
+                f"observed accessible controls: {summary or 'none'}"
             )
-        selected_option = selected_unencrypted[0]
+        selected_option = "без шифрования"
 
     matches = []
     for node in nodes:

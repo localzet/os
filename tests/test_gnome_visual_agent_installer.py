@@ -66,7 +66,7 @@ class InstallerAccessibilityTests(unittest.TestCase):
     def setUp(self):
         self.pyatspi = types.SimpleNamespace(
             STATE_ACTIVE="active", STATE_SHOWING="showing", STATE_ENABLED="enabled",
-            STATE_CHECKED="checked", STATE_SELECTED="selected",
+            STATE_CHECKED="checked", STATE_SELECTED="selected", STATE_PRESSED="pressed",
         )
         self.button = Node("Next", "push button", states={"showing", "enabled"}, actions=1)
         self.label = Node("Choose your language", "label", states={"showing"})
@@ -164,6 +164,17 @@ class InstallerAccessibilityTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "cannot confirm unencrypted"):
             agent._installer_action("next", "filesystem-encryption")
         self.assertEqual(self.button.action.calls, 0)
+
+    def test_filesystem_encryption_page_accepts_pressed_toggle_state(self):
+        self.label.name = "Файловая система и шифрование"
+        unencrypted = Node("Без шифрования", "toggle button",
+                           states={"showing", "pressed"})
+        encrypted = Node("Использовать шифрование с паролем", "toggle button",
+                         states={"showing"})
+        self.window.children.extend((unencrypted, encrypted))
+        self.nodes.extend((unencrypted, encrypted))
+        result = agent._installer_action("next", "filesystem-encryption")
+        self.assertEqual(result["selected_option"], "без шифрования")
 
     def test_zero_duplicate_disabled_or_hidden_actions_fail_closed(self):
         cases = (
