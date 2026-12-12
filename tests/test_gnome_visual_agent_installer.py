@@ -506,6 +506,25 @@ class InstallerAccessibilityTests(unittest.TestCase):
                 agent._installer_review_state(timeout=1)
             self.assertEqual(install.action.calls, 0)
 
+    def test_installer_failure_diagnostics_capture_visible_controls_and_filtered_journal(self):
+        journal = Mock(stdout=(
+            "unrelated background message\n"
+            "Traceback (most recent call last):\n"
+            "RuntimeError: installer window failed\n"
+        ))
+        with patch.object(agent.subprocess, "run", return_value=journal) as run:
+            result = agent._installer_failure_diagnostics()
+
+        self.assertIn("frame:Ubuntu Desktop Bootstrap", result)
+        self.assertIn("label:Choose your language", result)
+        self.assertIn("RuntimeError: installer window failed", result)
+        self.assertNotIn("unrelated background message", result)
+        run.assert_called_once_with(
+            ["journalctl", "--user", "--boot", "--no-pager", "--quiet",
+             "--output=cat", "--lines=80", "_COMM=python3"],
+            check=False, capture_output=True, text=True, timeout=8,
+        )
+
     def test_prepare_test_uses_only_the_fixed_disposable_disk_and_account(self):
         inventory = {"disks": [{"serial": "LZ_UI_TARGET",
                                 "identity": "serial:LZ_UI_TARGET",

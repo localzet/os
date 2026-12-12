@@ -684,6 +684,44 @@ def _chooser_descendants(window):
     return list(_descendants(window, limit=5000))
 
 
+def _installer_failure_diagnostics() -> str:
+    """Collect bounded labels and Python journal errors from the isolated Live guest."""
+    nodes = _accessible_nodes()
+    windows = []
+    labels = []
+    for node in nodes:
+        if not _is_showing(node):
+            continue
+        role = _role_name(node)
+        name = " ".join(_node_name(node).split())
+        if not name:
+            continue
+        if role in {"frame", "window", "dialog", "alert"}:
+            windows.append(f"{role}:{name[:160]}")
+        elif role in {"label", "heading", "button", "push button", "list item"}:
+            labels.append(f"{role}:{name[:160]}")
+
+    try:
+        result = subprocess.run(
+            ["journalctl", "--user", "--boot", "--no-pager", "--quiet",
+             "--output=cat", "--lines=80", "_COMM=python3"],
+            check=False, capture_output=True, text=True, timeout=8,
+        )
+        journal_lines = [line.strip()[:240] for line in result.stdout.splitlines()
+                         if any(token in line.casefold() for token in (
+                             "traceback", "exception", "error", "critical",
+                             "localzet-installer", "gtk", "file ",
+                         ))]
+        journal = " | ".join(journal_lines[-20:]) or "no matching Python journal entries"
+    except (OSError, subprocess.SubprocessError) as error:
+        journal = f"journal unavailable: {type(error).__name__}"
+
+    return (
+        f"windows={windows[-12:]}; controls={labels[-40:]}; "
+        f"python_journal={journal[:4000]}"
+    )
+
+
 def _unique_named_control(nodes, name: str, roles: set[str]):
     matches = [node for node in nodes
                if _role_name(node) in roles and _is_showing(node)
@@ -712,7 +750,10 @@ def _wait_chooser_control(name: str, roles: set[str], *, timeout: float = 45.0,
         except TimeoutError:
             pass
         time.sleep(0.25)
-    raise TimeoutError(f"Localzet Installer control did not become ready: {name!r} ({last_count})")
+    raise TimeoutError(
+        f"Localzet Installer control did not become ready: {name!r} ({last_count}); "
+        f"{_installer_failure_diagnostics()}"
+    )
 
 
 def _select_test_target(nodes, *, deadline: float) -> dict:
