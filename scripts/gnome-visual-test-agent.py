@@ -917,8 +917,18 @@ def _installer_prepare_test() -> dict:
                if isinstance(disk, dict) and disk.get("serial") == INSTALLER_TEST_TARGET]
     if len(matches) != 1 or matches[0].get("identity") != INSTALLER_TEST_IDENTITY:
         raise RuntimeError("fixed disposable target serial is missing or ambiguous")
-    if matches[0].get("status") != "manual_review_only":
-        raise RuntimeError("fixed disposable target is not eligible for review")
+    target_disk = matches[0]
+    blockers = target_disk.get("blockers")
+    details = "; ".join(item for item in blockers if isinstance(item, str)) \
+        if isinstance(blockers, list) else "unavailable"
+    target_status = target_disk.get("status")
+    target_rotational = target_disk.get("rotational")
+    if target_status != "manual_review_only" or target_rotational is not False:
+        raise RuntimeError(
+            "fixed disposable target is not eligible for review "
+            f"(status={target_disk.get('status')!r}; "
+            f"rotational={target_disk.get('rotational')!r}; blockers={details})"
+        )
 
     window = _open_installer_chooser(deadline=deadline)
     nodes = _chooser_descendants(window)
@@ -940,6 +950,9 @@ def _installer_prepare_test() -> dict:
         raise RuntimeError("Localzet Installer did not close after successful handoff")
     review = _installer_review_state(timeout=120, deadline=deadline)
     review.update({"target_serial": INSTALLER_TEST_TARGET,
+                   "target_identity": INSTALLER_TEST_IDENTITY,
+                   "target_status": target_status,
+                   "target_rotational": target_rotational,
                    "target_selected": target["selected"],
                    "review_action": review_button,
                    "ready": True})

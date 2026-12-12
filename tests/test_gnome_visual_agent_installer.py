@@ -509,7 +509,8 @@ class InstallerAccessibilityTests(unittest.TestCase):
     def test_prepare_test_uses_only_the_fixed_disposable_disk_and_account(self):
         inventory = {"disks": [{"serial": "LZ_UI_TARGET",
                                 "identity": "serial:LZ_UI_TARGET",
-                                "status": "manual_review_only"}]}
+                                "status": "manual_review_only",
+                                "rotational": False, "blockers": []}]}
         chooser = object()
         nodes = object()
         review_state = {"window": "Ubuntu Desktop Bootstrap", "page": "confirmation",
@@ -546,27 +547,36 @@ class InstallerAccessibilityTests(unittest.TestCase):
         open_review.assert_called_once_with(nodes, deadline=deadline)
         inspect_review.assert_called_once_with(timeout=120, deadline=deadline)
         self.assertEqual(result["target_serial"], "LZ_UI_TARGET")
+        self.assertEqual(result["target_identity"], "serial:LZ_UI_TARGET")
+        self.assertEqual(result["target_status"], "manual_review_only")
+        self.assertIs(result["target_rotational"], False)
         self.assertIs(result["target_selected"], True)
         self.assertIs(result["ready"], True)
         self.assertNotIn("Localzet-Test-12345!", json.dumps(result))
 
     def test_prepare_test_refuses_ambiguous_or_unbound_disposable_serial_before_opening_ui(self):
         valid = {"serial": "LZ_UI_TARGET", "identity": "serial:LZ_UI_TARGET",
-                 "status": "manual_review_only"}
+                 "status": "manual_review_only", "rotational": False, "blockers": []}
         invalid_inventories = (
             {"disks": []},
             {"disks": [valid, valid.copy()]},
             {"disks": [{**valid, "identity": "serial:LZ_UI_KEEP"}]},
-            {"disks": [{**valid, "status": "blocked"}]},
+            {"disks": [{**valid, "status": "blocked", "rotational": None,
+                         "blockers": ["Rotational disk or SSD status unknown"]}]},
+            {"disks": [{**valid, "rotational": None}]},
         )
         for inventory in invalid_inventories:
             with self.subTest(inventory=inventory), \
                     patch.object(agent, "_session_is_graphical_user"), \
                     patch.object(agent.subprocess, "run", return_value=Mock(stdout=json.dumps(inventory))), \
                     patch.object(agent, "_open_installer_chooser") as open_chooser, \
-                    self.assertRaises(RuntimeError):
+                    self.assertRaises(RuntimeError) as raised:
                 agent._installer_prepare_test()
                 open_chooser.assert_not_called()
+                if inventory["disks"] and inventory["disks"][0].get("blockers"):
+                    self.assertIn("Rotational disk or SSD status unknown", str(raised.exception))
+                if inventory["disks"] and inventory["disks"][0].get("rotational") is None:
+                    self.assertIn("rotational=None", str(raised.exception))
 
     def test_control_agent_is_only_installed_for_visual_test_live(self):
         root = AGENT_PATH.parents[1]

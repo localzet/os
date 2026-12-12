@@ -116,8 +116,8 @@ def disk_arguments(scratch, target, control, protected=None):
                     (luks, "luks", LUKS_SERIAL, False)]
     if len({path for path, _, _, _ in devices}) != len(devices):
         raise ValueError("distinct scratch disks are required")
-    result = []
-    for path, name, serial, readonly in devices:
+    result = ["-device", "virtio-scsi-pci,id=installer-scsi"]
+    for scsi_id, (path, name, serial, readonly) in enumerate(devices):
         if (path.parent != scratch or path.is_symlink()
                 or not stat.S_ISREG(path.stat().st_mode)
                 or path.stat().st_nlink != 1):
@@ -126,7 +126,8 @@ def disk_arguments(scratch, target, control, protected=None):
         if readonly:
             drive += ",readonly=on"
         result.extend(["-drive", drive,
-                       "-device", f"virtio-blk-pci,drive={name},serial={serial}"])
+                       "-device", (f"scsi-hd,bus=installer-scsi.0,scsi-id={scsi_id},"
+                                   f"drive={name},serial={serial},rotation_rate=1")])
     return result
 
 

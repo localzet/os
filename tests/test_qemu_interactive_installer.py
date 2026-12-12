@@ -248,7 +248,9 @@ class InteractiveDiscoveryTests(unittest.TestCase):
                 path.touch()
             args = interactive.disk_arguments(scratch, target, control, (readonly, luks))
             self.assertIn(f"if=none,id=readonly,file={readonly},format=raw,readonly=on", args)
-            self.assertIn("virtio-blk-pci,drive=luks,serial=LZ_UI_LUKS", args)
+            self.assertIn("scsi-hd,bus=installer-scsi.0,scsi-id=3,drive=luks,"
+                          "serial=LZ_UI_LUKS,rotation_rate=1", args)
+            self.assertEqual(args[0:2], ["-device", "virtio-scsi-pci,id=installer-scsi"])
             with self.assertRaises(ValueError):
                 interactive.disk_arguments(scratch, target, control, (target, luks))
 
@@ -495,8 +497,10 @@ class InteractiveDiscoveryTests(unittest.TestCase):
             target.touch()
             control.touch()
             args = interactive.disk_arguments(scratch, target, control)
-            self.assertIn("virtio-blk-pci,drive=target,serial=LZ_UI_TARGET", args)
-            self.assertIn("virtio-blk-pci,drive=control,serial=LZ_UI_KEEP", args)
+            self.assertIn("scsi-hd,bus=installer-scsi.0,scsi-id=0,drive=target,"
+                          "serial=LZ_UI_TARGET,rotation_rate=1", args)
+            self.assertIn("scsi-hd,bus=installer-scsi.0,scsi-id=1,drive=control,"
+                          "serial=LZ_UI_KEEP,rotation_rate=1", args)
             with self.assertRaises(ValueError):
                 interactive.disk_arguments(scratch, target, target)
             control.unlink()
