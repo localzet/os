@@ -557,7 +557,7 @@ class InstallerAccessibilityTests(unittest.TestCase):
                       "label", states={"showing"})
         nodes.extend((report, details))
         output = Mock(stdout="Traceback: Gtk error")
-        with patch.object(agent, "_accessible_nodes", side_effect=lambda: nodes), \
+        with patch.object(agent, "_accessible_nodes", side_effect=lambda: iter(nodes)), \
                 patch.object(agent, "_is_showing", side_effect=lambda node: "showing" in node.states), \
                 patch.object(agent.subprocess, "run", side_effect=[output, Mock(stdout="")]), \
                 patch.object(agent.time, "sleep"):
@@ -569,12 +569,13 @@ class InstallerAccessibilityTests(unittest.TestCase):
     def test_wait_for_installer_control_stops_on_crash_report(self):
         report = Node("Извините, возникла внутренняя ошибка Localzet OS 0.1.",
                       "label", states={"showing"})
-        with patch.object(agent, "_installer_chooser_window", return_value=self.window), \
+        with patch.object(agent, "_installer_chooser_window", side_effect=TimeoutError("inactive window")) as chooser_window, \
                 patch.object(agent, "_chooser_descendants", return_value=[report]), \
                 patch.object(agent, "_accessible_nodes", return_value=[report]), \
                 patch.object(agent, "_installer_failure_diagnostics", return_value="diagnostics"), \
                 self.assertRaisesRegex(RuntimeError, "crash reporter appeared.*diagnostics"):
             agent._wait_chooser_control("Target disk", {"list item"}, timeout=5)
+        chooser_window.assert_called_once()
 
     def test_prepare_test_uses_only_the_fixed_disposable_disk_and_account(self):
         inventory = {"disks": [{"serial": "LZ_UI_TARGET",

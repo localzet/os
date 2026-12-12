@@ -704,7 +704,7 @@ def _localzet_crash_report_visible(nodes) -> bool:
 
 def _installer_failure_diagnostics() -> str:
     """Collect bounded UI, journal, and crash evidence from the isolated Live guest."""
-    nodes = _accessible_nodes()
+    nodes = list(_accessible_nodes())
     windows = []
     labels = []
     for node in nodes:
@@ -731,7 +731,7 @@ def _installer_failure_diagnostics() -> str:
                 if actions.nActions == 1:
                     actions.doAction(0)
                     time.sleep(0.5)
-                    nodes = _accessible_nodes()
+                    nodes = list(_accessible_nodes())
                     labels = [
                         f"{_role_name(node)}:{' '.join(_node_name(node).split())[:240]}"
                         for node in nodes if _is_showing(node)
