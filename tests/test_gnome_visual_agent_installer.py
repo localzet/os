@@ -49,6 +49,7 @@ class Node:
         self.states = set(states)
         self.children = list(children)
         self.action = Action(actions, callback=callback)
+        self.component = None
 
     def getRoleName(self):
         return self.role
@@ -64,6 +65,9 @@ class Node:
 
     def queryAction(self):
         return self.action
+
+    def queryComponent(self):
+        return self.component
 
 
 class InstallerAccessibilityTests(unittest.TestCase):
@@ -102,6 +106,17 @@ class InstallerAccessibilityTests(unittest.TestCase):
         self.assertEqual(result["window"], "Добро пожаловать\nв Ubuntu")
         self.assertEqual(result["page_marker"], "choose your language")
         self.assertEqual(self.button.action.calls, 1)
+
+    def test_inactive_unique_localzet_window_receives_one_focus_request(self):
+        window = Node("Localzet Installer", "frame", states={"showing"})
+        focus = Mock(side_effect=lambda: window.states.add("active") or True)
+        window.component = Mock(grabFocus=focus)
+        with patch.object(agent, "_accessible_nodes", return_value=[window]), \
+                patch.object(agent.time, "sleep"):
+            result = agent._installer_chooser_window(timeout=1)
+
+        self.assertIs(result, window)
+        focus.assert_called_once_with()
 
     def test_exact_localzet_shell_title_is_allowed_only_with_installer_page(self):
         self.window.name = "Localzet OS"
@@ -512,18 +527,54 @@ class InstallerAccessibilityTests(unittest.TestCase):
             "Traceback (most recent call last):\n"
             "RuntimeError: installer window failed\n"
         ))
-        with patch.object(agent.subprocess, "run", return_value=journal) as run:
+        coredumps = Mock(stdout="python3 1234 0 0 0 localzet-installer")
+        with patch.object(agent.subprocess, "run", side_effect=[journal, coredumps]) as run:
             result = agent._installer_failure_diagnostics()
 
         self.assertIn("frame:Ubuntu Desktop Bootstrap", result)
         self.assertIn("label:Choose your language", result)
         self.assertIn("RuntimeError: installer window failed", result)
+        self.assertIn("localzet-installer", result)
         self.assertNotIn("unrelated background message", result)
-        run.assert_called_once_with(
-            ["journalctl", "--user", "--boot", "--no-pager", "--quiet",
-             "--output=cat", "--lines=80", "_COMM=python3"],
-            check=False, capture_output=True, text=True, timeout=8,
-        )
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args_list[0].args[0], [
+            "journalctl", "--boot", "--no-pager", "--quiet", "--output=cat", "--lines=240",
+        ])
+        self.assertEqual(run.call_args_list[1].args[0], [
+            "coredumpctl", "--no-pager", "--no-legend", "list", "--since", "-20min",
+        ])
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs, {
+                "check": False, "capture_output": True, "text": True, "timeout": 8,
+            })
+
+    def test_installer_failure_diagnostics_expands_only_known_crash_report_details(self):
+        traceback = Node("Traceback: Gtk error", "label", states={"showing"})
+        nodes = []
+        details = Node("Показать подробности", "push button", states={"showing"},
+                       actions=1, callback=lambda: nodes.append(traceback))
+        report = Node("Извините, возникла внутренняя ошибка Localzet OS 0.1.",
+                      "label", states={"showing"})
+        nodes.extend((report, details))
+        output = Mock(stdout="Traceback: Gtk error")
+        with patch.object(agent, "_accessible_nodes", side_effect=lambda: nodes), \
+                patch.object(agent, "_is_showing", side_effect=lambda node: "showing" in node.states), \
+                patch.object(agent.subprocess, "run", side_effect=[output, Mock(stdout="")]), \
+                patch.object(agent.time, "sleep"):
+            result = agent._installer_failure_diagnostics()
+
+        self.assertEqual(details.action.calls, 1)
+        self.assertIn("label:Traceback: Gtk error", result)
+
+    def test_wait_for_installer_control_stops_on_crash_report(self):
+        report = Node("Извините, возникла внутренняя ошибка Localzet OS 0.1.",
+                      "label", states={"showing"})
+        with patch.object(agent, "_installer_chooser_window", return_value=self.window), \
+                patch.object(agent, "_chooser_descendants", return_value=[report]), \
+                patch.object(agent, "_accessible_nodes", return_value=[report]), \
+                patch.object(agent, "_installer_failure_diagnostics", return_value="diagnostics"), \
+                self.assertRaisesRegex(RuntimeError, "crash reporter appeared.*diagnostics"):
+            agent._wait_chooser_control("Target disk", {"list item"}, timeout=5)
 
     def test_prepare_test_uses_only_the_fixed_disposable_disk_and_account(self):
         inventory = {"disks": [{"serial": "LZ_UI_TARGET",

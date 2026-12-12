@@ -645,6 +645,7 @@ def _installer_chooser_window(*, timeout: float = 45.0,
 
     deadline = min(time.monotonic() + timeout, deadline or float("inf"))
     last_titles = []
+    focus_requested = False
     while time.monotonic() < deadline:
         windows = [node for node in _accessible_nodes()
                    if _role_name(node) in {"frame", "window"}
@@ -657,6 +658,12 @@ def _installer_chooser_window(*, timeout: float = 45.0,
             return active[0]
         if len(windows) > 1:
             raise RuntimeError("multiple Localzet Installer windows are visible")
+        if len(windows) == 1 and not focus_requested:
+            focus_requested = True
+            try:
+                windows[0].queryComponent().grabFocus()
+            except Exception:
+                pass
         time.sleep(0.25)
     raise TimeoutError(f"Localzet Installer did not become the unique active window: {last_titles}")
 
@@ -684,8 +691,19 @@ def _chooser_descendants(window):
     return list(_descendants(window, limit=5000))
 
 
+def _localzet_crash_report_visible(nodes) -> bool:
+    markers = ("internal error localzet os", "внутренняя ошибка localzet os")
+    return any(
+        _is_showing(node)
+        and _role_name(node) in {"label", "heading"}
+        and any(marker in " ".join(_node_name(node).casefold().split())
+                for marker in markers)
+        for node in nodes
+    )
+
+
 def _installer_failure_diagnostics() -> str:
-    """Collect bounded labels and Python journal errors from the isolated Live guest."""
+    """Collect bounded UI, journal, and crash evidence from the isolated Live guest."""
     nodes = _accessible_nodes()
     windows = []
     labels = []
@@ -701,24 +719,53 @@ def _installer_failure_diagnostics() -> str:
         elif role in {"label", "heading", "button", "push button", "list item"}:
             labels.append(f"{role}:{name[:160]}")
 
-    try:
-        result = subprocess.run(
-            ["journalctl", "--user", "--boot", "--no-pager", "--quiet",
-             "--output=cat", "--lines=80", "_COMM=python3"],
-            check=False, capture_output=True, text=True, timeout=8,
-        )
-        journal_lines = [line.strip()[:240] for line in result.stdout.splitlines()
-                         if any(token in line.casefold() for token in (
-                             "traceback", "exception", "error", "critical",
-                             "localzet-installer", "gtk", "file ",
-                         ))]
-        journal = " | ".join(journal_lines[-20:]) or "no matching Python journal entries"
-    except (OSError, subprocess.SubprocessError) as error:
-        journal = f"journal unavailable: {type(error).__name__}"
+    # Expanding the known crash reporter is safe and can expose the Python traceback.
+    if _localzet_crash_report_visible(nodes):
+        details = [node for node in nodes if _is_showing(node)
+                   and _role_name(node) in {"button", "push button"}
+                   and _node_name(node).strip().casefold() in {
+                       "show details", "показать подробности"}]
+        if len(details) == 1:
+            try:
+                actions = details[0].queryAction()
+                if actions.nActions == 1:
+                    actions.doAction(0)
+                    time.sleep(0.5)
+                    nodes = _accessible_nodes()
+                    labels = [
+                        f"{_role_name(node)}:{' '.join(_node_name(node).split())[:240]}"
+                        for node in nodes if _is_showing(node)
+                        and _role_name(node) in {"label", "heading", "button", "push button"}
+                        and _node_name(node).strip()
+                    ]
+            except Exception:
+                pass
+
+    def bounded_command(command: list[str], markers: tuple[str, ...], limit: int = 20) -> str:
+        try:
+            result = subprocess.run(command, check=False, capture_output=True,
+                                    text=True, timeout=8)
+            selected = [line.strip()[:240] for line in result.stdout.splitlines()
+                        if any(marker in line.casefold() for marker in markers)]
+            return " | ".join(selected[-limit:]) or "no matching entries"
+        except (OSError, subprocess.SubprocessError) as error:
+            return f"unavailable: {type(error).__name__}"
+
+    journal = bounded_command(
+        ["journalctl", "--boot", "--no-pager", "--quiet", "--output=cat", "--lines=240"],
+        ("traceback", "exception", "error", "critical", "localzet-installer",
+         "gtk-", "segfault", "core dumped", "apport"),
+        limit=24,
+    )
+    crashes = bounded_command(
+        ["coredumpctl", "--no-pager", "--no-legend", "list", "--since", "-20min"],
+        ("python", "installer", "localzet"),
+        limit=8,
+    )
 
     return (
-        f"windows={windows[-12:]}; controls={labels[-40:]}; "
-        f"python_journal={journal[:4000]}"
+        f"windows={windows[-12:]}; controls={labels[-60:]}; "
+        f"journal={journal[:7000]}; coredumps={crashes[:2000]}"
     )
 
 
@@ -739,6 +786,11 @@ def _wait_chooser_control(name: str, roles: set[str], *, timeout: float = 45.0,
         try:
             window = _installer_chooser_window(timeout=1.0, deadline=deadline)
             nodes = _chooser_descendants(window)
+            if _localzet_crash_report_visible(_accessible_nodes()):
+                raise RuntimeError(
+                    "Localzet crash reporter appeared while waiting for "
+                    f"{name!r}; {_installer_failure_diagnostics()}"
+                )
             matches = [node for node in nodes
                        if _role_name(node) in roles and _is_showing(node)
                        and _node_name(node) == name]
@@ -748,7 +800,11 @@ def _wait_chooser_control(name: str, roles: set[str], *, timeout: float = 45.0,
             if len(matches) > 1:
                 raise RuntimeError(f"ambiguous visible {name!r} controls")
         except TimeoutError:
-            pass
+            if _localzet_crash_report_visible(_accessible_nodes()):
+                raise RuntimeError(
+                    "Localzet crash reporter appeared while waiting for "
+                    f"{name!r}; {_installer_failure_diagnostics()}"
+                )
         time.sleep(0.25)
     raise TimeoutError(
         f"Localzet Installer control did not become ready: {name!r} ({last_count}); "
