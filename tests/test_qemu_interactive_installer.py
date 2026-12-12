@@ -1,16 +1,24 @@
 """Regression tests for the CI-only interactive discovery boundary."""
+import copy
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch, Mock
+from PIL import Image, ImageDraw
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 spec = importlib.util.spec_from_file_location("interactive", SCRIPTS / "qemu-interactive-installer.py")
 interactive = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(interactive)
+evidence_spec = importlib.util.spec_from_file_location(
+    "installer_evidence", SCRIPTS.parent / "packaging/installer/interactive-evidence.py"
+)
+evidence = importlib.util.module_from_spec(evidence_spec)
+evidence_spec.loader.exec_module(evidence)
 
 
 class InteractiveDiscoveryTests(unittest.TestCase):
@@ -170,7 +178,7 @@ class InteractiveDiscoveryTests(unittest.TestCase):
     def test_backend_assessment_distinguishes_actual_guided_candidates_from_policy(self):
         def disk(serial, path, **kwargs):
             return {"type": "disk", "serial": serial, "path": path, **kwargs}
-        record = {"type": "storage", "live_source": "/dev/sr0",
+        record = {"type": "storage", "phase": "post-handoff", "live_source": "/dev/sr0",
                   "inventory": {"blockdevices": [
                       disk(interactive.TARGET_SERIAL, "/dev/vda"),
                       disk(interactive.CONTROL_SERIAL, "/dev/vdb", pttype="gpt",
@@ -190,6 +198,14 @@ class InteractiveDiscoveryTests(unittest.TestCase):
                       {"disk_id": "encrypted", "allowed": ["DIRECT"]},
                       {"allowed": ["MANUAL"]},
                   ]}}
+        for phase in (None, "pre-handoff", "unknown"):
+            invalid = record.copy()
+            if phase is None:
+                invalid.pop("phase")
+            else:
+                invalid["phase"] = phase
+            with self.subTest(phase=phase), self.assertRaisesRegex(ValueError, "post-handoff"):
+                interactive.assess_backend(invalid)
         result = interactive.assess_backend(record)
         self.assertEqual(
             result["protected_guided_offered"],
@@ -251,6 +267,40 @@ class InteractiveDiscoveryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "no active graphical"):
                 interactive.wait_for_graphical_frame(qmp, Path("."), [], 2)
 
+    def test_qmp_capture_rejects_black_console_and_inactive_display_frames(self):
+        class QMP:
+            def __init__(self, *, black=False):
+                self.black = black
+
+            def execute(self, command, arguments):
+                self.assertion = (command, arguments)
+                image = Image.new("RGB", (interactive.WIDTH, interactive.HEIGHT), "black")
+                if not self.black:
+                    draw = ImageDraw.Draw(image)
+                    for x in range(0, interactive.WIDTH, 16):
+                        draw.rectangle((x, 0, x + 7, interactive.HEIGHT), fill="#607080")
+                image.save(arguments["filename"], format="PPM")
+
+        cases = (
+            (False, "Ready to install. Review your choices.", True, "confirmation"),
+            (True, "Ready to install. Review your choices.", False, "confirmation"),
+            (False, "GNU GRUB version 2.12", False, None),
+            (False, "Display output is not active", False, None),
+        )
+        for black, ocr, active, screen in cases:
+            with self.subTest(black=black, ocr=ocr), tempfile.TemporaryDirectory() as temp:
+                records = []
+                qmp = QMP(black=black)
+                with patch.object(interactive, "recognize", return_value=ocr):
+                    result = interactive.frame(qmp, Path(temp), "capture", records)
+                self.assertEqual(qmp.assertion[0], "screendump")
+                self.assertEqual(result["active_frame"], active)
+                self.assertEqual(result["screen"], screen)
+                self.assertEqual(result["resolution"], [interactive.WIDTH, interactive.HEIGHT])
+                png = Path(temp) / result["file"]
+                self.assertTrue(png.is_file())
+                self.assertEqual(result["sha256"], interactive.digest(png))
+
     def test_snap_readiness_requires_real_guest_record(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "evidence.jsonl"
@@ -279,10 +329,6 @@ class InteractiveDiscoveryTests(unittest.TestCase):
 
     def test_guest_probe_rejects_non_get_allowlist_and_is_not_in_regular_builder(self):
         root = SCRIPTS.parent
-        probe = root / "packaging/installer/interactive-evidence.py"
-        spec = importlib.util.spec_from_file_location("evidence", probe)
-        evidence = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(evidence)
         with self.assertRaisesRegex(ValueError, "unapproved"):
             evidence.get_json("/storage/v2/reset")
         with self.assertRaisesRegex(ValueError, "unapproved"):
@@ -304,6 +350,143 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         self.assertIn("snapd.seeded.service", unit)
         self.assertNotIn("interactive-evidence.py", (root / "packaging/live/customize-rootfs.sh").read_text())
         self.assertNotIn("interactive-evidence.py", (root / "scripts/build-live-rootfs.sh").read_text())
+
+    def test_autoinstall_evidence_requires_exact_marker_and_redacts_credentials(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "autoinstall.yaml"
+            config = {
+                "version": 1,
+                "source": {"id": "localzet-desktop"},
+                "identity": {"username": "visual-test", "password": "$6$salt$" + "x" * 86},
+                "storage": {"layout": {"name": "direct", "match": {"serial": "LZ_UI_TARGET"}}},
+            }
+            password_hash = config["identity"]["password"]
+            body = json.dumps(config)
+            with patch.object(evidence, "AUTOINSTALL_PATH", path):
+                path.write_text(evidence.AUTOINSTALL_MARKER + "\n" + body + "\n")
+                summary = evidence.autoinstall_summary()
+                self.assertEqual(summary["target_serial"], "LZ_UI_TARGET")
+                self.assertFalse(summary["interactive_sections"])
+                self.assertTrue(summary["password_hash_present"])
+                self.assertNotIn(password_hash, json.dumps(summary))
+
+                for raw in (
+                    "# unknown marker\n" + body + "\n",
+                    "prefix\n" + evidence.AUTOINSTALL_MARKER + "\n" + body + "\n",
+                    evidence.AUTOINSTALL_MARKER + "\n" + body,
+                ):
+                    with self.subTest(raw=raw[:32]), self.assertRaises(RuntimeError):
+                        path.write_text(raw)
+                        evidence.autoinstall_summary()
+
+                for invalid in (
+                    config | {"interactive-sections": ["storage"]},
+                    config | {"storage": {"layout": {"name": "direct", "match": {"serial": "LZ_UI_UNKNOWN"}}}},
+                ):
+                    with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):
+                        path.write_text(evidence.AUTOINSTALL_MARKER + "\n"
+                                        + json.dumps(invalid) + "\n")
+                        evidence.autoinstall_summary()
+
+    def test_post_handoff_summary_binds_exactly_one_configured_disk_to_target_serial(self):
+        inventory = {"blockdevices": [
+            {"type": "disk", "path": "/dev/vda", "serial": "LZ_UI_TARGET"},
+            {"type": "disk", "path": "/dev/vdb", "serial": "LZ_UI_KEEP"},
+        ]}
+        storage = {"disks": [{"id": "target", "path": "/dev/vda"},
+                             {"id": "keep", "path": "/dev/vdb"}]}
+        guided = {"configured": {"disk_id": "target"}}
+        self.assertEqual(
+            evidence.post_handoff_storage_summary(inventory, storage, guided, "LZ_UI_TARGET"),
+            {"configured_disk_id": "target", "target_serial": "LZ_UI_TARGET",
+             "configured_target_count": 1},
+        )
+        for bad_inventory, bad_guided in (
+            (inventory, {"configured": {"disk_id": "target", "other": {"disk_id": "keep"}}}),
+            (inventory, {"configured": None}),
+            ({"blockdevices": inventory["blockdevices"][:1] + [
+                {"type": "disk", "path": "/dev/vda", "serial": "LZ_UI_KEEP"}]}, guided),
+            (inventory, {"configured": {"disk_id": "unknown"}}),
+        ):
+            with self.subTest(guided=bad_guided, inventory=bad_inventory), self.assertRaises(RuntimeError):
+                evidence.post_handoff_storage_summary(
+                    bad_inventory, storage, bad_guided, "LZ_UI_TARGET"
+                )
+
+    def test_post_handoff_acceptance_requires_review_page_target_and_unchanged_hashes(self):
+        record = {
+            "type": "storage",
+            "phase": "post-handoff",
+            "installer_state": "NEEDS_CONFIRMATION",
+            "autoinstall": {"target_serial": "LZ_UI_TARGET"},
+            "target": {"target_serial": "LZ_UI_TARGET", "configured_target_count": 1},
+            "guided": {"status": "DONE", "configured_present": True,
+                       "targets": [{"disk_id": "target", "allowed": ["DIRECT"]},
+                                   {"disk_id": "keep", "allowed": ["DIRECT"]}]},
+            "ui": {"window": "Ubuntu Desktop Bootstrap", "page": "confirmation",
+                   "active": True, "final_confirmation_started": False},
+            "frame": {"active_frame": True, "screen": "confirmation",
+                      "sha256": "a" * 64,
+                      "resolution": [interactive.WIDTH, interactive.HEIGHT]},
+            "final_confirmation_started": False,
+        }
+        before = {"target.raw": "b" * 64, "keep.raw": "c" * 64,
+                  "readonly.raw": "d" * 64, "luks.raw": "e" * 64}
+        after = before.copy()
+        interactive.require_post_handoff_evidence(record, "LZ_UI_TARGET", before, after)
+
+        invalid_records = []
+        for field, value in (("phase", "pre-handoff"), ("installer_state", "INSTALLING"),
+                             ("final_confirmation_started", True)):
+            invalid = copy.deepcopy(record)
+            invalid[field] = value
+            invalid_records.append((field, value, invalid))
+        for field, value in (("autoinstall", {"target_serial": "LZ_UI_KEEP"}),
+                             ("target", {"target_serial": "LZ_UI_KEEP", "configured_target_count": 1}),
+                             ("target", {"target_serial": "LZ_UI_TARGET", "configured_target_count": 2}),
+                             ("target", {"target_serial": "LZ_UI_TARGET"})):
+            invalid = copy.deepcopy(record)
+            invalid[field] = value
+            invalid_records.append((field, value, invalid))
+        for field, value in (("window", "Files"), ("page", "storage"),
+                             ("active", False), ("final_confirmation_started", True)):
+            invalid = copy.deepcopy(record)
+            invalid["ui"][field] = value
+            invalid_records.append((f"ui.{field}", value, invalid))
+        invalid = copy.deepcopy(record)
+        invalid["ui"].pop("final_confirmation_started")
+        invalid_records.append(("ui.final_confirmation_started", "missing", invalid))
+        for field, value in (("active_frame", False), ("screen", "storage"),
+                             ("sha256", "short"), ("resolution", [800, 600])):
+            invalid = copy.deepcopy(record)
+            invalid["frame"][field] = value
+            invalid_records.append((f"frame.{field}", value, invalid))
+        for field in ("phase", "installer_state", "autoinstall", "target", "ui", "frame",
+                      "final_confirmation_started"):
+            invalid = {key: value for key, value in record.items() if key != field}
+            invalid_records.append((field, "missing", invalid))
+
+        for field, value, invalid in invalid_records:
+            with self.subTest(field=field, value=value), self.assertRaises((ValueError, RuntimeError)):
+                interactive.require_post_handoff_evidence(
+                    invalid, "LZ_UI_TARGET", before, after
+                )
+        with self.assertRaises((ValueError, RuntimeError)):
+            interactive.require_post_handoff_evidence(record, "LZ_UI_KEEP", before, after)
+        with self.assertRaises((ValueError, RuntimeError)):
+            interactive.require_post_handoff_evidence(
+                record, "LZ_UI_TARGET", before, after | {"target.raw": "f" * 64}
+            )
+        for invalid_before, invalid_after in (
+            ({"target.raw": "bad"}, {"target.raw": "bad"}),
+            ({"target.raw": "b" * 64, "keep.raw": "c" * 64},
+             {"target.raw": "b" * 64}),
+        ):
+            with self.subTest(before=invalid_before, after=invalid_after), \
+                    self.assertRaises(ValueError):
+                interactive.require_post_handoff_evidence(
+                    record, "LZ_UI_TARGET", invalid_before, invalid_after
+                )
 
     def test_only_distinct_regular_scratch_disks(self):
         with tempfile.TemporaryDirectory() as temp:

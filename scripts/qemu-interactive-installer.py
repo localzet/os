@@ -52,6 +52,8 @@ NEXT = {"next", "далее", "продолжить", "continue", "skip", "пр�
 LOADING = ("preparing ubuntu", "preparing localzet", "подготовка ubuntu", "подготовка localzet")
 OVERVIEW = ("type to search", "введите для поиска")
 OCR_TIMEOUT = 90
+HANDOFF_TIMEOUT = 240
+INSTALLER_GUEST_FLOW_TIMEOUT = 370
 def classify_screen(text):
     normalized = " ".join(text.casefold().split())
     if not normalized or CONSOLE.search(normalized):
@@ -142,10 +144,27 @@ def read_evidence(path):
     return records
 
 
+def wait_for_handoff_record(path, process, timeout=HANDOFF_TIMEOUT):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        records = read_evidence(path)
+        record = next((item for item in reversed(records)
+                       if item.get("type") == "storage"
+                       and item.get("phase") == "post-handoff"), None)
+        if record is not None:
+            return record
+        if process.poll() is not None:
+            raise RuntimeError("QEMU exited before the post-handoff evidence arrived")
+        time.sleep(1)
+    raise TimeoutError("Localzet installer handoff did not reach Subiquity review")
+
+
 def assess_backend(record):
     """Observe actual guided eligibility, not permission to write or manual refusal."""
     if record.get("type") != "storage":
         raise ValueError("missing completed backend snapshot")
+    if record.get("phase") != "post-handoff":
+        raise ValueError("backend snapshot must be post-handoff")
     storage, guided = record["storage"], record["guided"]
     if storage.get("status") != "DONE" or guided.get("status") != "DONE":
         raise ValueError("backend probe not completed")
@@ -223,6 +242,60 @@ def assess_backend(record):
             "protected_guided_offered": [name for name, result in protected.items()
                                          if result["guided_offered"]],
             "manual_path_unverified": True, "write_boundary_verified": False}
+
+
+def require_post_handoff_evidence(record, target_serial, hashes_before, hashes_after):
+    """Require a real final-review screen and unchanged disposable disks."""
+    if not isinstance(record, dict) or record.get("type") != "storage":
+        raise ValueError("missing post-handoff installer evidence")
+    if record.get("phase") != "post-handoff":
+        raise ValueError("installer evidence must be post-handoff")
+    if record.get("installer_state") != "NEEDS_CONFIRMATION":
+        raise ValueError("Subiquity is not waiting for final confirmation")
+    if record.get("final_confirmation_started") is not False:
+        raise ValueError("final confirmation must not have started")
+    config = record.get("autoinstall")
+    target = record.get("target")
+    if (not isinstance(config, dict) or config.get("target_serial") != target_serial
+            or not isinstance(target, dict) or target.get("target_serial") != target_serial
+            or target.get("configured_target_count") != 1):
+        raise ValueError("autoinstall target is not bound to the selected serial")
+
+    ui = record.get("ui")
+    if (not isinstance(ui, dict) or ui.get("page") != "confirmation"
+            or ui.get("active") is not True
+            or ui.get("final_confirmation_started") is not False):
+        raise ValueError("active installer confirmation page was not proven")
+    title = ui.get("window")
+    if (not isinstance(title, str) or not title.strip()
+            or not any(token in title.casefold() for token in (
+                "ubuntu", "localzet", "убунту", "локалзет",
+            ))):
+        raise ValueError("active confirmation window is not a recognized installer")
+
+    frame_record = record.get("frame")
+    frame_hash = frame_record.get("sha256") if isinstance(frame_record, dict) else None
+    resolution = frame_record.get("resolution") if isinstance(frame_record, dict) else None
+    if (not isinstance(frame_record, dict) or frame_record.get("active_frame") is not True
+            or frame_record.get("screen") != "confirmation"
+            or not isinstance(frame_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", frame_hash)
+            or resolution != [WIDTH, HEIGHT]):
+        raise ValueError("QMP framebuffer does not prove the active confirmation screen")
+
+    hashes_valid = (
+        isinstance(hashes_before, dict) and bool(hashes_before)
+        and isinstance(hashes_after, dict)
+        and set(hashes_before) == set(hashes_after)
+        and all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
+                for value in hashes_before.values())
+        and all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
+                for value in hashes_after.values())
+    )
+    if not hashes_valid or hashes_before != hashes_after:
+        raise ValueError("scratch disk hashes changed during handoff")
+    return {"phase": "post-handoff", "target_serial": target_serial,
+            "installer_state": "NEEDS_CONFIRMATION", "frame_sha256": frame_hash,
+            "disks_unchanged": True, "final_confirmation_started": False}
 
 
 def recognize(png):
@@ -456,77 +529,30 @@ def main():
                 report["wayland_agent"] = agent.wait_ready(timeout=90)
                 wait_for_graphical_frame(qmp, args.out, records, report["graphical_vt"])
                 report["snap_ready"] = wait_for_snap_ready(evidence_file, process)
-                # Actual #545 screenshots show the upstream installer opens
-                # automatically. Never start a second copy while it loads.
                 report["launch_method"] = "upstream-autostart"
-                current = wait_for_installer(qmp, args.out, records)
-                for step in range(12):
-                    screen = current["screen"]
-                    if screen == "guided-storage":
-                        report["status"] = "guided-disk-screen-captured-review-required"
-                        report["target_serial_visible"] = TARGET_SERIAL.casefold() in current["ocr"].casefold()
-                        report["control_serial_visible"] = CONTROL_SERIAL.casefold() in current["ocr"].casefold()
-                        # Stop without choosing a disk: the screenshot must establish
-                        # whether an explicit persistent identity is actually offered.
-                        break
-                    if screen == "storage":
-                        report["storage_mode_frame"] = current["file"]
-                        if not current["active_frame"]:
-                            raise RuntimeError("inactive framebuffer on storage mode page")
-                        report["storage_initial_selection"] = inspect_storage_mode(agent)
-                        report["storage_selection"] = select_installer_option(
-                            agent, "storage", "erase")
-                        selected_frame = frame(qmp, args.out, f"03-storage-selected-{step:02d}", records)
-                        if not selected_frame["active_frame"] or selected_frame["screen"] != "storage":
-                            raise RuntimeError("storage mode selection did not remain on the storage page")
-                        report.setdefault("actions", []).append(
-                            activate_installer_action(agent, "next", "storage"))
-                        time.sleep(5)
-                        current = frame(qmp, args.out, f"04-navigation-{step:02d}", records)
-                        require_screen_transition("storage", current)
-                        if current["screen"] == "loading":
-                            current = wait_for_installer(qmp, args.out, records)
-                            require_screen_transition("storage", current)
-                        continue
-                    if screen == "filesystem-encryption":
-                        report["encryption_initial_selection"] = inspect_installer_option(
-                            agent, "filesystem-encryption")
-                        report["encryption_selection"] = select_installer_option(
-                            agent, "filesystem-encryption", "none")
-                        selected_frame = frame(qmp, args.out, f"05-encryption-selected-{step:02d}", records)
-                        if (not selected_frame["active_frame"]
-                                or selected_frame["screen"] != "filesystem-encryption"):
-                            raise RuntimeError("encryption selection did not remain on its page")
-                        report.setdefault("actions", []).append(
-                            activate_installer_action(agent, "next", "filesystem-encryption"))
-                        time.sleep(5)
-                        current = frame(qmp, args.out, f"06-navigation-{step:02d}", records)
-                        require_screen_transition("filesystem-encryption", current)
-                        if current["screen"] == "loading":
-                            current = wait_for_installer(qmp, args.out, records)
-                            require_screen_transition("filesystem-encryption", current)
-                        continue
-                    if screen not in {"language", "accessibility", "keyboard", "network",
-                                      "installer-update",
-                                      "applications", "try-install", "installation-mode", "software"}:
-                        raise RuntimeError(f"stopping at unapproved navigation state: {screen}")
-                    if not current["active_frame"] or current["screen"] != screen:
-                        raise RuntimeError("unexpected screen after non-destructive selection")
-                    report.setdefault("actions", []).append(
-                        activate_installer_action(agent, "next", screen))
-                    time.sleep(5)
-                    current = frame(qmp, args.out, f"03-navigation-{step:02d}", records)
-                    require_screen_transition(screen, current)
-                    if current["screen"] == "loading":
-                        current = wait_for_installer(qmp, args.out, records)
-                        require_screen_transition(screen, current)
-                else:
-                    raise RuntimeError("guided disk chooser not reached within navigation limit")
-                deadline = time.monotonic() + 45
-                while time.monotonic() < deadline:
-                    if any(r.get("type") == "storage" for r in read_evidence(evidence_file)):
-                        break
-                    time.sleep(1)
+                # The guest test channel follows the actual Localzet UI and
+                # stages only a serial-bound review. It never confirms install.
+                initial = wait_for_installer(qmp, args.out, records)
+                if not initial["active_frame"]:
+                    raise RuntimeError("upstream Bootstrap is not visible before handoff")
+                report["handoff_ui"] = agent.call(
+                    "installer_prepare_test", timeout=INSTALLER_GUEST_FLOW_TIMEOUT,
+                )
+                storage_record = wait_for_handoff_record(evidence_file, process)
+                storage_record["ui"] = agent.call("installer_review_state", timeout=90)
+                storage_record["final_confirmation_started"] = False
+                review_frame = frame(qmp, args.out, "07-final-review", records)
+                storage_record["frame"] = review_frame
+                report["status"] = "serial-bound-final-review-captured"
+                report["target_serial"] = TARGET_SERIAL
+                report["final_review"] = require_post_handoff_evidence(
+                    storage_record, TARGET_SERIAL, report["before"],
+                    {p.name: digest(p) for p in disks},
+                )
+                report["confirmation_ui"] = storage_record["ui"]
+                report["storage_phase"] = storage_record["phase"]
+                report["installer_state"] = storage_record["installer_state"]
+                report["final_confirmation_sent"] = False
             except Exception as error:
                 report["error"] = str(error)
                 if qmp:
@@ -559,13 +585,18 @@ def main():
                 if not report["disks_unchanged"]:
                     raise RuntimeError("a disposable disk changed before final confirmation")
                 if "error" not in report:
-                    if "backend_assessment_error" in report:
+                    # In this path `guided.targets` are potential choices;
+                    # only Subiquity's configured serial-bound plan is active.
+                    if ("backend_assessment_error" in report
+                            and report.get("status") != "serial-bound-final-review-captured"):
                         raise RuntimeError(report["backend_assessment_error"])
-                    if report["backend_assessment"]["protected_guided_offered"]:
+                    if (report.get("status") != "serial-bound-final-review-captured"
+                            and report.get("backend_assessment", {}).get("protected_guided_offered")):
                         raise RuntimeError("protected disk offered by real guided storage API: " +
                                            repr(report["backend_assessment"]["protected_guided_offered"]))
-    require_target_identity_evidence(report)
-    print("Discovery evidence captured; visual review and destructive confirmation remain blocked.", flush=True)
+    if report.get("status") != "serial-bound-final-review-captured":
+        raise RuntimeError("serial-bound final review acceptance was not completed")
+    print("Serial-bound Ubuntu final review captured; final confirmation was not sent.", flush=True)
 
 
 if __name__ == "__main__":

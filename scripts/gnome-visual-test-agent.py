@@ -90,9 +90,12 @@ OPERATIONS = NO_ARGUMENTS | {
     "close_app", "open_app", "open_page", "open_popup", "select_theme",
     "wait_window", "wait_popup", "set_display_scale", "media_control",
     "wait_media_control_state", "glass_state", "installer_action", "installer_inspect",
-    "installer_select",
+    "installer_select", "installer_prepare_test", "installer_review_state",
 }
 INSTALLER_PAGES = {
+    "confirmation": ("ready to install", "review your choices", "confirm installation",
+                     "write changes to disk", "готово к установке",
+                     "просмотрите свой выбор", "подтвердите установку", "записать изменения"),
     "try-install": ("try or install", "try ubuntu", "try localzet", "попробовать или установить", "попробовать ubuntu", "попробовать localzet"),
     "language": ("choose your language", "выберите язык"),
     "accessibility": ("accessibility", "специальные возможности"),
@@ -144,6 +147,20 @@ INSTALLER_APP_TOKENS = ("bootstrap", "install", "установ")
 INSTALLER_WELCOME_TITLES = {
     "welcome to ubuntu", "добро пожаловать в ubuntu", "localzet os",
 }
+INSTALLER_CONFIRM_LABELS = {
+    "install", "install now", "install ubuntu", "begin installation",
+    "установить", "установить сейчас", "начать установку",
+}
+INSTALLER_TEST_TARGET = "LZ_UI_TARGET"
+INSTALLER_TEST_IDENTITY = f"serial:{INSTALLER_TEST_TARGET}"
+INSTALLER_TEST_ACCOUNT = {
+    "Full name": "Localzet Disposable Test",
+    "Username": "localzet-test",
+    "Password": "Localzet-Test-12345!",
+    "Confirm password": "Localzet-Test-12345!",
+}
+SUBIQUITY_SOCKET = Path("/run/subiquity/socket")
+INSTALLER_TEST_FLOW_TIMEOUT = 360.0
 MEDIA_CONTROLS = {
     "pause": "Пауза",
     "play": "Воспроизвести",
@@ -602,12 +619,331 @@ def _active_installer_page(page: str, pyatspi):
             f"(accessible title: {title!r})"
         )
     nodes = list(_descendants(window))
-    accessible_text = " ".join(_node_name(node).casefold() for node in nodes)
+    visible_nodes = [node for node in nodes if _is_showing(node)]
+    accessible_text = " ".join(_node_name(node).casefold() for node in (
+        visible_nodes if page == "confirmation" else nodes
+    ))
     page_marker = next((marker for marker in INSTALLER_PAGES[page]
                         if marker in accessible_text), None)
     if page_marker is None:
         raise RuntimeError(f"active installer window does not expose the {page} page")
     return window, title, nodes, page_marker
+
+
+def _session_is_graphical_user() -> None:
+    if os.geteuid() == 0:
+        raise RuntimeError("installer UI diagnostics must run as the graphical user")
+    if (os.environ.get("XDG_SESSION_TYPE") != "wayland"
+            or not os.environ.get("WAYLAND_DISPLAY")
+            or not os.environ.get("DBUS_SESSION_BUS_ADDRESS")):
+        raise RuntimeError("installer UI diagnostics require the active Wayland user session")
+
+
+def _installer_chooser_window(*, timeout: float = 45.0,
+                              deadline: float | None = None):
+    import pyatspi
+
+    deadline = min(time.monotonic() + timeout, deadline or float("inf"))
+    last_titles = []
+    while time.monotonic() < deadline:
+        windows = [node for node in _accessible_nodes()
+                   if _role_name(node) in {"frame", "window"}
+                   and _is_showing(node)
+                   and " ".join(_node_name(node).casefold().split()) == "localzet installer"]
+        last_titles = [_node_name(node) for node in windows]
+        active = [node for node in windows
+                  if _has_accessible_state(node, pyatspi.STATE_ACTIVE)]
+        if len(active) == 1 and len(windows) == 1:
+            return active[0]
+        if len(windows) > 1:
+            raise RuntimeError("multiple Localzet Installer windows are visible")
+        time.sleep(0.25)
+    raise TimeoutError(f"Localzet Installer did not become the unique active window: {last_titles}")
+
+
+def _open_installer_chooser(*, deadline: float):
+    import gi
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio
+
+    _session_is_graphical_user()
+    existing = [node for node in _accessible_nodes()
+                if _role_name(node) in {"frame", "window"} and _is_showing(node)
+                and " ".join(_node_name(node).casefold().split()) == "localzet installer"]
+    if existing:
+        raise RuntimeError("Localzet Installer was already open before the test operation")
+    app = Gio.DesktopAppInfo.new("com.localzet.installer.desktop")
+    if app is None:
+        raise RuntimeError("Live-only Localzet Installer desktop entry is unavailable")
+    if not app.launch([], None):
+        raise RuntimeError("GNOME refused to launch Localzet Installer")
+    return _installer_chooser_window(deadline=deadline)
+
+
+def _chooser_descendants(window):
+    return list(_descendants(window, limit=5000))
+
+
+def _unique_named_control(nodes, name: str, roles: set[str]):
+    matches = [node for node in nodes
+               if _role_name(node) in roles and _is_showing(node)
+               and _node_name(node) == name]
+    if len(matches) != 1:
+        raise RuntimeError(f"expected one visible {name!r} control; found {len(matches)}")
+    return matches[0]
+
+
+def _wait_chooser_control(name: str, roles: set[str], *, timeout: float = 45.0,
+                          deadline: float | None = None):
+    deadline = min(time.monotonic() + timeout, deadline or float("inf"))
+    last_count = 0
+    while time.monotonic() < deadline:
+        try:
+            window = _installer_chooser_window(timeout=1.0, deadline=deadline)
+            nodes = _chooser_descendants(window)
+            matches = [node for node in nodes
+                       if _role_name(node) in roles and _is_showing(node)
+                       and _node_name(node) == name]
+            last_count = len(matches)
+            if len(matches) == 1:
+                return matches[0], window, nodes
+            if len(matches) > 1:
+                raise RuntimeError(f"ambiguous visible {name!r} controls")
+        except TimeoutError:
+            pass
+        time.sleep(0.25)
+    raise TimeoutError(f"Localzet Installer control did not become ready: {name!r} ({last_count})")
+
+
+def _select_test_target(nodes, *, deadline: float) -> dict:
+    import pyatspi
+
+    target_name = f"Target disk: {INSTALLER_TEST_TARGET}"
+    row, _window, _nodes = _wait_chooser_control(
+        target_name, {"list item", "list box", "table row"},
+        timeout=90.0, deadline=deadline,
+    )
+    if not _has_accessible_state(row, pyatspi.STATE_ENABLED):
+        raise RuntimeError("fixed disposable target row is not enabled")
+    if not _has_accessible_state(row, pyatspi.STATE_SELECTABLE):
+        raise RuntimeError("fixed disposable target row is not selectable")
+    try:
+        actions = row.queryAction()
+        if actions.nActions == 1:
+            selected = actions.doAction(0)
+        elif actions.nActions == 0:
+            parent = row.parent
+            selection = parent.querySelection()
+            indexes = [index for index in range(parent.getChildCount())
+                       if _node_name(parent.getChildAtIndex(index)) == target_name]
+            if len(indexes) != 1:
+                raise RuntimeError("target row is not uniquely selectable in its list")
+            selected = selection.selectChild(indexes[0])
+        else:
+            raise RuntimeError("target row exposes ambiguous actions")
+    except Exception as error:
+        if isinstance(error, RuntimeError):
+            raise
+        raise RuntimeError("AT-SPI could not select the fixed disposable target") from error
+    if selected is False or not _has_accessible_state(row, pyatspi.STATE_SELECTED):
+        raise RuntimeError("AT-SPI did not confirm the selected disposable target")
+    return {"serial": INSTALLER_TEST_TARGET, "selected": True}
+
+
+def _set_test_entry(nodes, label: str, value: str, *, password: bool = False) -> None:
+    import pyatspi
+
+    roles = {"text", "text entry", "entry", "password text"}
+    control = _unique_named_control(nodes, label, roles)
+    if not _has_accessible_state(control, pyatspi.STATE_ENABLED):
+        raise RuntimeError(f"test field {label!r} is not enabled")
+    try:
+        editable = control.queryEditableText()
+        if editable.setTextContents(value) is False:
+            raise RuntimeError(f"AT-SPI rejected test value for {label!r}")
+        if not password:
+            text = control.queryText()
+            actual = text.getText(0, text.characterCount)
+            if actual != value:
+                raise RuntimeError(f"AT-SPI did not confirm test value for {label!r}")
+    except RuntimeError:
+        raise
+    except Exception as error:
+        raise RuntimeError(f"AT-SPI could not populate test field {label!r}") from error
+
+
+def _activate_test_checkbox(nodes, *, deadline: float) -> None:
+    import pyatspi
+
+    control, _window, _nodes = _wait_chooser_control(
+        "I understand this disk will be erased", {"check box", "checkbox"},
+        timeout=45.0, deadline=deadline,
+    )
+    control_deadline = min(time.monotonic() + 45.0, deadline)
+    while (not _has_accessible_state(control, pyatspi.STATE_ENABLED)
+           and time.monotonic() < control_deadline):
+        time.sleep(0.25)
+        control, _window, _nodes = _wait_chooser_control(
+            "I understand this disk will be erased", {"check box", "checkbox"},
+            timeout=1.0, deadline=deadline,
+        )
+    if not _has_accessible_state(control, pyatspi.STATE_ENABLED):
+        raise RuntimeError("disposable disk acknowledgement did not become enabled")
+    if not _has_accessible_state(control, pyatspi.STATE_CHECKED):
+        try:
+            actions = control.queryAction()
+            if actions.nActions != 1 or not actions.doAction(0):
+                raise RuntimeError("AT-SPI could not acknowledge the disposable disk")
+        except Exception as error:
+            if isinstance(error, RuntimeError):
+                raise
+            raise RuntimeError("AT-SPI could not acknowledge the disposable disk") from error
+    if not _has_accessible_state(control, pyatspi.STATE_CHECKED):
+        raise RuntimeError("destructive acknowledgement was not reflected in the UI")
+
+
+def _activate_test_review(nodes, *, deadline: float) -> str:
+    import pyatspi
+
+    button, _window, _nodes = _wait_chooser_control(
+        "Open final review", {"button", "push button"},
+        timeout=45.0, deadline=deadline,
+    )
+    control_deadline = min(time.monotonic() + 45.0, deadline)
+    while (not _has_accessible_state(button, pyatspi.STATE_ENABLED)
+           and time.monotonic() < control_deadline):
+        time.sleep(0.25)
+        button, _window, _nodes = _wait_chooser_control(
+            "Open final review", {"button", "push button"},
+            timeout=1.0, deadline=deadline,
+        )
+    if (not _has_accessible_state(button, pyatspi.STATE_ENABLED)
+            or button.queryAction().nActions != 1):
+        raise RuntimeError("final review action is not uniquely available")
+    if not button.queryAction().doAction(0):
+        raise RuntimeError("AT-SPI could not open the final Ubuntu review")
+    return _node_name(button)
+
+
+def _subiquity_confirmation_state() -> str | None:
+    """Read only the fixed local status endpoint; permission denial is not elevated."""
+    import http.client
+    import socket
+
+    class UnixConnection(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.sock.settimeout(3)
+            self.sock.connect(str(SUBIQUITY_SOCKET))
+
+    try:
+        connection = UnixConnection("localhost", timeout=3)
+        try:
+            connection.request("GET", "/meta/status", headers={"Accept": "application/json"})
+            response = connection.getresponse()
+            body = response.read(64 * 1024)
+        finally:
+            connection.close()
+    except (OSError, http.client.HTTPException, TimeoutError):
+        return None
+    if response.status != 200:
+        raise RuntimeError(f"read-only Subiquity status returned HTTP {response.status}")
+    try:
+        data = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RuntimeError("Subiquity returned malformed status JSON") from error
+    state = data.get("state") if isinstance(data, dict) else None
+    if not isinstance(state, str) or not state:
+        raise RuntimeError("Subiquity status did not include a state")
+    return state
+
+
+def _installer_review_state(*, timeout: float = 120.0,
+                            deadline: float | None = None) -> dict:
+    import pyatspi
+
+    _session_is_graphical_user()
+    deadline = min(time.monotonic() + timeout, deadline or float("inf"))
+    last = None
+    while time.monotonic() < deadline:
+        try:
+            window, title, nodes, marker = _active_installer_page("confirmation", pyatspi)
+            if not _has_accessible_state(window, pyatspi.STATE_ACTIVE):
+                raise RuntimeError("Ubuntu confirmation window is not active")
+            buttons = []
+            for node in nodes:
+                name = " ".join(_node_name(node).casefold().split())
+                if (_role_name(node) in {"button", "push button"}
+                        and name in INSTALLER_CONFIRM_LABELS
+                        and _is_showing(node)
+                        and _has_accessible_state(node, pyatspi.STATE_ENABLED)):
+                    buttons.append(node)
+            if len(buttons) != 1 or buttons[0].queryAction().nActions < 1:
+                raise RuntimeError("final installation confirmation button is missing or ambiguous")
+            state = _subiquity_confirmation_state()
+            if state is not None and state != "NEEDS_CONFIRMATION":
+                raise RuntimeError(f"Subiquity is not awaiting user confirmation: {state}")
+            return {
+                "window": title,
+                "page": "confirmation",
+                "page_marker": marker,
+                "active": True,
+                "installer_state": state,
+                "installer_state_source": "subiquity-read-only-api" if state else "unavailable-to-user",
+                "confirmation_button": _node_name(buttons[0]),
+                "final_confirmation_started": False,
+            }
+        except Exception as error:
+            last = str(error)
+        time.sleep(0.5)
+    raise TimeoutError(f"Ubuntu final confirmation screen was not observed: {last}")
+
+
+def _installer_prepare_test() -> dict:
+    """Run the disposable CI handoff through the actual GTK/AT-SPI UI."""
+    _session_is_graphical_user()
+    deadline = time.monotonic() + INSTALLER_TEST_FLOW_TIMEOUT
+    completed = subprocess.run(
+        ["/usr/lib/localzet/localzet-installer-helper", "inventory"],
+        check=True, capture_output=True, text=True,
+        timeout=min(15.0, max(0.1, deadline - time.monotonic())),
+    )
+    try:
+        inventory = json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        raise RuntimeError("Localzet installer helper returned malformed inventory") from error
+    disks = inventory.get("disks") if isinstance(inventory, dict) else None
+    matches = [disk for disk in disks or []
+               if isinstance(disk, dict) and disk.get("serial") == INSTALLER_TEST_TARGET]
+    if len(matches) != 1 or matches[0].get("identity") != INSTALLER_TEST_IDENTITY:
+        raise RuntimeError("fixed disposable target serial is missing or ambiguous")
+    if matches[0].get("status") != "manual_review_only":
+        raise RuntimeError("fixed disposable target is not eligible for review")
+
+    window = _open_installer_chooser(deadline=deadline)
+    nodes = _chooser_descendants(window)
+    target = _select_test_target(nodes, deadline=deadline)
+    for label, value in INSTALLER_TEST_ACCOUNT.items():
+        _set_test_entry(nodes, label, value, password=label in {"Password", "Confirm password"})
+    _activate_test_checkbox(nodes, deadline=deadline)
+    review_button = _activate_test_review(nodes, deadline=deadline)
+
+    # The GTK app closes after Subiquity accepts the staged review request.
+    close_deadline = min(time.monotonic() + 30, deadline)
+    while time.monotonic() < close_deadline:
+        if not any(_role_name(node) in {"frame", "window"} and _is_showing(node)
+                   and " ".join(_node_name(node).casefold().split()) == "localzet installer"
+                   for node in _accessible_nodes()):
+            break
+        time.sleep(0.25)
+    else:
+        raise RuntimeError("Localzet Installer did not close after successful handoff")
+    review = _installer_review_state(timeout=120, deadline=deadline)
+    review.update({"target_serial": INSTALLER_TEST_TARGET,
+                   "target_selected": target["selected"],
+                   "review_action": review_button,
+                   "ready": True})
+    return review
 
 
 def _selected_encryption_option(nodes, pyatspi) -> str:
@@ -1540,6 +1876,10 @@ def _icon_resolution() -> dict:
 def dispatch(operation: str, arguments: dict[str, str]) -> dict:
     if operation == "state":
         return _state()
+    if operation == "installer_prepare_test":
+        return _installer_prepare_test()
+    if operation == "installer_review_state":
+        return _installer_review_state()
     if operation == "installer_action":
         return _installer_action(arguments["action"], arguments["page"])
     if operation == "installer_inspect":

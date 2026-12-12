@@ -16,9 +16,13 @@ SOCKET = "/run/subiquity/socket"
 SNAP_SOCKET = "/run/snapd.socket"
 SNAP_ENDPOINT = "/v2/snaps/ubuntu-desktop-bootstrap"
 ENDPOINTS = {"/storage/v2?wait=false", "/storage/v2/guided?wait=false"}
+STATUS_ENDPOINT = "/meta/status"
+ENDPOINTS.add(STATUS_ENDPOINT)
 READONLY_ENDPOINTS = {SOCKET: ENDPOINTS, SNAP_SOCKET: {SNAP_ENDPOINT}}
 MAX_RESPONSE = 1024 * 1024
 SERIALS = {"LZ_UI_TARGET", "LZ_UI_KEEP", "LZ_UI_READONLY", "LZ_UI_LUKS"}
+AUTOINSTALL_PATH = Path("/autoinstall.yaml")
+AUTOINSTALL_MARKER = "# Localzet OS installer handoff v1"
 
 
 class UnixHTTPConnection(http.client.HTTPConnection):
@@ -92,7 +96,81 @@ def boot_state():
         raise RuntimeError("not an overlay Live root")
     if run("systemd-detect-virt") not in {"kvm", "qemu"}:
         raise RuntimeError("not a disposable QEMU guest")
+    if AUTOINSTALL_PATH.exists():
+        raise RuntimeError("unexpected pre-existing autoinstall configuration")
     return {"casper": True, "visual_test": True, "autoinstall": False}
+
+
+def autoinstall_summary():
+    """Validate the Localzet handoff without exporting password material."""
+    raw = AUTOINSTALL_PATH.read_text(encoding="utf-8")
+    marker, separator, body = raw.partition("\n")
+    if marker != AUTOINSTALL_MARKER or not separator:
+        raise RuntimeError("Localzet autoinstall marker is missing")
+    if not raw.endswith("\n"):
+        raise RuntimeError("Localzet autoinstall file is incomplete")
+    config = json.loads(body)
+    if not isinstance(config, dict):
+        raise RuntimeError("Localzet autoinstall config is not an object")
+    if "interactive-sections" in config:
+        raise RuntimeError("autoinstall interactive-sections could ignore serial matching")
+    source = config.get("source")
+    storage = config.get("storage")
+    identity = config.get("identity")
+    layout = storage.get("layout") if isinstance(storage, dict) else None
+    match = layout.get("match") if isinstance(layout, dict) else None
+    serial = match.get("serial") if isinstance(match, dict) else None
+    password_hash = identity.get("password") if isinstance(identity, dict) else None
+    username = identity.get("username") if isinstance(identity, dict) else None
+    if (config.get("version") != 1
+            or not isinstance(source, dict)
+            or source.get("id") != "localzet-desktop"
+            or not isinstance(serial, str)
+            or serial not in SERIALS
+            or not isinstance(layout, dict)
+            or layout.get("name") != "direct"
+            or not isinstance(username, str)
+            or not username
+            or not isinstance(password_hash, str)
+            or not password_hash.startswith("$6$")):
+        raise RuntimeError("autoinstall config does not match the Localzet serial-bound contract")
+    return {"target_serial": serial, "source_id": source["id"],
+            "layout": layout["name"], "username": username,
+            "password_hash_present": True, "interactive_sections": False}
+
+
+def configured_disk_ids(value):
+    found = []
+    if isinstance(value, dict):
+        disk_id = value.get("disk_id")
+        if isinstance(disk_id, str):
+            found.append(disk_id)
+        for child in value.values():
+            found.extend(configured_disk_ids(child))
+    elif isinstance(value, list):
+        for child in value:
+            found.extend(configured_disk_ids(child))
+    return found
+
+
+def post_handoff_storage_summary(inventory_data, storage, guided, target_serial):
+    configured = guided.get("configured")
+    disk_ids = configured_disk_ids(configured)
+    if not disk_ids or len(set(disk_ids)) != 1:
+        raise RuntimeError("post-handoff storage plan does not select exactly one disk")
+    disk_id = disk_ids[0]
+    matches = [disk for disk in storage.get("disks", [])
+               if isinstance(disk, dict) and disk.get("id") == disk_id]
+    if len(matches) != 1 or not isinstance(matches[0].get("path"), str):
+        raise RuntimeError("configured storage target does not resolve to one disk")
+    path = matches[0]["path"]
+    devices = [disk for disk in inventory_data.get("blockdevices", [])
+               if isinstance(disk, dict) and disk.get("type") == "disk"
+               and disk.get("path") == path]
+    if len(devices) != 1 or devices[0].get("serial") != target_serial:
+        raise RuntimeError("configured storage plan does not bind to the selected serial")
+    return {"configured_disk_id": disk_id, "target_serial": target_serial,
+            "configured_target_count": 1}
 
 
 def emit(channel, data):
@@ -107,12 +185,13 @@ def main():
         deadline = time.monotonic() + 540
         last_error = "not ready"
         snap_reported = False
+        initial_storage_reported = False
         while time.monotonic() < deadline:
             try:
                 devices = inventory()
-                serials = {d.get("serial") for d in devices["blockdevices"]
-                           if d.get("type") == "disk"}
-                if serials != SERIALS:
+                serials = [d.get("serial") for d in devices["blockdevices"]
+                           if d.get("type") == "disk"]
+                if set(serials) != SERIALS or len(serials) != len(SERIALS):
                     raise RuntimeError("unexpected physical disk inventory")
                 snap = installer_snap()
                 if not snap_reported:
@@ -128,15 +207,37 @@ def main():
                 guided = get_json("/storage/v2/guided?wait=false")
                 if storage.get("status") != "DONE" or guided.get("status") != "DONE":
                     raise RuntimeError("storage probe not complete")
-                # Do not export configured choices (which may contain secrets).
-                emit(channel, {"type": "storage", "snap": snap,
-                               "inventory": devices, "live_source": media,
-                               "storage": {key: storage.get(key) for key in
-                                           ("status", "disks", "install_minimum_size")},
-                               "guided": {"status": guided["status"],
-                                          "configured_present": guided.get("configured") is not None,
-                                          "targets": guided.get("targets")}})
-                return
+                if not initial_storage_reported:
+                    # Preserve the pre-handoff baseline; it is not acceptance.
+                    emit(channel, {"type": "storage", "phase": "pre-handoff",
+                                   "snap": snap, "inventory": devices,
+                                   "live_source": media,
+                                   "storage": {key: storage.get(key) for key in
+                                               ("status", "disks", "install_minimum_size")},
+                                   "guided": {"status": guided["status"],
+                                              "configured_present": guided.get("configured") is not None,
+                                              "targets": guided.get("targets")}})
+                    initial_storage_reported = True
+                if AUTOINSTALL_PATH.is_file():
+                    config = autoinstall_summary()
+                    state = get_json(STATUS_ENDPOINT).get("state")
+                    if state != "NEEDS_CONFIRMATION":
+                        raise RuntimeError("Subiquity has not reached final confirmation state")
+                    target = post_handoff_storage_summary(
+                        devices, storage, guided, config["target_serial"]
+                    )
+                    emit(channel, {"type": "storage", "phase": "post-handoff",
+                                   "snap": snap, "installer_state": state,
+                                   "autoinstall": config, "target": target,
+                                   "inventory": devices, "live_source": media,
+                                   "storage": {key: storage.get(key) for key in
+                                               ("status", "disks", "install_minimum_size")},
+                                   "guided": {"status": guided["status"],
+                                              "configured_present": guided.get("configured") is not None,
+                                              "targets": guided.get("targets")}})
+                    return
+                last_error = "waiting for Localzet serial-bound handoff"
+                time.sleep(3)
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError,
                     http.client.HTTPException) as error:
                 message = str(error)

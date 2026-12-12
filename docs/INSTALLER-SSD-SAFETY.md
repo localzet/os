@@ -1,8 +1,8 @@
 # Localzet OS — dedicated SSD installer safety contract
 
-**Status: Ubuntu Desktop Bootstrap/Subiquity is retained in the experimental layered ISO. Automated disposable BIOS/UEFI installation passed at fe384b9 (run #532); release acceptance remains blocked on the actual interactive disk-confirmation flow and independent backend safety enforcement.**
+**Status: the development Live image now includes a Localzet disk chooser that stages a serial-bound Ubuntu review. Its real BIOS/UEFI runtime handoff is not yet verified. Release staging remains disabled; physical installation is not accepted.**
 
-The final Localzet OS must install to an explicitly chosen **separate physical SSD** from a signed, verified USB installation medium. Do not expose an "Install" button in the Live ISO until this contract has been tested in QEMU with multiple virtual disks, UEFI and BIOS modes, reboot, updates and failure recovery.
+The final Localzet OS must install to an explicitly chosen **separate physical SSD** from a signed, verified USB installation medium. The current development Live image exposes an experimental installer entry; do not publish it as a release installer until this contract has passed QEMU acceptance in UEFI and BIOS modes, including target isolation, reboot and failure recovery.
 
 ## Intended installer
 
@@ -10,7 +10,17 @@ Use the maintained Ubuntu Desktop Bootstrap interface with its Subiquity backend
 
 The Calamares patch under \`packaging/calamares/\` is an experimental source-build candidate only. It is not the product installer and must not be included in the Live ISO. Its identity checks run before separate KPMCore write jobs, so hotplug TOCTOU and complete EFI/BIOS write-path coverage remain unproven.
 
-Ubuntu Desktop Bootstrap and Subiquity still need Localzet-specific target-identity review and disposable-VM acceptance. A familiar upstream UI does not itself prove the Localzet disk safety contract below. Do not expose an install entry in a release image until the chosen target, full plan, cancellation behavior, untouched control disk, and standalone boot have been observed in the required VM matrix.
+Ubuntu Desktop Bootstrap and Subiquity still need Localzet-specific target-identity review and disposable-VM acceptance. A familiar upstream UI does not itself prove the Localzet disk safety contract below. Do not publish a release image until the chosen target, full plan, cancellation behavior, untouched control disk, and standalone boot have been observed in the required VM matrix.
+
+## Current Live handoff candidate
+
+The GTK chooser is installed only in the Live rootfs. It displays the selected disk's model, size, serial and partitions, requires explicit destructive acknowledgement, and collects the account details. Its privileged helper re-reads the disk inventory, revalidates the reviewed hardware and layout fingerprints, requires one unique literal serial, and writes a root-only `/autoinstall.yaml` matching that serial. It then asks the pinned Ubuntu Desktop Bootstrap to reload and show its own final review. The kernel command line does not include `autoinstall`; the helper has no block-device writer and does not press the final Install control.
+
+This handoff uses the Bootstrap 26.04.1 revision 665 live `/autoinstall.yaml` + `/meta/restart` integration, which is an internal upstream flow rather than a documented third-party API. The helper refuses other versions/revisions. CI must still prove the D-Bus-activated GTK app can stage the handoff in the real Wayland session, the active Subiquity plan resolves to the selected serial, the expected final review is visible in a real QMP framebuffer, and every scratch-disk hash remains unchanged. A source-level test or a green BIOS/UEFI unattended install is not this runtime evidence.
+
+Source review: [Bootstrap live flow](https://github.com/canonical/ubuntu-desktop-provision/blob/fc9a9699bc775fc1d4fbabc74322e1d5fc3b1ff8/apps/ubuntu_bootstrap/lib/app.dart) and [AutoinstallService staging/restart](https://github.com/canonical/ubuntu-desktop-provision/blob/fc9a9699bc775fc1d4fbabc74322e1d5fc3b1ff8/apps/ubuntu_bootstrap/lib/services/autoinstall_service.dart).
+
+The Live root grants passwordless elevation only to the exact helper `prepare` command, which stages the review; the test-control service remains unprivileged and test-only. No passwordless rule is added to the installed system.
 
 ## Required sequence before any physical release
 
@@ -93,4 +103,4 @@ Docker, Gaming, NetBird, UserNet and other optional components are not pulled in
 
 ## Interactive discovery and acceptance
 
-See [the tracked acceptance ledger](INSTALLER-INTERACTIVE-LEDGER.md). The CI-only normal Live discovery is independent of autoinstall. Its QMP captures and disk hashes are evidence for inspection, not authorization to erase a disk. The read-only Python policy is not wired to the Subiquity write boundary. No release or physical-installation claim is permitted until those gates are independently verified.
+See [the tracked acceptance ledger](INSTALLER-INTERACTIVE-LEDGER.md). The CI-only Live test uses a fixed disposable target, the real GTK/AT-SPI path and QMP framebuffer captures. It stops at the actual final review and compares all scratch-disk hashes. This proves neither the Subiquity write boundary nor a physical-device installation. No release or physical-installation claim is permitted until the remaining gates are independently verified.

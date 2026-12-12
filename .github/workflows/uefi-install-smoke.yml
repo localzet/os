@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'packaging/installer/**'
+      - 'apps/localzet-installer/**'
       - 'scripts/qemu-install-smoke.py'
       - 'scripts/qemu-subiquity-install-smoke.py'
       - 'scripts/qemu-interactive-installer.py'
@@ -33,6 +34,7 @@ on:
   pull_request:
     paths:
       - 'packaging/installer/**'
+      - 'apps/localzet-installer/**'
       - 'scripts/qemu-install-smoke.py'
       - 'scripts/qemu-subiquity-install-smoke.py'
       - 'scripts/qemu-interactive-installer.py'
@@ -79,7 +81,7 @@ jobs:
           for script in scripts/build-live-rootfs.sh scripts/assemble-live-iso.sh packaging/live/customize-rootfs.sh packaging/installer/*.sh; do
             bash -n "$script"
           done
-          python3 -m py_compile scripts/qemu-install-smoke.py scripts/qemu-subiquity-install-smoke.py scripts/qemu-interactive-installer.py scripts/gnome-visual-test-agent.py scripts/subiquity_autoinstall.py scripts/qemu_accel.py scripts/qemu_serial.py scripts/ubuntu_iso_layers.py scripts/snap_seed.py
+          python3 -m py_compile scripts/qemu-install-smoke.py scripts/qemu-subiquity-install-smoke.py scripts/qemu-interactive-installer.py scripts/gnome-visual-test-agent.py packaging/installer/interactive-evidence.py packaging/live/localzet-installer-helper.py apps/localzet-installer/localzet-installer.py apps/localzet-installer/localzet_installer_contract.py scripts/subiquity_autoinstall.py scripts/qemu_accel.py scripts/qemu_serial.py scripts/ubuntu_iso_layers.py scripts/snap_seed.py
       - name: Install build dependencies
         run: |
           sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift

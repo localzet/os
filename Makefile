@@ -3,6 +3,7 @@ PYTHON ?= python3
 
 test:
 	$(PYTHON) -m unittest discover -s tests -v
+	$(PYTHON) -m unittest discover -s apps/localzet-installer -p 'test_*.py' -v
 	PYTHONPATH=src $(PYTHON) -m localzet.cli validate
 
 extension-zip:

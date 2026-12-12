@@ -1,0 +1,395 @@
+"""Prepare a serial-bound Subiquity configuration without writing disks."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+import subprocess
+import tempfile
+from typing import Any, Callable
+
+from localzet.installer.preflight import inventory, read_lsblk
+from localzet.installer.target import (
+    TargetSelectionError,
+    identity,
+    read_only_target_plan,
+    revalidate_target,
+)
+
+
+EXPECTED_BOOTSTRAP_VERSION = "26.04.1"
+EXPECTED_BOOTSTRAP_REVISION = "665"
+AUTOINSTALL_PATH = Path("/autoinstall.yaml")
+SUBIQUITY_SOCKET = Path("/run/subiquity/socket")
+BOOTSTRAP_META = Path("/snap/ubuntu-desktop-bootstrap/current/meta/snap.yaml")
+KERNEL_CMDLINE = Path("/proc/cmdline")
+LOCALZET_MARKER = "# Localzet OS installer handoff v1\n"
+REQUEST_KEYS = {
+    "selected_identity", "hardware_fingerprint", "layout_fingerprint",
+    "real_name", "username", "password", "password_confirmation",
+}
+USERNAME = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+PASSWORD_HASH = re.compile(r"^\$6\$[A-Za-z0-9./]{1,16}\$[A-Za-z0-9./]{86}$")
+SNAP_VERSION = re.compile(r"(?m)^version:\s*['\"]?([^\s'\"#]+)")
+SNAP_NAME = re.compile(r"(?m)^name:\s*['\"]?([^\s'\"#]+)")
+
+
+class HandoffError(ValueError):
+    """The requested read-only installer handoff is not safe to prepare."""
+
+
+class DefinitiveRestartError(HandoffError):
+    """Subiquity rejected the restart request before restarting."""
+
+
+class RestartOutcomeUncertain(HandoffError):
+    """The restart response was lost; preserve the staged file for recovery."""
+
+
+def build_inventory(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return disk facts and mark identities unusable by serial matching."""
+    result = inventory(payload)
+    devices = [item for item in payload.get("blockdevices", [])
+               if item.get("type") == "disk"]
+    serial_counts: dict[str, int] = {}
+    identity_counts: dict[str, int] = {}
+    for device in devices:
+        serial = str(device.get("serial") or "").strip()
+        stable_id = identity(device)
+        if serial:
+            serial_counts[serial] = serial_counts.get(serial, 0) + 1
+        if stable_id:
+            identity_counts[stable_id] = identity_counts.get(stable_id, 0) + 1
+
+    for info, device in zip(result["disks"], devices, strict=True):
+        stable_id = identity(device)
+        serial = str(device.get("serial") or "").strip()
+        info["identity"] = stable_id
+        blockers = info["blockers"]
+        if not serial:
+            blockers.append("A disk serial is required by the supported installer")
+        elif serial_counts[serial] != 1:
+            blockers.append("Disk serial is not unique")
+        if stable_id and identity_counts[stable_id] != 1:
+            blockers.append("Disk identity is not unique")
+        if blockers:
+            info["status"] = "blocked"
+        info["serial"] = serial
+        info["wwn"] = str(device.get("wwn") or "").strip()
+    return result
+
+
+def _serial_for_identity(payload: dict[str, Any], selected_identity: str) -> str:
+    devices = payload.get("blockdevices")
+    if not isinstance(devices, list):
+        raise HandoffError("lsblk inventory is malformed")
+    disks = [device for device in devices if device.get("type") == "disk"]
+    matches = [device for device in disks if identity(device) == selected_identity]
+    if len(matches) != 1:
+        raise HandoffError("Selected disk identity is missing or ambiguous")
+    serial = str(matches[0].get("serial") or "").strip()
+    if not serial or sum(str(d.get("serial") or "").strip() == serial for d in disks) != 1:
+        raise HandoffError("Selected disk needs one unique serial for the installer")
+    if any(char in serial for char in "*?[]\\") or any(ord(char) < 32 for char in serial):
+        raise HandoffError("Selected disk serial contains unsupported match characters")
+    return serial
+
+
+def plan(payload: dict[str, Any], selected_identity: str) -> dict[str, Any]:
+    """Build a read-only target plan and require an exact unique serial."""
+    try:
+        result = read_only_target_plan(payload, selected_identity)
+        _serial_for_identity(payload, selected_identity)
+        return result
+    except TargetSelectionError as exc:
+        raise HandoffError(str(exc)) from exc
+
+
+def build_autoinstall_config(*, serial: str, real_name: str, username: str,
+                             hostname: str, password_hash: str) -> dict[str, Any]:
+    """Build a fully specified config; interactive sections disable disk matching."""
+    if not serial or any(char in serial for char in "*?[]\\"):
+        raise HandoffError("A literal disk serial is required")
+    if not PASSWORD_HASH.fullmatch(password_hash):
+        raise HandoffError("Password hashing did not return a valid SHA-512 hash")
+    return {
+        "version": 1,
+        "source": {"id": "localzet-desktop"},
+        "locale": "ru_RU.UTF-8",
+        "identity": {
+            "realname": real_name,
+            "username": username,
+            "hostname": hostname,
+            "password": password_hash,
+        },
+        "storage": {
+            "layout": {
+                "name": "direct",
+                "match": {"serial": serial},
+            }
+        },
+    }
+
+
+def _validated_account(request: dict[str, Any]) -> tuple[str, str, str]:
+    real_name = request.get("real_name")
+    username = request.get("username")
+    password = request.get("password")
+    confirmation = request.get("password_confirmation")
+    if not isinstance(real_name, str) or not real_name.strip() or len(real_name) > 128:
+        raise HandoffError("Enter a name between 1 and 128 characters")
+    real_name = real_name.strip()
+    if any(ord(char) < 32 for char in real_name):
+        raise HandoffError("Name contains unsupported control characters")
+    if not isinstance(username, str) or not USERNAME.fullmatch(username):
+        raise HandoffError("Username must use lowercase letters, digits, _ or -")
+    if not isinstance(password, str) or not 8 <= len(password) <= 256:
+        raise HandoffError("Password must contain between 8 and 256 characters")
+    if password != confirmation:
+        raise HandoffError("Password confirmation does not match")
+    if any(char in password for char in "\r\n\x00"):
+        raise HandoffError("Password contains unsupported line characters")
+    return real_name, username, password
+
+
+def hash_password(password: str) -> str:
+    try:
+        result = subprocess.run(
+            ["openssl", "passwd", "-6", "-stdin"], input=password + "\n",
+            capture_output=True, text=True, check=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise HandoffError("Could not securely hash the account password") from exc
+    hashed = result.stdout.strip()
+    if not PASSWORD_HASH.fullmatch(hashed):
+        raise HandoffError("Password hashing returned an invalid value")
+    return hashed
+
+
+def read_bootstrap_runtime(meta_path: Path = BOOTSTRAP_META) -> tuple[str, str]:
+    try:
+        resolved = meta_path.resolve(strict=True)
+        content = resolved.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise HandoffError("Ubuntu Desktop installer metadata is unavailable") from exc
+    version_match = SNAP_VERSION.search(content)
+    name_match = SNAP_NAME.search(content)
+    revision = resolved.parent.parent.name
+    version = version_match.group(1) if version_match else ""
+    name = name_match.group(1) if name_match else ""
+    if name != "ubuntu-desktop-bootstrap":
+        raise HandoffError("The active installer is not Ubuntu Desktop Bootstrap")
+    return version, revision
+
+
+def require_supported_bootstrap(meta_path: Path = BOOTSTRAP_META) -> None:
+    version, revision = read_bootstrap_runtime(meta_path)
+    if (version, revision) != (EXPECTED_BOOTSTRAP_VERSION, EXPECTED_BOOTSTRAP_REVISION):
+        raise HandoffError("This Ubuntu Desktop installer revision is not validated")
+
+
+def require_interactive_confirmation(cmdline_path: Path = KERNEL_CMDLINE) -> None:
+    try:
+        tokens = cmdline_path.read_text(encoding="utf-8").split()
+    except OSError as exc:
+        raise HandoffError("Cannot verify the Live boot confirmation mode") from exc
+    if any(token == "autoinstall" or token.startswith("autoinstall=")
+           or token.startswith("subiquity.autoinstallpath=")
+           for token in tokens):
+        raise HandoffError("This Live session would bypass the final install confirmation")
+
+
+class UnixHTTPConnection:
+    """Small HTTP/1.1 adapter for the local Subiquity Unix socket."""
+
+    def __init__(self, path: Path, timeout: float = 10):
+        import http.client
+
+        class Connection(http.client.HTTPConnection):
+            def connect(self):
+                import socket
+                self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                self.sock.settimeout(self.timeout)
+                self.sock.connect(str(path))
+
+        self._connection = Connection("localhost", timeout=timeout)
+
+    def request(self, method: str, path: str) -> tuple[int, bytes]:
+        import http.client
+
+        try:
+            self._connection.request(method, path, body=b"", headers={"Content-Length": "0"})
+            response = self._connection.getresponse()
+            return response.status, response.read(64 * 1024)
+        except (OSError, http.client.HTTPException) as exc:
+            raise RestartOutcomeUncertain("Subiquity connection ended without a final status") from exc
+        finally:
+            self._connection.close()
+
+
+def request_subiquity_restart(socket_path: Path = SUBIQUITY_SOCKET) -> None:
+    connection = UnixHTTPConnection(socket_path)
+    status, _body = connection.request("POST", "/meta/restart")
+    if 200 <= status < 300:
+        return
+    if 400 <= status < 600:
+        raise DefinitiveRestartError(f"Subiquity rejected restart with HTTP {status}")
+    raise RestartOutcomeUncertain(f"Unexpected Subiquity restart response HTTP {status}")
+
+
+def _read_previous_config(path: Path) -> bytes | None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0:
+        raise HandoffError("Existing autoinstall config is not a trusted regular root-owned file")
+    previous = path.read_bytes()
+    if not previous.startswith(LOCALZET_MARKER.encode("utf-8")):
+        raise HandoffError("An existing user autoinstall config will not be overwritten")
+    return previous
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    fd, temp_name = tempfile.mkstemp(prefix=".localzet-autoinstall-", dir=path.parent)
+    temp_path = Path(temp_name)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb", closefd=True) as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_path, path)
+        directory_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except Exception:
+        try:
+            temp_path.unlink()
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def _restore_previous(path: Path, previous: bytes | None, expected_current: bytes) -> None:
+    try:
+        info = path.lstat()
+        current = path.read_bytes() if stat.S_ISREG(info.st_mode) else None
+    except FileNotFoundError:
+        current = None
+    if current != expected_current:
+        raise HandoffError("Staged installer config changed; preserving it for recovery")
+    if previous is None:
+        path.unlink()
+        return
+    _atomic_write(path, previous)
+
+
+def prepare_handoff(request: dict[str, Any], *, payload: dict[str, Any],
+                    config_path: Path = AUTOINSTALL_PATH,
+                    restart: Callable[[], None] = request_subiquity_restart,
+                    password_hasher: Callable[[str], str] = hash_password) -> dict[str, Any]:
+    """Revalidate a reviewed target and stage config; never touches a disk."""
+    if set(request) != REQUEST_KEYS:
+        raise HandoffError("Installer request has an unsupported shape")
+    previous = _read_previous_config(config_path)
+    selected_identity = request["selected_identity"]
+    proposed = {
+        "operation": "read_only_target_plan",
+        "selected_identity": selected_identity,
+        "hardware_fingerprint": request["hardware_fingerprint"],
+        "layout_fingerprint": request["layout_fingerprint"],
+    }
+    try:
+        target_plan = revalidate_target(payload, proposed)
+        serial = _serial_for_identity(payload, selected_identity)
+    except TargetSelectionError as exc:
+        raise HandoffError(str(exc)) from exc
+
+    real_name, username, password = _validated_account(request)
+    password_hash = password_hasher(password)
+    hostname = f"localzet-{username.replace('_', '-')}-pc"
+    config = build_autoinstall_config(
+        serial=serial, real_name=real_name, username=username,
+        hostname=hostname, password_hash=password_hash,
+    )
+    content = (LOCALZET_MARKER + json.dumps(
+        config, ensure_ascii=False, separators=(",", ":"),
+    ) + "\n").encode("utf-8")
+    try:
+        _atomic_write(config_path, content)
+    except Exception:
+        try:
+            _restore_previous(config_path, previous, content)
+        except (FileNotFoundError, HandoffError):
+            pass
+        raise
+    try:
+        restart()
+    except DefinitiveRestartError:
+        _restore_previous(config_path, previous, content)
+        raise
+    except RestartOutcomeUncertain:
+        raise
+    except Exception as exc:
+        raise RestartOutcomeUncertain(
+            "Subiquity restart outcome is unknown; staged config was retained"
+        ) from exc
+    return {
+        "status": "prepared",
+        "selected_identity": selected_identity,
+        "selected_serial": serial,
+        "target": target_plan["target"],
+        "final_confirmation_required": True,
+        "disk_writes_started": False,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser(description="Localzet Live installer handoff")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("inventory", help="Read disk inventory without changes")
+    plan_parser = commands.add_parser("plan", help="Review one serial-bound target")
+    plan_parser.add_argument("identity")
+    commands.add_parser("prepare", help="Stage target config and request Subiquity reload")
+    args = parser.parse_args(argv)
+    try:
+        payload = read_lsblk()
+        if args.command == "inventory":
+            result = build_inventory(payload)
+        elif args.command == "plan":
+            result = plan(payload, args.identity)
+        else:
+            if os.geteuid() != 0:
+                raise HandoffError("Preparing an installer handoff requires administrator authorization")
+            require_supported_bootstrap()
+            require_interactive_confirmation()
+            if not SUBIQUITY_SOCKET.exists():
+                raise HandoffError("The Ubuntu installer service is not running")
+            raw = sys.stdin.buffer.read(16 * 1024 + 1)
+            if len(raw) > 16 * 1024:
+                raise HandoffError("Installer request is too large")
+            try:
+                request = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise HandoffError("Installer request is not valid JSON") from exc
+            if not isinstance(request, dict):
+                raise HandoffError("Installer request must be a JSON object")
+            result = prepare_handoff(request, payload=payload)
+        print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+        return 0
+    except (OSError, ValueError, subprocess.SubprocessError, HandoffError) as exc:
+        print(f"Installer handoff stopped safely: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

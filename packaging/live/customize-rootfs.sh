@@ -183,6 +183,28 @@ mkdir -p "$root/etc/skel/.local/share/org.gnome.Ptyxis/palettes"
 install -m 0644 "$LOCALZET_REPO/assets/terminal-palettes/"*.palette \
     "$root/etc/skel/.local/share/org.gnome.Ptyxis/palettes/"
 
+# The Live-only installer stages a serial-bound review for Ubuntu Bootstrap.
+if [[ "$profile" == live ]]; then
+    install -D -m 0644 "$LOCALZET_REPO/apps/localzet-installer/localzet-installer.py" \
+        "$root/usr/lib/localzet/localzet-installer.py"
+    install -D -m 0644 "$LOCALZET_REPO/apps/localzet-installer/localzet_installer_contract.py" \
+        "$root/usr/lib/localzet/localzet_installer_contract.py"
+    install -D -m 0755 "$LOCALZET_REPO/packaging/live/localzet-installer-helper.py" \
+        "$root/usr/lib/localzet/localzet-installer-helper"
+    install -D -m 0644 "$LOCALZET_REPO/packaging/live/com.localzet.installer.desktop" \
+        "$root/usr/share/applications/com.localzet.installer.desktop"
+    install -D -m 0644 "$LOCALZET_REPO/packaging/live/com.localzet.installer.service" \
+        "$root/usr/share/dbus-1/services/com.localzet.installer.service"
+    install -D -m 0440 "$LOCALZET_REPO/packaging/live/localzet-installer.sudoers" \
+        "$root/etc/sudoers.d/localzet-installer"
+    chroot "$root" visudo -c -f /etc/sudoers.d/localzet-installer
+    install -d -m 0755 "$root/usr/bin"
+    printf '%s\n' '#!/bin/sh' \
+        'exec /usr/bin/python3 /usr/lib/localzet/localzet-installer.py "$@"' \
+        > "$root/usr/bin/localzet-installer"
+    chmod 0755 "$root/usr/bin/localzet-installer"
+fi
+
 if [[ "${LOCALZET_LIVE_VISUAL_TEST:-0}" == 1 ]]; then
     install -D -m 0644 /dev/null "$root/usr/lib/localzet/localzet-visual-test-mode"
     install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-test-player.desktop" \

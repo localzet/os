@@ -59,13 +59,17 @@ class SSDIdentityTests(unittest.TestCase):
         with self.assertRaises(TargetSelectionError):
             read_only_target_plan(self.payload, "serial:NEW-SSD")
 
-    def test_wwn_takes_precedence(self):
+    def test_serial_takes_precedence_when_both_stable_ids_exist(self):
         self.payload["blockdevices"][1]["wwn"] = "0x12345"
-        self.assertEqual(identity(self.payload["blockdevices"][1]), "wwn:0x12345")
-        with self.assertRaises(TargetSelectionError):
-            read_only_target_plan(self.payload, "serial:NEW-SSD")
-        result = read_only_target_plan(self.payload, "wwn:0x12345")
+        self.assertEqual(identity(self.payload["blockdevices"][1]), "serial:NEW-SSD")
+        result = read_only_target_plan(self.payload, "serial:NEW-SSD")
         self.assertEqual(result["target"]["serial"], "NEW-SSD")
+
+    def test_wwn_is_fallback_when_serial_is_absent(self):
+        device = self.payload["blockdevices"][1]
+        device["wwn"] = "0x12345"
+        device["serial"] = ""
+        self.assertEqual(identity(device), "wwn:0x12345")
 
     def test_reordering_does_not_change_identity(self):
         first = read_only_target_plan(self.payload, "serial:NEW-SSD")

@@ -166,3 +166,27 @@ supported runtime handoff from the live session to an autoinstall configuration
 bound to a unique persistent disk identity. The existing CI-only generator and
 successful disposable install prove `match.serial` in that test path, not a
 supported end-user runtime handoff. No signed Snap is patched or bypassed.
+
+## Live GTK handoff candidate (runtime pending)
+
+The Live profile now includes a Localzet GTK chooser plus a root helper. The
+chooser selects a unique serial-bound disk, checks its current hardware/layout
+fingerprints again, requires an explicit data-loss acknowledgement, and stages
+the pinned Bootstrap 26.04.1/revision 665 live autoinstall review without
+adding the `autoinstall` kernel argument or executing a disk writer. The exact
+internal `/autoinstall.yaml` + `/meta/restart` route is not a public API and is
+version-pinned; other revisions fail closed. Only the exact helper `prepare`
+command receives passwordless privilege in the Live profile.
+
+The isolated CI agent now launches the GTK application through the matching
+session D-Bus activation ID (so its `NoNewPrivileges` test service does not
+spawn the privileged UI process directly), uses AT-SPI for the fixed test
+target and account fields, and stops at the active Bootstrap final review. The
+host requires `NEEDS_CONFIRMATION`, exact target serial-to-storage mapping, an
+active confirmation screenshot captured by QMP, and identical whole-file
+hashes for every scratch disk. It never clicks the final Install action. This
+candidate has passed 517 repository tests, four installer UI contract tests,
+8 manifest validations, Python compilation, `visudo` syntax validation, and
+shell syntax checks locally. The fresh BIOS/UEFI runtime run at this commit is
+still pending; do not mark the interactive installer accepted or enable
+physical installation before inspecting those results and the actual frames.

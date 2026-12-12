@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Install Localzet OS
+Name[ru]=Установить Localzet OS
+Comment=Choose a target disk and review before installation
+Comment[ru]=Выберите диск назначения и проверьте установку перед началом
+Exec=localzet-installer
+DBusActivatable=true
+Icon=system-software-install
+Terminal=false
+Categories=System;Settings;
+StartupNotify=true

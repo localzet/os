@@ -1,0 +1,1 @@
+localzet ALL=(root) NOPASSWD: /usr/lib/localzet/localzet-installer-helper prepare

@@ -18,7 +18,7 @@ def identity(device: dict[str, Any]) -> str | None:
         return None
     wwn = str(device.get("wwn") or "").strip()
     serial = str(device.get("serial") or "").strip()
-    return f"wwn:{wwn}" if wwn else (f"serial:{serial}" if serial else None)
+    return f"serial:{serial}" if serial else (f"wwn:{wwn}" if wwn else None)
 
 
 def _layout(device: dict[str, Any]) -> dict[str, Any]:

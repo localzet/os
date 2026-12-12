@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=com.localzet.installer
+Exec=/usr/bin/localzet-installer

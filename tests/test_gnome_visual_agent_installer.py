@@ -1,10 +1,11 @@
 """Regression tests for the CI-only accessible installer controls."""
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, Mock, patch
 
 
 AGENT_PATH = Path(__file__).resolve().parents[1] / "scripts/gnome-visual-test-agent.py"
@@ -453,6 +454,119 @@ class InstallerAccessibilityTests(unittest.TestCase):
             with self.subTest(page=page, option=option), self.assertRaises(agent.RequestError):
                 agent.validate_request({"id": 7, "op": "installer_select",
                                         "args": {"page": page, "option": option}})
+
+    def test_localzet_installer_test_channel_exposes_only_fixed_no_argument_operations(self):
+        for operation in ("installer_prepare_test", "installer_review_state"):
+            request = {"id": 40, "op": operation, "args": {}}
+            with self.subTest(operation=operation):
+                self.assertEqual(agent.validate_request(request), (40, operation, {}))
+                for args in ({"command": "sh"}, {"target_serial": "other-disk"},
+                             {"password": "arbitrary"}):
+                    with self.subTest(args=args), self.assertRaises(agent.RequestError):
+                        agent.validate_request(request | {"args": args})
+
+        for operation in ("run", "shell", "installer_confirm", "installer_install"):
+            with self.subTest(operation=operation), self.assertRaises(agent.RequestError):
+                agent.validate_request({"id": 41, "op": operation, "args": {}})
+
+    def test_installer_review_state_confirms_active_confirmation_without_clicking_install(self):
+        marker = Node("Review your choices", "label", states={"showing"})
+        install = Node("Install Ubuntu", "push button", states={"showing", "enabled"}, actions=1)
+        window = Node("Ubuntu Desktop Bootstrap", "frame", states={"showing", "active"},
+                      children=[marker, install])
+        self.nodes = [window, marker, install]
+        with patch.object(agent, "_session_is_graphical_user"), \
+                patch.object(agent, "_subiquity_confirmation_state", return_value="NEEDS_CONFIRMATION"):
+            result = agent._installer_review_state(timeout=1)
+        self.assertEqual(result["page"], "confirmation")
+        self.assertEqual(result["installer_state"], "NEEDS_CONFIRMATION")
+        self.assertIs(result["active"], True)
+        self.assertIs(result["final_confirmation_started"], False)
+        self.assertEqual(result["confirmation_button"], "Install Ubuntu")
+        self.assertEqual(install.action.calls, 0)
+
+    def test_installer_review_state_rejects_non_confirmation_and_non_pending_installer(self):
+        marker = Node("Choose your language", "label", states={"showing"})
+        install = Node("Install Ubuntu", "push button", states={"showing", "enabled"}, actions=1)
+        window = Node("Ubuntu Desktop Bootstrap", "frame", states={"showing", "active"},
+                      children=[marker, install])
+        self.nodes = [window, marker, install]
+        cases = (("wrong page", None), ("confirmation page but installer writing", "INSTALLING"))
+        for label, state in cases:
+            if label == "confirmation page but installer writing":
+                marker.name = "Review your choices"
+            else:
+                marker.name = "Choose your language"
+            with self.subTest(case=label), \
+                    patch.object(agent, "_session_is_graphical_user"), \
+                    patch.object(agent, "_subiquity_confirmation_state", return_value=state), \
+                    patch.object(agent.time, "monotonic", side_effect=(0, 0, 2)), \
+                    patch.object(agent.time, "sleep"), \
+                    self.assertRaises(TimeoutError):
+                agent._installer_review_state(timeout=1)
+            self.assertEqual(install.action.calls, 0)
+
+    def test_prepare_test_uses_only_the_fixed_disposable_disk_and_account(self):
+        inventory = {"disks": [{"serial": "LZ_UI_TARGET",
+                                "identity": "serial:LZ_UI_TARGET",
+                                "status": "manual_review_only"}]}
+        chooser = object()
+        nodes = object()
+        review_state = {"window": "Ubuntu Desktop Bootstrap", "page": "confirmation",
+                        "active": True, "final_confirmation_started": False}
+        with patch.object(agent, "_session_is_graphical_user"), \
+                patch.object(agent.subprocess, "run", return_value=Mock(stdout=json.dumps(inventory))) as run, \
+                patch.object(agent, "_open_installer_chooser", return_value=chooser) as open_chooser, \
+                patch.object(agent, "_chooser_descendants", return_value=nodes), \
+                patch.object(agent, "_select_test_target", return_value={"serial": "LZ_UI_TARGET", "selected": True}) as select, \
+                patch.object(agent, "_set_test_entry") as set_entry, \
+                patch.object(agent, "_activate_test_checkbox") as acknowledge, \
+                patch.object(agent, "_activate_test_review", return_value="Open final review") as open_review, \
+                patch.object(agent, "_accessible_nodes", return_value=[]), \
+                patch.object(agent, "_installer_review_state", return_value=review_state) as inspect_review:
+            result = agent._installer_prepare_test()
+
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0],
+                         ["/usr/lib/localzet/localzet-installer-helper", "inventory"])
+        self.assertTrue(0 < run.call_args.kwargs["timeout"] <= 15)
+        deadline = select.call_args.kwargs["deadline"]
+        open_chooser.assert_called_once_with(deadline=deadline)
+        select.assert_called_once_with(nodes, deadline=deadline)
+        self.assertEqual(set_entry.call_count, 4)
+        self.assertEqual(
+            {(call.args[1], call.args[2], call.kwargs["password"])
+             for call in set_entry.call_args_list},
+            {("Full name", "Localzet Disposable Test", False),
+             ("Username", "localzet-test", False),
+             ("Password", "Localzet-Test-12345!", True),
+             ("Confirm password", "Localzet-Test-12345!", True)},
+        )
+        acknowledge.assert_called_once_with(nodes, deadline=deadline)
+        open_review.assert_called_once_with(nodes, deadline=deadline)
+        inspect_review.assert_called_once_with(timeout=120, deadline=deadline)
+        self.assertEqual(result["target_serial"], "LZ_UI_TARGET")
+        self.assertIs(result["target_selected"], True)
+        self.assertIs(result["ready"], True)
+        self.assertNotIn("Localzet-Test-12345!", json.dumps(result))
+
+    def test_prepare_test_refuses_ambiguous_or_unbound_disposable_serial_before_opening_ui(self):
+        valid = {"serial": "LZ_UI_TARGET", "identity": "serial:LZ_UI_TARGET",
+                 "status": "manual_review_only"}
+        invalid_inventories = (
+            {"disks": []},
+            {"disks": [valid, valid.copy()]},
+            {"disks": [{**valid, "identity": "serial:LZ_UI_KEEP"}]},
+            {"disks": [{**valid, "status": "blocked"}]},
+        )
+        for inventory in invalid_inventories:
+            with self.subTest(inventory=inventory), \
+                    patch.object(agent, "_session_is_graphical_user"), \
+                    patch.object(agent.subprocess, "run", return_value=Mock(stdout=json.dumps(inventory))), \
+                    patch.object(agent, "_open_installer_chooser") as open_chooser, \
+                    self.assertRaises(RuntimeError):
+                agent._installer_prepare_test()
+                open_chooser.assert_not_called()
 
     def test_control_agent_is_only_installed_for_visual_test_live(self):
         root = AGENT_PATH.parents[1]
