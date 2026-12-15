@@ -87,6 +87,78 @@ class AutoinstallHandoffEvidenceTests(unittest.TestCase):
             path.unlink(missing_ok=True)
             evidence.AUTOINSTALL_PATH = original
 
+    def test_pre_handoff_check_preserves_each_gate_without_reporting_payloads(self):
+        for fault, expected in (
+            (None, []),
+            ("initial-state", ["initial-status"]),
+            ("initial-interactive", ["initial-status"]),
+            ("storage-probe", ["storage-probe"]),
+            ("guided-probe", ["guided-probe"]),
+            ("guided-configured", ["guided-already-configured"]),
+            ("original-actions", ["graph-changed"]),
+            ("applied-actions", ["graph-changed"]),
+            ("other-graph-field", ["graph-changed"]),
+            ("closing-state", ["closing-status"]),
+            ("closing-interactive", ["closing-status"]),
+        ):
+            with self.subTest(fault=fault):
+                _devices, first, _after, projection = example()
+                graph = json.loads(json.dumps(first))
+                initial = {"state": "WAITING", "interactive": True,
+                           "error": "private backend diagnostic"}
+                closing = initial.copy()
+                guided = {"status": "DONE", "configured": None,
+                          "targets": [{"label": "private disk label"}]}
+                if fault == "initial-state":
+                    initial["state"] = ["private unknown state"]
+                elif fault == "initial-interactive":
+                    initial["interactive"] = "private invalid interactive data"
+                elif fault == "storage-probe":
+                    projection["status"] = "PROBING"
+                elif fault == "guided-probe":
+                    guided["status"] = "FAILED"
+                elif fault == "guided-configured":
+                    guided["configured"] = {"password": "private staged password"}
+                elif fault == "original-actions":
+                    graph["orig_config"][0]["name"] = "private origin data"
+                elif fault == "applied-actions":
+                    graph["config"][0]["name"] = "private applied data"
+                elif fault == "other-graph-field":
+                    graph["unrecognized"] = "private other data"
+                elif fault == "closing-state":
+                    closing["state"] = "RUNNING"
+                elif fault == "closing-interactive":
+                    closing["interactive"] = False
+                replies = {
+                    evidence.STATUS_PATH: [initial, closing],
+                    evidence.ACTIONS_PATH: [first, graph],
+                    evidence.STORAGE_PATH: [projection],
+                    evidence.GUIDED_DISCOVERY: [guided],
+                }
+                read_json = mock.Mock(side_effect=lambda path: replies[path].pop(0))
+                snapshot, report = evidence.inspect_pre_handoff(read_json)
+                self.assertEqual(report["blockers"], expected)
+                self.assertEqual(snapshot is None, fault is not None)
+                self.assertNotIn("private", json.dumps(report))
+                self.assertNotIn(BINDING.canonical, json.dumps(report))
+                self.assertEqual(report["type"], "pre-handoff-check")
+                if fault == "original-actions":
+                    self.assertIs(report["original_actions_unchanged"], False)
+                    self.assertIs(report["applied_actions_unchanged"], True)
+                elif fault == "applied-actions":
+                    self.assertIs(report["original_actions_unchanged"], True)
+                    self.assertIs(report["applied_actions_unchanged"], False)
+                elif fault == "other-graph-field":
+                    self.assertIs(report["original_actions_unchanged"], True)
+                    self.assertIs(report["applied_actions_unchanged"], True)
+                elif fault is None:
+                    self.assertEqual(snapshot, (first, projection, guided))
+                    self.assertEqual([call.args[0] for call in read_json.call_args_list], [
+                        evidence.STATUS_PATH, evidence.ACTIONS_PATH, evidence.STORAGE_PATH,
+                        evidence.GUIDED_DISCOVERY, evidence.ACTIONS_PATH, evidence.STATUS_PATH,
+                    ])
+
+
     def test_observer_uses_guided_only_for_baseline_and_attests_applied_storage_afterward(self):
         devices, pre, post, projection = example()
         for i, serial in enumerate(("LZ_UI_READONLY", "LZ_UI_LUKS"), start=2):
@@ -123,6 +195,10 @@ class AutoinstallHandoffEvidenceTests(unittest.TestCase):
         records = [json.loads(line) for line in channel.getvalue().splitlines()]
         self.assertEqual([x.get("phase") for x in records if x["type"] == "storage"],
                          ["pre-handoff", "post-handoff"])
+        check = next(x for x in records if x["type"] == "pre-handoff-check")
+        self.assertEqual(check["blockers"], [])
+        self.assertEqual(check["initial_state"], "WAITING")
+        self.assertEqual(check["closing_state"], "WAITING")
         self.assertEqual(get.call_args_list.count(mock.call(evidence.GUIDED_DISCOVERY)), 1)
         self.assertEqual(records[-1]["target"]["attestation"], "subiquity-applied-actions-v1")
         self.assertNotIn("guided", records[-1])

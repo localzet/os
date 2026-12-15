@@ -192,6 +192,59 @@ def public_handoff_state(status, *, applied_plan_attested=False):
     }
 
 
+
+PROBE_STATES = {"PROBING", "FAILED", "DONE"}
+
+
+def public_state(value, accepted):
+    return value if isinstance(value, str) and value in accepted else "UNRECOGNIZED"
+
+
+def inspect_pre_handoff(read_json):
+    """Observe the existing preconditions without ever exporting raw API data."""
+    initial = read_json(STATUS_PATH)
+    graph = read_json(ACTIONS_PATH)
+    storage = read_json(STORAGE_PATH)
+    guided = read_json(GUIDED_DISCOVERY)
+    diagnostic = {
+        "type": "pre-handoff-check",
+        "initial_state": public_state(initial.get("state"), PUBLIC_BACKEND_STATES),
+        "initial_interactive": initial.get("interactive")
+            if type(initial.get("interactive")) is bool else None,
+        "graph_status": public_state(graph.get("status"), PROBE_STATES),
+        "storage_status": public_state(storage.get("status"), PROBE_STATES),
+        "guided_status": public_state(guided.get("status"), PROBE_STATES),
+        "guided_unconfigured": guided.get("configured") is None,
+        "blockers": [],
+    }
+    checks = [
+        (stable_waiting(initial, post=False), "initial-status"),
+        (storage.get("status") == "DONE", "storage-probe"),
+        (guided.get("status") == "DONE", "guided-probe"),
+        (guided.get("configured") is None, "guided-already-configured"),
+    ]
+    diagnostic["blockers"] = [reason for ok, reason in checks if not ok]
+    if diagnostic["blockers"]:
+        return None, diagnostic
+
+    repeated = read_json(ACTIONS_PATH)
+    final = read_json(STATUS_PATH)
+    diagnostic.update({
+        "repeated_graph_status": public_state(repeated.get("status"), PROBE_STATES),
+        "original_actions_unchanged": graph.get("orig_config") == repeated.get("orig_config"),
+        "applied_actions_unchanged": graph.get("config") == repeated.get("config"),
+        "closing_state": public_state(final.get("state"), PUBLIC_BACKEND_STATES),
+        "closing_interactive": final.get("interactive")
+            if type(final.get("interactive")) is bool else None,
+    })
+    if graph != repeated:
+        diagnostic["blockers"].append("graph-changed")
+    if not stable_waiting(final, post=False):
+        diagnostic["blockers"].append("closing-status")
+    verified = None if diagnostic["blockers"] else (graph, storage, guided)
+    return verified, diagnostic
+
+
 def emit(channel, data):
     channel.write(json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n")
     channel.flush()
@@ -205,6 +258,7 @@ def main():
         last_error = "not ready"
         snap_reported = False
         baseline = None
+        last_pre_handoff_check = None
         last_handoff_state = None
         while time.monotonic() < deadline:
             try:
@@ -226,16 +280,13 @@ def main():
                 if baseline is None:
                     if AUTOINSTALL_PATH.is_file():
                         raise RuntimeError("No untouched pre-handoff storage baseline")
-                    status = get_json(STATUS_PATH)
-                    graph = get_json(ACTIONS_PATH)
-                    storage = get_json(STORAGE_PATH)
-                    guided = get_json(GUIDED_DISCOVERY)
-                    if (not stable_waiting(status, post=False)
-                            or storage.get("status") != "DONE" or guided.get("status") != "DONE"
-                            or guided.get("configured") is not None
-                            or graph != get_json(ACTIONS_PATH)
-                            or not stable_waiting(get_json(STATUS_PATH), post=False)):
-                        raise RuntimeError("storage probe not complete")
+                    snapshot, check = inspect_pre_handoff(get_json)
+                    if check != last_pre_handoff_check:
+                        emit(channel, check)
+                        last_pre_handoff_check = check
+                    if snapshot is None:
+                        raise RuntimeError("storage pre-handoff check: " + ",".join(check["blockers"]))
+                    graph, storage, guided = snapshot
                     binding = bind_serial(disk_serials(devices), TARGET_SERIAL)
                     baseline = baseline_plan(graph, devices, binding, running_firmware())
                     emit(channel, {"type": "storage", "phase": "pre-handoff",
