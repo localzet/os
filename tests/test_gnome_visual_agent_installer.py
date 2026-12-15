@@ -1,4 +1,5 @@
 """Regression tests for the CI-only accessible installer controls."""
+import ast
 import importlib.util
 import json
 from pathlib import Path
@@ -604,7 +605,7 @@ class InstallerAccessibilityTests(unittest.TestCase):
         select_child = Mock(side_effect=select)
         parent.querySelection = Mock(return_value=Mock(selectChild=select_child))
         warning = Node(agent.INSTALLER_TEST_WARNING, "check box", states={"showing", "sensitive"})
-        review = Node("Open final review", "push button", states={"showing"}, actions=1)
+        review = Node(agent.INSTALLER_TEST_REVIEW, "push button", states={"showing"}, actions=1)
         window = Node("Localzet Installer", "frame", states={"showing", "active"},
                       children=[parent, warning, review])
         self.nodes = [window, parent, target, control, warning, review]
@@ -649,14 +650,14 @@ class InstallerAccessibilityTests(unittest.TestCase):
         self.assertEqual(warning.action.calls, 0)
 
     def test_gtk4_entry_requires_sensitive_and_review_click_is_not_generic(self):
-        field = Node("Username", "text", states={"showing", "enabled"})
+        field = Node("Имя пользователя", "text", states={"showing", "enabled"})
         field.queryEditableText = Mock(return_value=Mock(setTextContents=Mock(return_value=True)))
         field.queryText = Mock(return_value=Mock(characterCount=4, getText=Mock(return_value="test")))
         with self.assertRaisesRegex(RuntimeError, "not sensitive"):
-            agent._set_test_entry([field], "Username", "test")
+            agent._set_test_entry([field], "Имя пользователя", "test")
         field.queryEditableText.assert_not_called()
         field.states = {"showing", "sensitive"}
-        agent._set_test_entry([field], "Username", "test")
+        agent._set_test_entry([field], "Имя пользователя", "test")
         field.queryEditableText.return_value.setTextContents.assert_called_once_with("test")
         target, _keep, warning, review, _select_child = self.chooser_fixture()
         target.states.add("selected")
@@ -670,7 +671,7 @@ class InstallerAccessibilityTests(unittest.TestCase):
         self.assertEqual(review.action.calls, 0)
         review.action.getName.return_value = "click"
         self.assertEqual(agent._activate_test_review(deadline=time.monotonic() + 2),
-                         "Open final review")
+                         agent.INSTALLER_TEST_REVIEW)
         self.assertEqual(review.action.calls, 1)
 
     def test_qmp_keyboard_is_bounded_and_only_focused_warning_can_receive_space(self):
@@ -711,6 +712,21 @@ class InstallerAccessibilityTests(unittest.TestCase):
         self.assertEqual([call.args[1] for call in press.call_args_list],
                          ["tab"] * host.INSTALLER_TAB_LIMIT)
 
+    def test_ci_controls_match_the_actual_localized_gtk_labels(self):
+        root = AGENT_PATH.parents[1]
+        app = (root / "apps/localzet-installer/localzet-installer.py").read_text(encoding="utf-8")
+        calls = [node for node in ast.walk(ast.parse(app)) if isinstance(node, ast.Call)]
+        labels = {node.args[0].value for node in calls
+                  if isinstance(node.func, ast.Name)
+                  and node.func.id == "_field" and node.args
+                  and isinstance(node.args[0], ast.Constant)}
+        self.assertEqual(set(agent.INSTALLER_TEST_ACCOUNT), labels)
+        buttons = {kw.value.value for node in calls
+                   if isinstance(node.func, ast.Attribute) and node.func.attr == "Button"
+                   for kw in node.keywords if kw.arg == "label"
+                   and isinstance(kw.value, ast.Constant)}
+        self.assertIn(agent.INSTALLER_TEST_REVIEW, buttons)
+
     def test_prepare_test_uses_only_the_fixed_disposable_disk_and_account(self):
         inventory = {"disks": [{"serial": "LZ_UI_TARGET",
                                 "identity": "serial:LZ_UI_TARGET",
@@ -723,7 +739,7 @@ class InstallerAccessibilityTests(unittest.TestCase):
                 patch.object(agent.subprocess, "run", return_value=Mock(stdout=json.dumps(inventory))) as run, \
                 patch.object(agent, "_test_acknowledgement_state", return_value=({}, nodes)) as acknowledged, \
                 patch.object(agent, "_set_test_entry") as set_entry, \
-                patch.object(agent, "_activate_test_review", return_value="Open final review") as open_review, \
+                patch.object(agent, "_activate_test_review", return_value=agent.INSTALLER_TEST_REVIEW) as open_review, \
                 patch.object(agent, "_accessible_nodes", return_value=[]), \
                 patch.object(agent, "_installer_review_state", return_value=review_state) as inspect_review:
             result = agent._installer_prepare_test()
@@ -738,10 +754,10 @@ class InstallerAccessibilityTests(unittest.TestCase):
         self.assertEqual(
             {(call.args[1], call.args[2], call.kwargs["password"])
              for call in set_entry.call_args_list},
-            {("Full name", "Localzet Disposable Test", False),
-             ("Username", "localzet-test", False),
-             ("Password", "Localzet-Test-12345!", True),
-             ("Confirm password", "Localzet-Test-12345!", True)},
+            {("Ваше имя", "Localzet Disposable Test", False),
+             ("Имя пользователя", "localzet-test", False),
+             ("Пароль", "Localzet-Test-12345!", True),
+             ("Повторите пароль", "Localzet-Test-12345!", True)},
         )
         open_review.assert_called_once_with(deadline=deadline)
         inspect_review.assert_called_once_with(timeout=120, deadline=deadline)

@@ -155,15 +155,17 @@ INSTALLER_TEST_TARGET = "LZ_UI_TARGET"
 INSTALLER_TEST_IDENTITY = f"serial:{INSTALLER_TEST_TARGET}"
 INSTALLER_TEST_TARGET_LABEL = f"Target disk: {INSTALLER_TEST_TARGET}"
 INSTALLER_TEST_ROW_ROLES = {"list item", "list box", "table row"}
+INSTALLER_TEST_REVIEW = "Подготовить и открыть финальную проверку Ubuntu"
 INSTALLER_TEST_WARNING = (
     "Я понимаю, что все разделы и данные на диске "
     f"{INSTALLER_TEST_IDENTITY} будут удалены"
 )
+# GtkLabel mnemonic relations take precedence over a GtkEntry LABEL.
 INSTALLER_TEST_ACCOUNT = {
-    "Full name": "Localzet Disposable Test",
-    "Username": "localzet-test",
-    "Password": "Localzet-Test-12345!",
-    "Confirm password": "Localzet-Test-12345!",
+    "Ваше имя": "Localzet Disposable Test",
+    "Имя пользователя": "localzet-test",
+    "Пароль": "Localzet-Test-12345!",
+    "Повторите пароль": "Localzet-Test-12345!",
 }
 SUBIQUITY_SOCKET = Path("/run/subiquity/socket")
 INSTALLER_TEST_FLOW_TIMEOUT = 360.0
@@ -903,7 +905,7 @@ def _test_acknowledgement_state(*, checked: bool, deadline: float, wait: bool = 
         control = _unique_named_control(nodes, INSTALLER_TEST_WARNING, roles)
     row = _unique_named_control(nodes, INSTALLER_TEST_TARGET_LABEL, INSTALLER_TEST_ROW_ROLES)
     _require_test_target(row, selected=True)
-    button = _unique_named_control(nodes, "Open final review", {"button", "push button"})
+    button = _unique_named_control(nodes, INSTALLER_TEST_REVIEW, {"button", "push button"})
     if button.getState().contains(pyatspi.STATE_SENSITIVE):
         raise RuntimeError("final review must still be disabled before test account entry")
     state = control.getState()
@@ -924,7 +926,7 @@ def _activate_test_review(*, deadline: float) -> str:
     import pyatspi
 
     button, window, nodes = _wait_chooser_control(
-        "Open final review", {"button", "push button"},
+        INSTALLER_TEST_REVIEW, {"button", "push button"},
         timeout=45.0, deadline=deadline,
     )
     control_deadline = min(time.monotonic() + 45.0, deadline)
@@ -932,7 +934,7 @@ def _activate_test_review(*, deadline: float) -> str:
            and time.monotonic() < control_deadline):
         time.sleep(0.25)
         button, window, nodes = _wait_chooser_control(
-            "Open final review", {"button", "push button"},
+            INSTALLER_TEST_REVIEW, {"button", "push button"},
             timeout=1.0, deadline=deadline,
         )
     row = _unique_named_control(nodes, INSTALLER_TEST_TARGET_LABEL, INSTALLER_TEST_ROW_ROLES)
@@ -1084,7 +1086,7 @@ def _installer_prepare_test() -> dict:
     target_disk = _fixed_test_disk(deadline=deadline)
     _state, nodes = _test_acknowledgement_state(checked=True, deadline=deadline)
     for label, value in INSTALLER_TEST_ACCOUNT.items():
-        _set_test_entry(nodes, label, value, password=label in {"Password", "Confirm password"})
+        _set_test_entry(nodes, label, value, password=label in {"Пароль", "Повторите пароль"})
     review_button = _activate_test_review(deadline=deadline)
 
     # The GTK app closes after Subiquity accepts the staged review request.

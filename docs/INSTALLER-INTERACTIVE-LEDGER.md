@@ -231,3 +231,30 @@ unchecked warning for `LZ_UI_TARGET`. Final review still requires that exact
 checked warning and the fixed disposable account; the final Ubuntu Install
 button is never activated. The new runtime result is pending. This change
 does not extend the installer disk policy or verify the physical write boundary.
+
+## #569: explicit serial selection and warning observed
+
+[Run #569](https://github.com/localzet/os/actions/runs/49564747886)
+([interactive evidence](https://github.com/localzet/os/actions/runs/49564747886/artifacts/16894182983))
+captured the chooser with no target selected and a later frame showing only
+`LZ_UI_TARGET` highlighted, its exact persistent serial, and the unchecked
+Russian wipe warning. Both BIOS and UEFI stopped before keyboard input with
+`expected one visible 'Open final review' control; found 0`. All four whole
+disk SHA-256 values match before/after in both guests. No final confirmation
+or post-handoff backend storage snapshot was observed.
+
+GTK 4 computes the accessible name of the review button from its own label
+and those of the account inputs from their mnemonic labels, ahead of the
+test's English overrides. The isolated test now matches the exact localized
+button and input names, still requiring a unique button, the checked warning
+for the exact selected disposable disk and an active Localzet window. The
+new runtime result is pending. These screenshots do not prove the planned
+partition or bootloader writes, cancellation, or physical readiness.
+
+The experimental Live handoff now refuses disks with a detected partition
+table, filesystem/partition identifier, existing partitions or incomplete
+signature facts. It rechecks the uniquely serial-bound blank layout both
+before hashing the password and immediately before staging the root-only
+configuration. This limits the development flow to unused disks; it is not
+a protection against changes after staging or a physical write-boundary
+validation. Mounted, read-only and encrypted devices remain blocked.
