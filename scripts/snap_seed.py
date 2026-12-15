@@ -12,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import yaml
@@ -186,6 +187,70 @@ def _preview_root(root: str | Path) -> Path:
     return root_path
 
 
+def _preview_entry(fd: int, name: str) -> os.stat_result | None:
+    try:
+        return os.stat(name, dir_fd=fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+
+
+def _preview_mount_id(fd: int) -> int:
+    # Unlike st_dev, Linux mount IDs also identify same-filesystem bind mounts.
+    with open(f"/proc/self/fdinfo/{fd}", encoding="ascii") as info:
+        for line in info:
+            key, _, value = line.partition(":")
+            if key == "mnt_id" and value.strip().isdigit():
+                return int(value)
+    raise SeedError("Cannot verify Live preview directory mount identity")
+
+
+@contextmanager
+def _preview_directory(root: Path, relative: str):
+    """Open fixed copied-root components without traversing links or mounts."""
+    path = Path(relative)
+    if path.is_absolute() or ".." in path.parts:
+        raise SeedError("Installer paths must stay inside the Live preview root")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(root, flags)
+    try:
+        for part in path.parts:
+            entry = _preview_entry(fd, part)
+            if entry is None:
+                yield None
+                return
+            if not stat.S_ISDIR(entry.st_mode):
+                kind = "symlink" if stat.S_ISLNK(entry.st_mode) else "not a directory"
+                raise SeedError(f"Unsafe Live preview directory {relative}: {kind}")
+            child = os.open(part, flags, dir_fd=fd)
+            try:
+                if not os.path.samestat(os.fstat(child), entry):
+                    raise SeedError(f"Live preview directory changed: {relative}")
+                if _preview_mount_id(child) != _preview_mount_id(fd):
+                    raise SeedError(f"Mounted Live preview directory: {relative}")
+            except BaseException:
+                os.close(child)
+                raise
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _assert_same_preview_entry(fd: int, name: str, expected: os.stat_result) -> None:
+    current = _preview_entry(fd, name)
+    if current is None or not os.path.samestat(current, expected) or current.st_mode != expected.st_mode:
+        raise SeedError(f"Installer artifact changed during Live preview build: {name}")
+
+
+def _installer_wrapper_namespace(name: str, entry: str) -> bool:
+    return entry == name or entry.startswith(name + ".")
+
+
+def _known_installer_wrapper(name: str, entry: str) -> bool:
+    return entry == name or re.fullmatch(re.escape(name) + r"\.[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*", entry) is not None
+
+
 def verify_preview_has_no_installer(root: str | Path) -> None:
     """Fail if a prepared preview can launch any of the built-in installers."""
     root_path = _preview_root(root)
@@ -203,17 +268,25 @@ def verify_preview_has_no_installer(root: str | Path) -> None:
             if any(directory.glob(f"{name}_*.snap")):
                 raise SeedError(f"Installer snap payload forbidden in Live preview: {relative}/{name}")
         for relative in (
-            f"snap/{name}",
-            f"snap/bin/{name}",
             f"usr/bin/{name}",
             f"usr/sbin/{name}",
             f"etc/xdg/autostart/{name}.desktop",
             f"usr/share/applications/{name}.desktop",
-            f"var/lib/snapd/desktop/applications/{name}_{name}.desktop",
         ):
             path = root_path / relative
             if path.exists() or path.is_symlink():
                 raise SeedError(f"Installer launcher forbidden in Live preview: {relative}")
+        with _preview_directory(root_path, "snap") as snap_dir:
+            if snap_dir is not None and _preview_entry(snap_dir, name) is not None:
+                raise SeedError(f"Installer launcher forbidden in Live preview: snap/{name}")
+        with _preview_directory(root_path, "snap/bin") as bin_dir:
+            if bin_dir is not None and any(_installer_wrapper_namespace(name, entry)
+                                           for entry in os.listdir(bin_dir)):
+                raise SeedError(f"Installer launcher forbidden in Live preview: snap/bin/{name}")
+        desktop_name = f"{name}_{name}.desktop"
+        with _preview_directory(root_path, "var/lib/snapd/desktop/applications") as apps_dir:
+            if apps_dir is not None and _preview_entry(apps_dir, desktop_name) is not None:
+                raise SeedError(f"Installer desktop launcher forbidden in Live preview: {desktop_name}")
 
 
 def _payload_digest(path: str | Path, *, dir_fd: int | None = None) -> bytes:
@@ -272,6 +345,89 @@ def _remove_installed_seed_blobs(root_path: Path, payloads: list[Path]) -> None:
         os.close(directory_fd)
 
 
+def _remove_installer_mount_skeleton(root: Path, name: str, revision: str) -> None:
+    relative = f"snap/{name}"
+    with _preview_directory(root, "snap") as snap_dir:
+        if snap_dir is None:
+            return
+        with _preview_directory(root, relative) as mount_dir:
+            if mount_dir is None:
+                return
+            entries = set(os.listdir(mount_dir))
+            if entries - {revision, "current"}:
+                raise SeedError(f"Unexpected entries in installer mount skeleton: {relative}")
+            current = _preview_entry(mount_dir, "current")
+            if current is not None and (not stat.S_ISLNK(current.st_mode)
+                                        or os.readlink("current", dir_fd=mount_dir) != revision):
+                raise SeedError(f"Unexpected current link in installer mount skeleton: {relative}")
+            with _preview_directory(root, f"{relative}/{revision}") as revision_dir:
+                if revision_dir is not None and os.listdir(revision_dir):
+                    raise SeedError(f"Nonempty installer mount skeleton: {relative}/{revision}")
+                # rmdir also fails closed if a path has become mounted or nonempty.
+                if revision_dir is not None:
+                    _assert_same_preview_entry(mount_dir, revision, os.fstat(revision_dir))
+                    os.rmdir(revision, dir_fd=mount_dir)
+            if current is not None:
+                _assert_same_preview_entry(mount_dir, "current", current)
+                os.unlink("current", dir_fd=mount_dir)
+            _assert_same_preview_entry(snap_dir, name, os.fstat(mount_dir))
+            os.rmdir(name, dir_fd=snap_dir)
+            layout = ("empty revision directory" if revision_dir is not None else "no revision directory")
+            if current is not None:
+                layout += ", current revision symlink"
+            print(f"PASS: removed installer mount skeleton {relative}/{revision} ({layout})", flush=True)
+
+
+def _remove_installer_launchers(root: Path, name: str) -> None:
+    with _preview_directory(root, "snap/bin") as bin_dir:
+        if bin_dir is not None:
+            for entry in sorted(os.listdir(bin_dir)):
+                if not _installer_wrapper_namespace(name, entry):
+                    continue
+                info = _preview_entry(bin_dir, entry)
+                if (not _known_installer_wrapper(name, entry) or info is None
+                        or not stat.S_ISLNK(info.st_mode)
+                        or os.readlink(entry, dir_fd=bin_dir) != "/usr/bin/snap"):
+                    raise SeedError(f"Unexpected installer app wrapper type or target: snap/bin/{name}")
+                _assert_same_preview_entry(bin_dir, entry, info)
+                os.unlink(entry, dir_fd=bin_dir)
+                print(f"PASS: removed installer app wrapper symlink snap/bin/{entry}", flush=True)
+
+    desktop_name = f"{name}_{name}.desktop"
+    with _preview_directory(root, "var/lib/snapd/desktop/applications") as apps_dir:
+        if apps_dir is None:
+            return
+        info = _preview_entry(apps_dir, desktop_name)
+        if info is None:
+            return
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 64 * 1024:
+            raise SeedError(f"Unexpected installer desktop launcher type or size: {desktop_name}")
+        fd = os.open(desktop_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=apps_dir)
+        with os.fdopen(fd, "rb") as launcher:
+            held = os.fstat(launcher.fileno())
+            if not stat.S_ISREG(held.st_mode) or not os.path.samestat(held, info):
+                raise SeedError(f"Installer desktop launcher changed: {desktop_name}")
+            raw = launcher.read(64 * 1024 + 1)
+        if len(raw) > 64 * 1024:
+            raise SeedError(f"Unexpected installer desktop launcher size: {desktop_name}")
+        try:
+            lines = raw.decode("utf-8").splitlines()
+        except UnicodeDecodeError as exc:
+            raise SeedError(f"Unrecognized installer desktop launcher: {desktop_name}") from exc
+        marker = f"X-SnapInstanceName={name}"
+        execs = [line.partition("=")[2].split(" ", 1)[0] for line in lines if line.startswith("Exec=")]
+        if (lines.count(marker) != 1
+                or not any(a == "[Desktop Entry]" and b == marker for a, b in zip(lines, lines[1:]))
+                or not execs
+                or any(not cmd.startswith("/snap/bin/")
+                       or not _known_installer_wrapper(name, cmd.removeprefix("/snap/bin/"))
+                       for cmd in execs)):
+            raise SeedError(f"Unrecognized installer desktop launcher: {desktop_name}")
+        _assert_same_preview_entry(apps_dir, desktop_name, info)
+        os.unlink(desktop_name, dir_fd=apps_dir)
+        print(f"PASS: removed installer Snapd desktop launcher {desktop_name}", flush=True)
+
+
 def prepare_preview_seed(root: str | Path) -> None:
     """Remove only upstream installer payloads from a disposable, unbooted root."""
     root_path = _preview_root(root)
@@ -285,6 +441,11 @@ def prepare_preview_seed(root: str | Path) -> None:
         filenames = {entry["file"] for entry in remaining}
         if any(payload.name in filenames for payload in payloads.values()):
             raise SeedError("An installer payload is also listed under another seed name")
+        for name, payload in payloads.items():
+            # existing_seed_payload has already checked the asserted <name>_<n>.snap filename.
+            revision = payload.stem.removeprefix(name + "_")
+            _remove_installer_mount_skeleton(root_path, name, revision)
+            _remove_installer_launchers(root_path, name)
         _remove_installed_seed_blobs(root_path, list(payloads.values()))
         document["snaps"] = remaining
         # The root is disposable. A malformed seed or failed removal aborts the build.

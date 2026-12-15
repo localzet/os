@@ -185,6 +185,130 @@ class SnapSeedTests(unittest.TestCase):
         self.assertTrue(payload.exists())
         self.assertEqual((outside / installed.name).read_bytes(), self.snap.read_bytes())
 
+    def _upstream_mount_skeleton(self, root):
+        payload, installed = self.upstream_bootstrap_preseed(root)
+        mount = root / "snap/ubuntu-desktop-bootstrap"
+        revision = mount / "665"
+        revision.mkdir(parents=True)
+        (mount / "current").symlink_to("665")
+        return payload, installed, mount, revision
+
+    def test_preview_removes_exact_preseeded_mount_skeleton_and_snap_launchers(self):
+        payload, installed, mount, revision = self._upstream_mount_skeleton(self.root)
+        os.link(payload, installed)
+        bin_dir = mount.parent / "bin"
+        bin_dir.mkdir()
+        known_wrappers = ("ubuntu-desktop-bootstrap", "ubuntu-desktop-bootstrap.subiquity-loadkeys")
+        for entry in (*known_wrappers, "firefox"):
+            (bin_dir / entry).symlink_to("/usr/bin/snap")
+        bare_kept = mount.parent / "firefox/current"
+        bare_kept.parent.mkdir()
+        bare_kept.symlink_to("100")
+        desktop = self.root / "var/lib/snapd/desktop/applications/ubuntu-desktop-bootstrap_ubuntu-desktop-bootstrap.desktop"
+        desktop.parent.mkdir(parents=True)
+        desktop.write_text(
+            "[Desktop Entry]\nX-SnapInstanceName=ubuntu-desktop-bootstrap\n"
+            "X-SnapAppName=ubuntu-desktop-bootstrap\nExec=/snap/bin/ubuntu-desktop-bootstrap %U\n"
+        )
+        other_desktop = desktop.with_name("firefox_firefox.desktop")
+        other_desktop.write_text("unrelated launcher")
+        with patch.object(snap_seed.subprocess, "run") as run:
+            snap_seed.prepare_preview_seed(self.root)
+        run.assert_called_once()
+        self.assertFalse(mount.exists() or mount.is_symlink())
+        self.assertFalse(installed.exists())
+        self.assertFalse(payload.exists())
+        self.assertFalse(desktop.exists())
+        self.assertEqual(other_desktop.read_text(), "unrelated launcher")
+        self.assertEqual(os.readlink(bare_kept), "100")
+        self.assertEqual(os.readlink(bin_dir / "firefox"), "/usr/bin/snap")
+        for entry in known_wrappers:
+            self.assertFalse((bin_dir / entry).is_symlink())
+
+    def test_preview_refuses_nonempty_wrong_revision_or_symlinked_mount(self):
+        outside = Path(self.temporary.name) / "external"
+        outside.mkdir()
+        (outside / "sentinel").write_bytes(b"untouched")
+        for kind in ("nonempty", "wrong-current", "other-revision", "symlinked-revision", "symlinked-snap"):
+            with self.subTest(kind=kind):
+                root = self.root / kind
+                payload, _installed, mount, revision = self._upstream_mount_skeleton(root)
+                match = "mount skeleton"
+                if kind == "nonempty":
+                    (revision / "sentinel").write_bytes(b"keep me")
+                    match = "Nonempty installer mount skeleton"
+                elif kind == "wrong-current":
+                    (mount / "current").unlink()
+                    (mount / "current").symlink_to("666")
+                elif kind == "other-revision":
+                    (mount / "666").mkdir()
+                elif kind == "symlinked-revision":
+                    revision.rmdir()
+                    revision.symlink_to(outside, target_is_directory=True)
+                    match = "Unsafe Live preview directory.*symlink"
+                else:
+                    revision.rmdir()
+                    (mount / "current").unlink()
+                    mount.rmdir()
+                    mount.symlink_to(outside, target_is_directory=True)
+                    match = "Unsafe Live preview directory.*symlink"
+                with patch.object(snap_seed.subprocess, "run") as run:
+                    with self.assertRaisesRegex(snap_seed.SeedError, match):
+                        snap_seed.prepare_preview_seed(root)
+                    run.assert_not_called()
+                self.assertTrue(payload.is_file())
+                self.assertEqual((outside / "sentinel").read_bytes(), b"untouched")
+                if kind == "nonempty":
+                    self.assertEqual((revision / "sentinel").read_bytes(), b"keep me")
+
+    def test_preview_refuses_bind_mount_evidence_even_when_revision_is_empty(self):
+        payload, _installed, mount, revision = self._upstream_mount_skeleton(self.root)
+        mount_id = snap_seed._preview_mount_id
+
+        def pretend_bind_mount(fd):
+            identity = mount_id(fd)
+            if os.readlink(f"/proc/self/fd/{fd}") == str(revision):
+                return identity + 1
+            return identity
+
+        with patch.object(snap_seed, "_preview_mount_id", side_effect=pretend_bind_mount):
+            with self.assertRaisesRegex(snap_seed.SeedError, "Mounted Live preview directory"):
+                snap_seed.prepare_preview_seed(self.root)
+        self.assertTrue(revision.is_dir())
+        self.assertEqual(os.readlink(mount / "current"), "665")
+        self.assertTrue(payload.is_file())
+
+    def test_preview_never_unlinks_unrecognized_app_or_desktop_launcher(self):
+        payload, _installed = self.upstream_bootstrap_preseed()
+        wrapper = self.root / "snap/bin/ubuntu-desktop-bootstrap"
+        wrapper.parent.mkdir(parents=True)
+        desktop = self.root / "var/lib/snapd/desktop/applications/ubuntu-desktop-bootstrap_ubuntu-desktop-bootstrap.desktop"
+        desktop.parent.mkdir(parents=True)
+        outside = Path(self.temporary.name) / "outside-launcher"
+        outside.write_text("keep this")
+        wrapper.symlink_to(outside)
+        with self.assertRaisesRegex(snap_seed.SeedError, "Unexpected installer app wrapper"):
+            snap_seed.prepare_preview_seed(self.root)
+        self.assertEqual(os.readlink(wrapper), str(outside))
+        wrapper.unlink()
+        desktop.write_text(
+            "[Desktop Entry]\nX-SnapInstanceName=ubuntu-desktop-bootstrap\nExec=/usr/bin/false\n"
+        )
+        with self.assertRaisesRegex(snap_seed.SeedError, "Unrecognized installer desktop launcher"):
+            snap_seed.prepare_preview_seed(self.root)
+        self.assertIn("Exec=/usr/bin/false", desktop.read_text())
+        self.assertEqual(outside.read_text(), "keep this")
+        self.assertTrue(payload.is_file())
+
+    def test_preview_verifier_rejects_unmanifested_installer_subcommands(self):
+        self.preview_cloud_marker()
+        wrapper = self.root / "snap/bin/ubuntu-desktop-bootstrap.probert"
+        wrapper.parent.mkdir(parents=True)
+        wrapper.symlink_to("/usr/bin/snap")
+        with self.assertRaisesRegex(snap_seed.SeedError, "Installer launcher forbidden"):
+            snap_seed.verify_preview_has_no_installer(self.root)
+        self.assertTrue(wrapper.is_symlink())
+
     def test_preview_never_removes_an_unlisted_installer_revision(self):
         payload, installed = self.upstream_bootstrap_preseed()
         unknown = installed.with_name("ubuntu-desktop-bootstrap_666.snap")
