@@ -3,6 +3,7 @@ import importlib.util
 import json
 from pathlib import Path
 import sys
+import time
 import types
 import unittest
 from unittest.mock import ANY, Mock, patch
@@ -75,7 +76,8 @@ class InstallerAccessibilityTests(unittest.TestCase):
         self.pyatspi = types.SimpleNamespace(
             STATE_ACTIVE="active", STATE_SHOWING="showing", STATE_ENABLED="enabled",
             STATE_CHECKED="checked", STATE_SELECTED="selected", STATE_PRESSED="pressed",
-            STATE_INDETERMINATE="indeterminate",
+            STATE_INDETERMINATE="indeterminate", STATE_SENSITIVE="sensitive",
+            STATE_SELECTABLE="selectable", STATE_FOCUSED="focused",
         )
         self.button = Node("Next", "push button", states={"showing", "enabled"}, actions=1)
         self.label = Node("Choose your language", "label", states={"showing"})
@@ -480,6 +482,13 @@ class InstallerAccessibilityTests(unittest.TestCase):
                     with self.subTest(args=args), self.assertRaises(agent.RequestError):
                         agent.validate_request(request | {"args": args})
 
+        for stage in ("open", "select", "focus"):
+            request = {"id": 40, "op": "installer_stage_test", "args": {"stage": stage}}
+            self.assertEqual(agent.validate_request(request), (40, "installer_stage_test", {"stage": stage}))
+        for invalid in ({}, {"stage": "install"}, {"stage": "select", "target": "other"}):
+            with self.subTest(invalid=invalid), self.assertRaises(agent.RequestError):
+                agent.validate_request({"id": 41, "op": "installer_stage_test", "args": invalid})
+
         for operation in ("run", "shell", "installer_confirm", "installer_install"):
             with self.subTest(operation=operation), self.assertRaises(agent.RequestError):
                 agent.validate_request({"id": 41, "op": operation, "args": {}})
@@ -577,22 +586,143 @@ class InstallerAccessibilityTests(unittest.TestCase):
             agent._wait_chooser_control("Target disk", {"list item"}, timeout=5)
         chooser_window.assert_called_once()
 
+    def chooser_fixture(self):
+        target = Node("Target disk: LZ_UI_TARGET", "list item",
+                      states={"showing", "sensitive", "selectable"}, actions=1)
+        control = Node("Target disk: LZ_UI_KEEP", "list item",
+                       states={"showing", "sensitive", "selectable"}, actions=1)
+        parent = Node("Disks", "list box", states={"showing"}, children=[control, target])
+        target.parent = parent
+        control.parent = parent
+
+        def select(index):
+            if index != 1:
+                return False
+            target.states.add("selected")
+            return True
+
+        select_child = Mock(side_effect=select)
+        parent.querySelection = Mock(return_value=Mock(selectChild=select_child))
+        warning = Node(agent.INSTALLER_TEST_WARNING, "check box", states={"showing", "sensitive"})
+        review = Node("Open final review", "push button", states={"showing"}, actions=1)
+        window = Node("Localzet Installer", "frame", states={"showing", "active"},
+                      children=[parent, warning, review])
+        self.nodes = [window, parent, target, control, warning, review]
+        return target, control, warning, review, select_child
+
+    def test_gtk4_target_uses_sensitive_and_exact_parent_selection_not_generic_action(self):
+        target, control, _warning, _review, select_child = self.chooser_fixture()
+        agent._select_test_target(deadline=time.monotonic() + 2)
+        select_child.assert_called_once_with(1)
+        self.assertIn("selected", target.states)
+        self.assertNotIn("selected", control.states)
+        self.assertEqual(target.action.calls, 0)
+        self.assertEqual(control.action.calls, 0)
+
+    def test_unselectable_or_enabled_without_sensitive_target_never_receives_selection(self):
+        for states in ({"showing", "enabled", "selectable"}, {"showing", "sensitive"}):
+            target, _control, _warning, _review, select_child = self.chooser_fixture()
+            target.states = states
+            with self.subTest(states=states), self.assertRaises(RuntimeError):
+                agent._select_test_target(deadline=time.monotonic() + 2)
+            select_child.assert_not_called()
+
+    def test_gtk4_warning_requires_exact_serial_selection_focus_and_checked_state(self):
+        target, control, warning, review, _select_child = self.chooser_fixture()
+        target.states.add("selected")
+        observed, _nodes = agent._test_acknowledgement_state(
+            checked=False, deadline=time.monotonic() + 2)
+        self.assertIs(observed["focused"], False)
+        warning.states.update({"focused", "checked"})
+        observed, _nodes = agent._test_acknowledgement_state(
+            checked=True, deadline=time.monotonic() + 2)
+        self.assertIs(observed["focused"], True)
+        with self.assertRaisesRegex(RuntimeError, "unexpected acknowledgement"):
+            agent._test_acknowledgement_state(checked=False, deadline=time.monotonic() + 2)
+        control.states.add("selected")
+        with self.assertRaisesRegex(RuntimeError, "unexpected disk selection"):
+            agent._test_acknowledgement_state(checked=True, deadline=time.monotonic() + 2)
+        control.states.remove("selected")
+        review.states.add("sensitive")
+        with self.assertRaisesRegex(RuntimeError, "review must still be disabled"):
+            agent._test_acknowledgement_state(checked=True, deadline=time.monotonic() + 2)
+        self.assertEqual(warning.action.calls, 0)
+
+    def test_gtk4_entry_requires_sensitive_and_review_click_is_not_generic(self):
+        field = Node("Username", "text", states={"showing", "enabled"})
+        field.queryEditableText = Mock(return_value=Mock(setTextContents=Mock(return_value=True)))
+        field.queryText = Mock(return_value=Mock(characterCount=4, getText=Mock(return_value="test")))
+        with self.assertRaisesRegex(RuntimeError, "not sensitive"):
+            agent._set_test_entry([field], "Username", "test")
+        field.queryEditableText.assert_not_called()
+        field.states = {"showing", "sensitive"}
+        agent._set_test_entry([field], "Username", "test")
+        field.queryEditableText.return_value.setTextContents.assert_called_once_with("test")
+        target, _keep, warning, review, _select_child = self.chooser_fixture()
+        target.states.add("selected")
+        review.states.add("sensitive")
+        with self.assertRaisesRegex(RuntimeError, "requires the active, acknowledged"):
+            agent._activate_test_review(deadline=time.monotonic() + 2)
+        warning.states.add("checked")
+        review.action.getName = Mock(return_value="other")
+        with self.assertRaisesRegex(RuntimeError, "click is not uniquely available"):
+            agent._activate_test_review(deadline=time.monotonic() + 2)
+        self.assertEqual(review.action.calls, 0)
+        review.action.getName.return_value = "click"
+        self.assertEqual(agent._activate_test_review(deadline=time.monotonic() + 2),
+                         "Open final review")
+        self.assertEqual(review.action.calls, 1)
+
+    def test_qmp_keyboard_is_bounded_and_only_focused_warning_can_receive_space(self):
+        opened = {"window": "Localzet Installer", "target_serial": "LZ_UI_TARGET",
+                  "target_selected": False}
+        warning = opened | {"target_selected": True, "warning": host.INSTALLER_WARNING,
+                            "checked": False, "focused": False}
+        qmp, guest = Mock(), Mock()
+        guest.call.side_effect = [opened, warning, warning, warning | {"focused": True}]
+        with patch.object(host, "frame", return_value={"active_frame": True}) as frame, \
+                patch.object(host.visual, "press") as press, patch.object(host.time, "sleep"):
+            report = {}
+            host.capture_chooser_and_acknowledge(qmp, guest, Path("."), [], report)
+        self.assertEqual([call.args[1] for call in press.call_args_list], ["tab", "spc"])
+        self.assertEqual([call.args[2] for call in frame.call_args_list],
+                         ["02-localzet-chooser", "03-serial-bound-warning"])
+        self.assertIs(report["wipe_warning_focused_ui"]["focused"], True)
+        for unverified in (
+            warning | {"window": "Ubuntu Desktop Bootstrap", "focused": True},
+            warning | {"warning": "other target", "focused": True},
+            warning | {"target_serial": "LZ_UI_KEEP", "focused": True},
+            warning | {"checked": True, "focused": True},
+            warning | {"focused": "yes"},
+        ):
+            with self.subTest(unverified=unverified), \
+                    patch.object(host, "frame", return_value={"active_frame": True}), \
+                    patch.object(host.visual, "press") as press:
+                guest.call.side_effect = [opened, warning, unverified]
+                with self.assertRaises(RuntimeError):
+                    host.capture_chooser_and_acknowledge(qmp, guest, Path("."), [], {})
+                press.assert_not_called()
+
+        guest.call.side_effect = [opened, warning] + [warning] * (host.INSTALLER_TAB_LIMIT + 1)
+        with patch.object(host, "frame", return_value={"active_frame": True}), \
+                patch.object(host.visual, "press") as press, patch.object(host.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "could not be focused"):
+                host.capture_chooser_and_acknowledge(qmp, guest, Path("."), [], {})
+        self.assertEqual([call.args[1] for call in press.call_args_list],
+                         ["tab"] * host.INSTALLER_TAB_LIMIT)
+
     def test_prepare_test_uses_only_the_fixed_disposable_disk_and_account(self):
         inventory = {"disks": [{"serial": "LZ_UI_TARGET",
                                 "identity": "serial:LZ_UI_TARGET",
                                 "status": "manual_review_only",
                                 "rotational": False, "blockers": []}]}
-        chooser = object()
         nodes = object()
         review_state = {"window": "Ubuntu Desktop Bootstrap", "page": "confirmation",
                         "active": True, "final_confirmation_started": False}
         with patch.object(agent, "_session_is_graphical_user"), \
                 patch.object(agent.subprocess, "run", return_value=Mock(stdout=json.dumps(inventory))) as run, \
-                patch.object(agent, "_open_installer_chooser", return_value=chooser) as open_chooser, \
-                patch.object(agent, "_chooser_descendants", return_value=nodes), \
-                patch.object(agent, "_select_test_target", return_value={"serial": "LZ_UI_TARGET", "selected": True}) as select, \
+                patch.object(agent, "_test_acknowledgement_state", return_value=({}, nodes)) as acknowledged, \
                 patch.object(agent, "_set_test_entry") as set_entry, \
-                patch.object(agent, "_activate_test_checkbox") as acknowledge, \
                 patch.object(agent, "_activate_test_review", return_value="Open final review") as open_review, \
                 patch.object(agent, "_accessible_nodes", return_value=[]), \
                 patch.object(agent, "_installer_review_state", return_value=review_state) as inspect_review:
@@ -602,9 +732,8 @@ class InstallerAccessibilityTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0],
                          ["/usr/lib/localzet/localzet-installer-helper", "inventory"])
         self.assertTrue(0 < run.call_args.kwargs["timeout"] <= 15)
-        deadline = select.call_args.kwargs["deadline"]
-        open_chooser.assert_called_once_with(deadline=deadline)
-        select.assert_called_once_with(nodes, deadline=deadline)
+        deadline = acknowledged.call_args.kwargs["deadline"]
+        acknowledged.assert_called_once_with(checked=True, deadline=deadline)
         self.assertEqual(set_entry.call_count, 4)
         self.assertEqual(
             {(call.args[1], call.args[2], call.kwargs["password"])
@@ -614,8 +743,7 @@ class InstallerAccessibilityTests(unittest.TestCase):
              ("Password", "Localzet-Test-12345!", True),
              ("Confirm password", "Localzet-Test-12345!", True)},
         )
-        acknowledge.assert_called_once_with(nodes, deadline=deadline)
-        open_review.assert_called_once_with(nodes, deadline=deadline)
+        open_review.assert_called_once_with(deadline=deadline)
         inspect_review.assert_called_once_with(timeout=120, deadline=deadline)
         self.assertEqual(result["target_serial"], "LZ_UI_TARGET")
         self.assertEqual(result["target_identity"], "serial:LZ_UI_TARGET")
@@ -642,7 +770,7 @@ class InstallerAccessibilityTests(unittest.TestCase):
                     patch.object(agent.subprocess, "run", return_value=Mock(stdout=json.dumps(inventory))), \
                     patch.object(agent, "_open_installer_chooser") as open_chooser, \
                     self.assertRaises(RuntimeError) as raised:
-                agent._installer_prepare_test()
+                agent._installer_stage_test("open")
                 open_chooser.assert_not_called()
                 if inventory["disks"] and inventory["disks"][0].get("blockers"):
                     self.assertIn("Rotational disk or SSD status unknown", str(raised.exception))

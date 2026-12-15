@@ -54,6 +54,11 @@ OVERVIEW = ("type to search", "введите для поиска")
 OCR_TIMEOUT = 90
 HANDOFF_TIMEOUT = 240
 INSTALLER_GUEST_FLOW_TIMEOUT = 370
+INSTALLER_TAB_LIMIT = 12
+INSTALLER_WARNING = (
+    "Я понимаю, что все разделы и данные на диске "
+    f"serial:{TARGET_SERIAL} будут удалены"
+)
 def classify_screen(text):
     normalized = " ".join(text.casefold().split())
     if not normalized or CONSOLE.search(normalized):
@@ -469,6 +474,44 @@ def wait_for_installer(qmp, output, records, timeout=360):
         time.sleep(6)
     raise RuntimeError("upstream autostart did not reach a recognized installer page; no relaunch or input")
 
+def capture_chooser_and_acknowledge(qmp, agent, output, records, report):
+    """Drive only the focused, unchecked warning for the disposable test SSD."""
+    def stage(name, selected, timeout):
+        result = agent.call("installer_stage_test", {"stage": name}, timeout=timeout)
+        if (result.get("window") != "Localzet Installer"
+                or result.get("target_serial") != TARGET_SERIAL
+                or result.get("target_selected") is not selected):
+            raise RuntimeError(f"unverified Localzet chooser at stage {name}")
+        if selected and (result.get("warning") != INSTALLER_WARNING
+                         or result.get("checked") is not False
+                         or type(result.get("focused")) is not bool):
+            raise RuntimeError("unverified serial-bound warning; no keyboard input")
+        return result
+
+    report["chooser_ui"] = stage("open", False, INSTALLER_GUEST_FLOW_TIMEOUT)
+    if not frame(qmp, output, "02-localzet-chooser", records)["active_frame"]:
+        raise RuntimeError("QMP did not capture the active Localzet chooser")
+    report["wipe_warning_ui"] = stage("select", True, INSTALLER_GUEST_FLOW_TIMEOUT)
+    if not frame(qmp, output, "03-serial-bound-warning", records)["active_frame"]:
+        raise RuntimeError("QMP did not capture the active serial-bound warning")
+
+    # GTK 4 does not expose a click action for GtkCheckButton or implement
+    # Component.GrabFocus. Only send Tab within the verified chooser, then
+    # one Space to its exact focused warning. Never send keys to Bootstrap.
+    for tab_count in range(INSTALLER_TAB_LIMIT + 1):
+        state = stage("focus", True, 10)
+        if state["focused"]:
+            report["wipe_warning_focused_ui"] = state
+            visual.press(qmp, "spc")
+            # Let the event reach GTK before reading CHECKED over AT-SPI.
+            time.sleep(0.25)
+            return
+        if tab_count < INSTALLER_TAB_LIMIT:
+            visual.press(qmp, "tab")
+            time.sleep(0.25)
+    raise RuntimeError("serial-bound warning could not be focused; no acknowledgement")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("iso", type=Path)
@@ -536,6 +579,7 @@ def main():
                 initial = wait_for_installer(qmp, args.out, records)
                 if not initial["active_frame"]:
                     raise RuntimeError("upstream Bootstrap is not visible before handoff")
+                capture_chooser_and_acknowledge(qmp, agent, args.out, records, report)
                 report["handoff_ui"] = agent.call(
                     "installer_prepare_test", timeout=INSTALLER_GUEST_FLOW_TIMEOUT,
                 )

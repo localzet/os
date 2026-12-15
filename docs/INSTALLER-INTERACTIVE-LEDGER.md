@@ -209,3 +209,25 @@ transient Python ID, and clears stale plan/consent on a changed or rejected
 selection. Headless regression tests exercise these paths; they do not
 substitute for real QMP evidence. Fresh interactive, partition-plan,
 cancellation, backend and hardware acceptance remain outstanding.
+
+## #568: chooser opens in both modes; GTK4 test state mismatch
+
+[Run #568](https://github.com/localzet/os/actions/runs/49549860903)
+([interactive evidence](https://github.com/localzet/os/actions/runs/49549860903/artifacts/16886813073))
+shows real BIOS and UEFI QMP frames with the Localzet chooser open, the fixed
+`LZ_UI_TARGET` row visible but not selected, and the acknowledgement
+disabled. Both interactive runs stopped with `fixed disposable target row is
+not enabled`. The tolerated BIOS step is not a pass. All four disposable
+disk SHA-256 values match before/after in both cases; neither run sent final
+confirmation. Both automatic installation and detached boot checks passed,
+with unchanged non-target controls.
+
+GTK 4.22 maps its disabled state to AT-SPI `SENSITIVE`, not `ENABLED`. The
+isolated test now uses GTK's exact parent selection interface, checks the
+selected serial and current acknowledgement, and captures the unselected
+chooser and the serial-bound wipe warning by QMP. A bounded Tab sequence
+stays within the verified active chooser; Space may reach only the focused
+unchecked warning for `LZ_UI_TARGET`. Final review still requires that exact
+checked warning and the fixed disposable account; the final Ubuntu Install
+button is never activated. The new runtime result is pending. This change
+does not extend the installer disk policy or verify the physical write boundary.
