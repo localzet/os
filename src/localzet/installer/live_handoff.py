@@ -40,8 +40,19 @@ SNAP_VERSION = re.compile(r"(?m)^version:\s*['\"]?([^\s'\"#]+)")
 SNAP_NAME = re.compile(r"(?m)^name:\s*['\"]?([^\s'\"#]+)")
 
 
+PREPARE_DIAGNOSTIC_CODES = {
+    "restart-rejected", "restart-transport", "restart-response",
+    "review-timeout", "review-backend-error", "review-state", "review-interactive",
+    "review-probe", "review-target", "review-unverified",
+}
+
+
 class HandoffError(ValueError):
     """The requested read-only installer handoff is not safe to prepare."""
+
+    def __init__(self, message: str, *, diagnostic_code: str | None = None):
+        super().__init__(message)
+        self.diagnostic_code = diagnostic_code
 
 
 class DefinitiveRestartError(HandoffError):
@@ -275,8 +286,12 @@ def request_subiquity_restart(socket_path: Path = SUBIQUITY_SOCKET) -> None:
     if 200 <= status < 300:
         return
     if status in {400, 401, 403, 404, 405, 422}:
-        raise DefinitiveRestartError(f"Subiquity rejected restart with HTTP {status}")
-    raise RestartOutcomeUncertain(f"Unexpected Subiquity restart response HTTP {status}")
+        raise DefinitiveRestartError(
+            f"Subiquity rejected restart with HTTP {status}", diagnostic_code="restart-rejected",
+        )
+    raise RestartOutcomeUncertain(
+        f"Unexpected Subiquity restart response HTTP {status}", diagnostic_code="restart-response",
+    )
 
 
 def _exact_configured_disk(storage: dict[str, Any], guided: dict[str, Any],
@@ -331,17 +346,21 @@ def wait_for_bound_review(serial: str, *, read_inventory: Callable[[], dict[str,
     def read(path: str) -> dict[str, Any]:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise RestartOutcomeUncertain("Timed out verifying the serial-bound Subiquity review")
+            raise RestartOutcomeUncertain("Timed out verifying the serial-bound Subiquity review",
+                                          diagnostic_code="review-timeout")
         connection = UnixHTTPConnection(socket_path, timeout=min(remaining, 2.0))
         status, body = connection.request("GET", path)
         if status != 200:
-            raise HandoffError("Read-only Subiquity review endpoint rejected verification")
+            raise HandoffError("Read-only Subiquity review endpoint rejected verification",
+                               diagnostic_code="review-probe")
         try:
             result = json.loads(body)
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise HandoffError("Subiquity review returned malformed JSON") from error
+            raise HandoffError("Subiquity review returned malformed JSON",
+                               diagnostic_code="review-probe") from error
         if not isinstance(result, dict):
-            raise HandoffError("Subiquity review did not return an object")
+            raise HandoffError("Subiquity review did not return an object",
+                               diagnostic_code="review-probe")
         return result
 
     while time.monotonic() < deadline:
@@ -350,24 +369,32 @@ def wait_for_bound_review(serial: str, *, read_inventory: Callable[[], dict[str,
             state = status.get("state")
             if state == "NEEDS_CONFIRMATION":
                 if status.get("interactive") is not False:
-                    raise HandoffError("Subiquity did not load the staged noninteractive plan")
+                    raise HandoffError("Subiquity did not load the staged noninteractive plan",
+                                       diagnostic_code="review-interactive")
                 storage = read("/storage/v2?wait=false")
                 guided = read("/storage/v2/guided?wait=false")
                 if storage.get("status") == guided.get("status") == "DONE":
-                    _exact_configured_disk(storage, guided, read_inventory(), serial)
+                    try:
+                        _exact_configured_disk(storage, guided, read_inventory(), serial)
+                    except (HandoffError, OSError, ValueError, subprocess.SubprocessError) as error:
+                        raise HandoffError("Subiquity configured target could not be verified",
+                                           diagnostic_code="review-target") from error
                     final = read("/meta/status")
                     if (final.get("state") != "NEEDS_CONFIRMATION"
                             or final.get("interactive") is not False):
-                        raise HandoffError("Subiquity left the verified pending review")
+                        raise HandoffError("Subiquity left the verified pending review",
+                                           diagnostic_code="review-state")
                     return
             elif not isinstance(state, str) or state not in SUBIQUITY_PRE_REVIEW_STATES:
-                raise HandoffError("Subiquity entered a state outside the pending review path")
+                raise HandoffError("Subiquity entered a state outside the pending review path",
+                                   diagnostic_code="review-backend-error" if state == "ERROR" else "review-state")
         except RestartOutcomeUncertain:
             # Startup may transiently close the read-only socket. A lost
             # connection can never make an unverified plan succeed.
             pass
         time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
-    raise RestartOutcomeUncertain("Timed out verifying the serial-bound Subiquity review")
+    raise RestartOutcomeUncertain("Timed out verifying the serial-bound Subiquity review",
+                                          diagnostic_code="review-timeout")
 
 
 def _read_previous_config(path: Path) -> bytes | None:
@@ -473,11 +500,14 @@ def prepare_handoff(request: dict[str, Any], *,
     except DefinitiveRestartError:
         _restore_previous(config_path, previous, content)
         raise
-    except RestartOutcomeUncertain:
-        raise
+    except RestartOutcomeUncertain as exc:
+        if exc.diagnostic_code is not None:
+            raise
+        raise RestartOutcomeUncertain(str(exc), diagnostic_code="restart-transport") from exc
     except Exception as exc:
         raise RestartOutcomeUncertain(
-            "Subiquity restart outcome is unknown; staged config was retained"
+            "Subiquity restart outcome is unknown; staged config was retained",
+            diagnostic_code="restart-transport",
         ) from exc
     def reviewed_inventory() -> dict[str, Any]:
         snapshot = read_inventory()
@@ -493,8 +523,10 @@ def prepare_handoff(request: dict[str, Any], *,
     except Exception as exc:
         # A POST was already attempted. Do not retry it or roll back a file
         # that the restarted service may now rely on.
+        reason = exc.diagnostic_code if isinstance(exc, HandoffError) else None
         raise RestartOutcomeUncertain(
-            "Subiquity did not prove the pending serial-bound review; staged config was retained"
+            "Subiquity did not prove the pending serial-bound review; staged config was retained",
+            diagnostic_code=reason or "review-unverified",
         ) from exc
     return {
         "status": "prepared",
@@ -544,7 +576,14 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
         return 0
     except (OSError, ValueError, subprocess.SubprocessError, HandoffError) as exc:
-        print(f"Installer handoff stopped safely: {exc}", file=sys.stderr)
+        if args.command == "prepare":
+            reason = exc.diagnostic_code if isinstance(exc, HandoffError) else None
+            if isinstance(reason, str) and reason in PREPARE_DIAGNOSTIC_CODES:
+                print(json.dumps({"status": "rejected", "diagnostic_code": reason},
+                                 separators=(",", ":")))
+            # Never forward a command's stdout/stderr or arbitrary API text.
+        else:
+            print(f"Installer handoff stopped safely: {exc}", file=sys.stderr)
         return 2
 
 

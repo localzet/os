@@ -139,6 +139,25 @@ def autoinstall_summary():
             "password_hash_present": True, "interactive_sections": False}
 
 
+PUBLIC_BACKEND_STATES = {
+    "STARTING_UP", "CLOUD_INIT_WAIT", "EARLY_COMMANDS", "WAITING", "NEEDS_CONFIRMATION",
+    "RUNNING", "POST_WAIT", "POST_RUNNING", "UU_RUNNING", "DONE", "ERROR", "EXITED",
+}
+
+
+def public_handoff_state(status, guided):
+    """Expose only fixed enums/booleans, not backend messages or account data."""
+    state = status.get("state")
+    interactive = status.get("interactive")
+    return {
+        "type": "handoff-state",
+        "installer_state": state if isinstance(state, str) and state in PUBLIC_BACKEND_STATES
+            else "UNRECOGNIZED",
+        "interactive": interactive if isinstance(interactive, bool) else None,
+        "guided_configured": isinstance(guided.get("configured"), dict),
+    }
+
+
 def configured_disk_ids(value):
     found = []
     if isinstance(value, dict):
@@ -186,6 +205,7 @@ def main():
         last_error = "not ready"
         snap_reported = False
         initial_storage_reported = False
+        last_handoff_state = None
         while time.monotonic() < deadline:
             try:
                 devices = inventory()
@@ -220,7 +240,12 @@ def main():
                     initial_storage_reported = True
                 if AUTOINSTALL_PATH.is_file():
                     config = autoinstall_summary()
-                    state = get_json(STATUS_ENDPOINT).get("state")
+                    status = get_json(STATUS_ENDPOINT)
+                    observation = public_handoff_state(status, guided)
+                    if observation != last_handoff_state:
+                        emit(channel, observation)
+                        last_handoff_state = observation
+                    state = status.get("state")
                     if state != "NEEDS_CONFIRMATION":
                         raise RuntimeError("Subiquity has not reached final confirmation state")
                     target = post_handoff_storage_summary(

@@ -1,6 +1,7 @@
 """Tests for the Live installer handoff; none of these writes to a block device."""
 from __future__ import annotations
 
+import contextlib
 import http.client
 import importlib.util
 import io
@@ -593,9 +594,22 @@ class PendingBoundReviewTests(unittest.TestCase):
                     handoff._exact_configured_disk(records, guided, observed, "INSTALL-DISK")
 
     def test_rejects_unexpected_or_already_started_backend(self):
-        for status in (self.status("RUNNING"), self.status("ERROR"), self.status(interactive=True)):
-            with self.subTest(status=status), self.assertRaises(handoff.HandoffError):
+        for status, code in ((self.status("RUNNING"), "review-state"),
+                             (self.status("ERROR"), "review-backend-error"),
+                             (self.status(interactive=True), "review-interactive")):
+            with self.subTest(status=status), self.assertRaises(handoff.HandoffError) as raised:
                 self.expect_read_only({"/meta/status": status})
+            self.assertEqual(raised.exception.diagnostic_code, code)
+
+    def test_invalid_review_responses_get_a_fixed_probe_code(self):
+        for reply in ((500, b"private backend message"), (200, b"not-json"), (200, b"[]")):
+            with self.subTest(reply=reply), \
+                 mock.patch.object(handoff.UnixHTTPConnection, "request", return_value=reply) as get:
+                with self.assertRaises(handoff.HandoffError) as caught:
+                    handoff.wait_for_bound_review("INSTALL-DISK", read_inventory=payload)
+                self.assertEqual(caught.exception.diagnostic_code, "review-probe")
+                self.assertNotIn("private backend message", str(caught.exception))
+                get.assert_called_once_with("GET", "/meta/status")
 
     def test_does_not_report_success_if_review_state_changes_after_binding(self):
         storage, guided = self.configured()
@@ -621,6 +635,29 @@ def load_helper_script():
 
 
 class HelperCommandTests(unittest.TestCase):
+    def test_prepare_cli_emits_only_an_allowlisted_code_never_exception_text(self):
+        for diagnostic, expected in (("review-backend-error", "review-backend-error"),
+                                     ("restart-rejected", "restart-rejected"),
+                                     ("private unknown text", None), ({"private": 1}, None)):
+            output = io.StringIO()
+            errors = io.StringIO()
+            exc = handoff.HandoffError("private command or account data", diagnostic_code=diagnostic)
+            with self.subTest(diagnostic=diagnostic), \
+                 mock.patch.object(handoff.os, "geteuid", return_value=0), \
+                 mock.patch.object(handoff, "require_supported_bootstrap"), \
+                 mock.patch.object(handoff, "require_interactive_confirmation"), \
+                 mock.patch.object(handoff, "SUBIQUITY_SOCKET", mock.Mock(exists=lambda: True)), \
+                 mock.patch("sys.stdin", mock.Mock(buffer=io.BytesIO(b"{}"))), \
+                 mock.patch.object(handoff, "prepare_handoff", side_effect=exc), \
+                 contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                self.assertEqual(handoff.main(["prepare"]), 2)
+            self.assertEqual(errors.getvalue(), "")
+            if expected is None:
+                self.assertEqual(output.getvalue(), "")
+            else:
+                self.assertEqual(json.loads(output.getvalue()),
+                                 {"status": "rejected", "diagnostic_code": expected})
+
     def test_wrong_snap_version_stops_before_reading_request_or_staging_config(self):
         helper = load_helper_script()
         with tempfile.TemporaryDirectory() as directory:

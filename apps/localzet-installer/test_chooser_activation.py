@@ -1,6 +1,7 @@
 """Exercise the actual chooser methods without a host GTK session or disk access."""
 
 import importlib.util
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -43,6 +44,29 @@ class InstallerChooserTests(unittest.TestCase):
         app._run_async.assert_called_once()
         app._refresh_action_state(app.username)
         app.action.set_sensitive.assert_called_with(False)
+
+    def test_prepare_maps_a_fixed_helper_code_but_never_copies_stderr(self):
+        body = json.dumps({"status": "rejected", "diagnostic_code": "review-backend-error"}).encode()
+        with patch.object(self.module.subprocess, "run",
+                          return_value=Mock(returncode=2, stdout=body, stderr=b"private message")):
+            with self.assertRaises(RuntimeError) as caught:
+                self.module.call_helper(["prepare"], {}, privileged=True)
+        self.assertEqual(str(caught.exception),
+                         self.module.PREPARE_DIAGNOSTIC_LABEL.format("review-backend-error"))
+
+    def test_unknown_malformed_or_extended_prepare_messages_use_generic_refusal(self):
+        for body in (b"\xff", b"not json", b"{}", b"[]",
+                     b'{"status":"rejected","diagnostic_code":"not public"}',
+                     b'{"status":"rejected","diagnostic_code":["review-target"]}',
+                     b'{"status":"rejected","diagnostic_code":"review-target","private":42}',
+                     b" " * 513):
+            with self.subTest(body=body), patch.object(
+                    self.module.subprocess, "run",
+                    return_value=Mock(returncode=2, stdout=body, stderr=b"private message")):
+                with self.assertRaises(RuntimeError) as caught:
+                    self.module.call_helper(["prepare"], {}, privileged=True)
+                self.assertEqual(str(caught.exception),
+                                 "Системный помощник отклонил запрос. Диск не изменён.")
 
     def test_selection_retains_the_exact_row_and_invalidates_previous_consent(self):
         app = self.app

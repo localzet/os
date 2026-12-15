@@ -172,6 +172,12 @@ INSTALLER_TEST_FLOW_TIMEOUT = 360.0
 # GTK allows the privileged helper 110 s; keep time for its completion on GLib.
 INSTALLER_CHOOSER_CLOSE_TIMEOUT = 125.0
 INSTALLER_REVIEW_STATE_TIMEOUT = 120.0
+PREPARE_DIAGNOSTIC_CODES = {
+    "restart-rejected", "restart-transport", "restart-response",
+    "review-timeout", "review-backend-error", "review-state", "review-interactive",
+    "review-probe", "review-target", "review-unverified",
+}
+PREPARE_DIAGNOSTIC_LABEL = "Не удалось безопасно подготовить проверку Ubuntu. Код: {}."
 # Match public, static GTK status labels only. Never return arbitrary UI text.
 INSTALLER_CHOOSER_REFUSALS = {
     "Системный помощник не ответил вовремя. Диск не изменён.": "helper-timeout",
@@ -1107,7 +1113,11 @@ def _wait_for_chooser_handoff(*, deadline: float) -> None:
         for entry in _chooser_descendants(windows[0]):
             if _role_name(entry) != "label" or not _is_showing(entry):
                 continue
-            refusal = INSTALLER_CHOOSER_REFUSALS.get(_node_name(entry))
+            name = _node_name(entry)
+            refusal = INSTALLER_CHOOSER_REFUSALS.get(name)
+            if refusal is None:
+                refusal = next((code for code in PREPARE_DIAGNOSTIC_CODES
+                                if name == PREPARE_DIAGNOSTIC_LABEL.format(code)), None)
             if refusal is not None:
                 raise RuntimeError(f"Localzet chooser reported a handoff refusal: {refusal}")
         time.sleep(0.25)

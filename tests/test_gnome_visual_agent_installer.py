@@ -768,6 +768,19 @@ class InstallerAccessibilityTests(unittest.TestCase):
                          "Localzet chooser reported a handoff refusal: helper-rejected")
         self.assertNotIn(secret, str(raised.exception))
 
+    def test_handoff_wait_exposes_a_fixed_structured_code_only(self):
+        status = Node(agent.PREPARE_DIAGNOSTIC_LABEL.format("restart-response"),
+                      "label", states={"showing"})
+        secret = Node(agent.PREPARE_DIAGNOSTIC_LABEL.format("unknown-private-code"),
+                      "label", states={"showing"})
+        window = Node("Localzet Installer", "frame", states={"showing"},
+                      children=[status, secret])
+        with patch.object(agent, "_accessible_nodes", return_value=[window]):
+            with self.assertRaises(RuntimeError) as caught:
+                agent._wait_for_chooser_handoff(deadline=time.monotonic() + 2.0)
+        self.assertEqual(str(caught.exception),
+                         "Localzet chooser reported a handoff refusal: restart-response")
+
     def test_handoff_wait_never_echoes_unknown_or_foreign_messages_on_timeout(self):
         raw_status = Node("EXAMPLE-SECRET-DO-NOT-REPORT", "label", states={"showing"})
         refusal = Node("Системный помощник отклонил запрос. Диск не изменён.", "label",

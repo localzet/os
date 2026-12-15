@@ -95,6 +95,20 @@ class AutoinstallHandoffEvidenceTests(unittest.TestCase):
                 payload, storage, guided, "LZ_UI_KEEP"
             )
 
+    def test_public_handoff_state_omits_arbitrary_backend_and_account_data(self):
+        observed = evidence.public_handoff_state(
+            {"state": "ERROR", "interactive": False, "error": "private backend message"},
+            {"configured": {"user": "private account data"}},
+        )
+        self.assertEqual(observed, {"type": "handoff-state", "installer_state": "ERROR",
+                                    "interactive": False, "guided_configured": True})
+        for malformed in (None, {}, "private account data", ["ERROR"]):
+            observed = evidence.public_handoff_state(
+                {"state": malformed, "interactive": "unknown"}, {"configured": None},
+            )
+            self.assertEqual(observed, {"type": "handoff-state", "installer_state": "UNRECOGNIZED",
+                                        "interactive": None, "guided_configured": False})
+
     def test_meta_status_is_get_only_and_explicitly_allowlisted(self):
         self.assertIn(evidence.STATUS_ENDPOINT, evidence.ENDPOINTS)
         with self.assertRaisesRegex(ValueError, "unapproved"):
