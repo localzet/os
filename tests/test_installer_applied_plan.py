@@ -1,5 +1,6 @@
 """Only an actual, stable, pinned Subiquity DIRECT model can prove review."""
 import copy
+import json
 import unittest
 from unittest.mock import Mock
 
@@ -149,6 +150,60 @@ class AppliedPlanTests(unittest.TestCase):
         for mutate in mutations:
             with self.subTest(mutation=mutate):
                 self.assert_rejection(mutate)
+
+    def test_protected_drift_still_refuses_and_exports_only_bounded_schema_enums(self):
+        devices, before, after, projection = example()
+        before["config"][1]["info"] = {"/dev/private-path": {
+            "attrs": {"stat": "private old counter", "inflight": "0 0", "size": "123"},
+            "ID_FS_UUID": "private historical UUID",
+            "private original key": "private old field",
+        }}
+        after["config"][1]["info"] = {"/dev/private-path": {
+            "attrs": {"stat": "private new counter", "inflight": "1 0", "size": "123",
+                      "private unexpected sysfs name": "private attribute"},
+            "ID_FS_UUID": "private UUID is different",
+            "private original key": "private new field",
+        }}
+        after["config"][2]["wipe"] = "private mutation value"
+        after["config"][0]["info"][BINDING.path]["SIZE"] = "private target metadata"
+        baseline = plan.baseline_plan(before, devices, BINDING, "UEFI")
+        with self.assertRaisesRegex(plan.ProtectedActionDrift, "A protected storage action changed") as exc:
+            plan.applied_plan(after, projection, devices, baseline)
+        diagnosis = exc.exception.diagnostic
+        self.assertEqual(diagnosis["changed_action_count"], 2)
+        self.assertEqual(diagnosis["omitted_action_count"], 0)
+        self.assertEqual(diagnosis["groups"], [
+            {"action_kind": "disk", "action_fields": ["info"],
+             "info_fields": ["ID_FS_UUID", "attrs", "other"],
+             "attribute_fields": ["inflight", "stat", "other"], "count": 1},
+            {"action_kind": "partition", "action_fields": ["wipe"],
+             "info_fields": [], "attribute_fields": [], "count": 1},
+        ])
+        self.assertEqual(diagnosis["selected_action_drift"],
+                         {"action_kind": "disk", "action_fields": ["info"],
+                          "info_fields": ["other"], "attribute_fields": []})
+        serialized = json.dumps(diagnosis)
+        for hidden in ("private", BINDING.path, "disk-keep", "partition-keep", BINDING.canonical):
+            self.assertNotIn(hidden, serialized)
+
+    def test_protected_drift_missing_action_and_unexpected_info_shape_still_refuse(self):
+        for fault in ("missing-format", "changed-metadata-path"):
+            with self.subTest(fault=fault):
+                devices, before, after, projection = example()
+                if fault == "missing-format":
+                    after["config"].pop(3)
+                    fields, info_fields = ["missing"], []
+                else:
+                    before["config"][1]["info"] = {"/dev/private-1": {"attrs": {"stat": "1"}}}
+                    after["config"][1]["info"] = {"/dev/private-2": {"attrs": {"stat": "1"}}}
+                    fields, info_fields = ["info"], ["shape"]
+                baseline = plan.baseline_plan(before, devices, BINDING, "UEFI")
+                with self.assertRaises(plan.ProtectedActionDrift) as exc:
+                    plan.applied_plan(after, projection, devices, baseline)
+                group, = exc.exception.diagnostic["groups"]
+                self.assertEqual(group["action_fields"], fields)
+                self.assertEqual(group["info_fields"], info_fields)
+                self.assertNotIn("private", str(exc.exception.diagnostic))
 
     def test_inventory_and_storage_projection_must_agree_with_the_applied_graph(self):
         mutations = (

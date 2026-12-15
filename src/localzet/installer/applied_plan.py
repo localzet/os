@@ -51,6 +51,87 @@ class AppliedPlanError(ValueError):
     """Fixed diagnostic only; response bodies must not leave the helper."""
 
 
+# The signed Probert probe exports udev properties and sysfs attrs under
+# FOR_API info. These are diagnostic schema names, never values, IDs or paths.
+INFO_DRIFT_FIELDS = {
+    "attrs", "partitiontable", "DEVLINKS", "DEVNAME", "DEVPATH", "DEVTYPE",
+    "MAJOR", "MINOR", "USEC_INITIALIZED", "TAGS", "CURRENT_TAGS", "SYSTEMD_READY",
+    "ID_SERIAL", "ID_SERIAL_SHORT", "ID_SCSI_SERIAL", "ID_WWN", "ID_WWN_WITH_EXTENSION",
+    "ID_FS_TYPE", "ID_FS_UUID", "ID_FS_LABEL", "ID_PART_TABLE_TYPE", "ID_PART_TABLE_UUID",
+    "ID_PART_ENTRY_UUID", "ID_PART_ENTRY_NUMBER", "ID_PART_ENTRY_OFFSET", "ID_PART_ENTRY_SIZE",
+}
+ATTRIBUTE_DRIFT_FIELDS = {
+    "stat", "inflight", "size", "ro", "removable", "start", "partition", "diskseq", "uevent",
+    "events", "events_async", "events_poll_msecs", "alignment_offset", "discard_alignment",
+    "hidden", "range", "ext_range", "capability", "dev", "dax", "wwid",
+}
+MAX_DRIFT_GROUPS = 24
+_MISSING = object()
+
+
+def _changed_fields(before, after, accepted):
+    changed = {key for key in before.keys() | after.keys()
+               if before.get(key, _MISSING) != after.get(key, _MISSING)}
+    fields = sorted(changed & accepted)
+    return tuple(fields + (["other"] if changed - accepted else []))
+
+
+def _info_drift(before, after):
+    """Distinguish metadata keys safely; never compare dynamic paths in output."""
+    if (not isinstance(before, dict) or not isinstance(after, dict)
+            or len(before) != 1 or before.keys() != after.keys()):
+        return ("shape",), ()
+    old = next(iter(before.values()))
+    new = next(iter(after.values()))
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return ("shape",), ()
+    fields = _changed_fields(old, new, INFO_DRIFT_FIELDS)
+    if "attrs" not in fields:
+        return fields, ()
+    a, b = old.get("attrs"), new.get("attrs")
+    attributes = (_changed_fields(a, b, ATTRIBUTE_DRIFT_FIELDS)
+                  if isinstance(a, dict) and isinstance(b, dict) else ("shape",))
+    return fields, attributes
+
+
+def _action_drift(before, after):
+    kind = before.get("type")
+    accepted = ACTIVE_KEYS.get(kind)
+    if accepted is None:
+        kind, accepted = "unknown", set()
+    action_fields = (_changed_fields(before, after, accepted)
+                     if after is not None else ("missing",))
+    info_fields, attrs = (_info_drift(before.get("info"), after.get("info"))
+                          if after is not None and "info" in action_fields else ((), ()))
+    return kind, action_fields, info_fields, attrs
+
+
+def _drift_summary(group):
+    kind, action_fields, info_fields, attrs = group
+    return {"action_kind": kind, "action_fields": list(action_fields),
+            "info_fields": list(info_fields), "attribute_fields": list(attrs)}
+
+
+class ProtectedActionDrift(AppliedPlanError):
+    """Refuse the same protected change; retain only bounded schema enums."""
+
+    def __init__(self, changed, *, selected=None):
+        super().__init__("A protected storage action changed")
+        groups = {}
+        for before, after in changed:
+            group = _action_drift(before, after)
+            groups[group] = groups.get(group, 0) + 1
+        ordered = sorted(groups.items(), key=lambda item: (-item[1], item[0]))
+        self.diagnostic = {
+            "changed_action_count": sum(groups.values()),
+            "omitted_action_count": sum(count for _, count in ordered[MAX_DRIFT_GROUPS:]),
+            "groups": [_drift_summary(group) | {"count": count}
+                       for group, count in ordered[:MAX_DRIFT_GROUPS]],
+        }
+        if selected is not None and selected[0] != selected[1]:
+            self.diagnostic["selected_action_drift"] = _drift_summary(_action_drift(*selected))
+
+
 @dataclass(frozen=True)
 class Baseline:
     binding: DeviceSerials
@@ -212,15 +293,16 @@ def applied_plan(value: dict[str, Any], projection: dict[str, Any], inventory: d
     if (_binding_size(inventory, baseline.binding) != baseline.size
             or baseline.original != original or target_id not in applied):
         raise AppliedPlanError("Probe or selected identity changed since review")
-    for key, previous in baseline.applied.items():
-        if key != target_id and applied.get(key) != previous:
-            raise AppliedPlanError("A protected storage action changed")
     target = applied[target_id]
     uefi = baseline.firmware == "UEFI"
     expected_disk = dict(baseline.applied[target_id]) | {
         "ptable": "gpt", "wipe": "superblock-recursive", "preserve": False,
         "grub_device": not uefi,
     }
+    changed = [(previous, applied.get(key)) for key, previous in baseline.applied.items()
+               if key != target_id and applied.get(key) != previous]
+    if changed:
+        raise ProtectedActionDrift(changed, selected=(expected_disk, target))
     if (target != expected_disk or target.get("preserve") is not False
             or target.get("grub_device") is not (not uefi)):
         raise AppliedPlanError("Wrong disk action for the reviewed DIRECT layout")

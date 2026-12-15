@@ -19,7 +19,7 @@ if live_source.is_dir():
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from localzet.installer.applied_plan import (
-    ACTIONS_PATH, STATUS_PATH, STORAGE_PATH, AppliedPlanError, attest_pending,
+    ACTIONS_PATH, STATUS_PATH, STORAGE_PATH, AppliedPlanError, ProtectedActionDrift, attest_pending,
     baseline_plan, running_firmware, stable_waiting,
 )
 from localzet.installer.live_handoff import (
@@ -277,6 +277,7 @@ def main():
         baseline = None
         last_pre_handoff_check = None
         last_handoff_state = None
+        last_protected_drift = None
         while time.monotonic() < deadline:
             try:
                 devices = inventory()
@@ -333,7 +334,14 @@ def main():
                             raise AppliedPlanError("The fixed disposable target identity changed")
                         return current
 
-                    target = attest_pending(get_json, read_verified_inventory, baseline)
+                    try:
+                        target = attest_pending(get_json, read_verified_inventory, baseline)
+                    except ProtectedActionDrift as drift:
+                        if drift.diagnostic != last_protected_drift:
+                            emit(channel, {"type": "post-handoff-attestation-refused",
+                                           "code": "protected-action-drift", **drift.diagnostic})
+                            last_protected_drift = drift.diagnostic
+                        raise
                     if staged != staged_configuration():
                         raise RuntimeError("Staged autoinstall configuration changed during review")
                     emit(channel, public_handoff_state(status, applied_plan_attested=True))

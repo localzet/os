@@ -229,6 +229,56 @@ class AutoinstallHandoffEvidenceTests(unittest.TestCase):
         self.assertNotIn("guided", records[-1])
         self.assertNotIn("not published", channel.getvalue())
 
+    def test_protected_action_drift_is_deduplicated_and_never_reported_as_acceptance(self):
+        devices, pre, _post, projection = example()
+        for i, serial in enumerate(("LZ_UI_READONLY", "LZ_UI_LUKS"), start=2):
+            devices["blockdevices"].append(disk(f"/dev/sd{chr(ord('a') + i)}", serial))
+        waiting = {"state": "WAITING", "interactive": True}
+        pending = {"state": "NEEDS_CONFIRMATION", "interactive": False}
+        replies = {
+            evidence.STATUS_PATH: [waiting, waiting, pending, pending],
+            evidence.ACTIONS_PATH: [pre, pre],
+            evidence.STORAGE_PATH: [projection],
+            evidence.GUIDED_DISCOVERY: [{"status": "DONE", "configured": None, "targets": []}],
+            evidence.SOURCE_PATH: [EXPECTED_SOURCE, EXPECTED_SOURCE],
+        }
+        get = mock.Mock(side_effect=lambda path: replies[path].pop(0))
+        staged_path = mock.Mock()
+        staged_path.is_file.side_effect = [False, True, True]
+        channel = io.StringIO()
+        snap = {"revision": "665", "version": "26.04.1", "status": "active"}
+        protected = {"type": "disk", "path": "/dev/private", "name": "private old name"}
+        drift = evidence.ProtectedActionDrift([(protected, protected | {"name": "private new name"})])
+        with contextlib.ExitStack() as stack:
+            for name, value in {
+                "AUTOINSTALL_PATH": staged_path, "PORT": mock.Mock(),
+                "boot_state": mock.Mock(return_value={"casper": True}),
+                "inventory": mock.Mock(return_value=devices),
+                "installer_snap": mock.Mock(return_value=snap),
+                "get_json": get, "run": mock.Mock(return_value="/dev/sr0"),
+                "disk_serials": mock.Mock(), "bind_serial": mock.Mock(return_value=BINDING),
+                "running_firmware": mock.Mock(return_value="UEFI"),
+                "staged_configuration": mock.Mock(return_value=b"not published"),
+                "autoinstall_summary": mock.Mock(return_value={"target_serial": BINDING.observed}),
+                "attest_pending": mock.Mock(side_effect=drift),
+            }.items():
+                stack.enter_context(mock.patch.object(evidence, name, value))
+            stack.enter_context(mock.patch.object(evidence.Path, "is_socket", return_value=True))
+            stack.enter_context(mock.patch.object(evidence.time, "sleep"))
+            stack.enter_context(mock.patch.object(evidence.time, "monotonic",
+                                                  side_effect=[0, 0, 1, 541]))
+            evidence.PORT.open.return_value = contextlib.nullcontext(channel)
+            with self.assertRaisesRegex(RuntimeError, "A protected storage action changed"):
+                evidence.main()
+            self.assertEqual(evidence.attest_pending.call_count, 2)
+        records = [json.loads(line) for line in channel.getvalue().splitlines()]
+        observed, = [x for x in records if x["type"] == "post-handoff-attestation-refused"]
+        self.assertEqual(observed, {"type": "post-handoff-attestation-refused",
+                                    "code": "protected-action-drift"} | drift.diagnostic)
+        self.assertEqual([x.get("phase") for x in records if x["type"] == "storage"],
+                         ["pre-handoff"])
+        self.assertNotIn("private", channel.getvalue())
+
     def test_public_handoff_state_omits_arbitrary_backend_and_account_data(self):
         observed = evidence.public_handoff_state(
             {"state": "ERROR", "interactive": False, "error": "private backend message"},
