@@ -9,6 +9,7 @@ import secrets
 import stat
 import subprocess
 import tempfile
+import time
 from typing import Any, Callable
 
 from localzet.installer.preflight import inventory, read_lsblk
@@ -24,6 +25,8 @@ EXPECTED_BOOTSTRAP_VERSION = "26.04.1"
 EXPECTED_BOOTSTRAP_REVISION = "665"
 AUTOINSTALL_PATH = Path("/autoinstall.yaml")
 SUBIQUITY_SOCKET = Path("/run/subiquity/socket")
+SUBIQUITY_REVIEW_WAIT = 40.0
+SUBIQUITY_PRE_REVIEW_STATES = {"STARTING_UP", "CLOUD_INIT_WAIT", "EARLY_COMMANDS", "WAITING"}
 BOOTSTRAP_META = Path("/snap/ubuntu-desktop-bootstrap/current/meta/snap.yaml")
 KERNEL_CMDLINE = Path("/proc/cmdline")
 LOCALZET_MARKER = "# Localzet OS installer handoff v1\n"
@@ -46,7 +49,11 @@ class DefinitiveRestartError(HandoffError):
 
 
 class RestartOutcomeUncertain(HandoffError):
-    """The restart response was lost; preserve the staged file for recovery."""
+    """The backend did not prove a pending review; preserve the staged file."""
+
+
+class RestartConnectionClosed(RestartOutcomeUncertain):
+    """Bootstrap may terminate its socket before sending HTTP headers."""
 
 
 _SIGNATURE_FIELDS = ("pttype", "fstype", "uuid", "partuuid")
@@ -246,6 +253,10 @@ class UnixHTTPConnection:
             self._connection.request(method, path, body=b"", headers={"Content-Length": "0"})
             response = self._connection.getresponse()
             return response.status, response.read(64 * 1024)
+        except http.client.RemoteDisconnected as exc:
+            if method == "POST" and path == "/meta/restart":
+                raise RestartConnectionClosed("Subiquity closed the restart connection") from exc
+            raise RestartOutcomeUncertain("Subiquity did not return a response") from exc
         except (OSError, http.client.HTTPException) as exc:
             raise RestartOutcomeUncertain("Subiquity connection ended without a final status") from exc
         finally:
@@ -253,13 +264,110 @@ class UnixHTTPConnection:
 
 
 def request_subiquity_restart(socket_path: Path = SUBIQUITY_SOCKET) -> None:
+    """Request once. An early EOF or 2xx is not proof of a pending review."""
     connection = UnixHTTPConnection(socket_path)
-    status, _body = connection.request("POST", "/meta/restart")
+    try:
+        status, _body = connection.request("POST", "/meta/restart")
+    except RestartConnectionClosed:
+        # The pinned Bootstrap client expects this when the server restarts.
+        # The caller must independently verify a new serial-bound review.
+        return
     if 200 <= status < 300:
         return
-    if 400 <= status < 600:
+    if status in {400, 401, 403, 404, 405, 422}:
         raise DefinitiveRestartError(f"Subiquity rejected restart with HTTP {status}")
     raise RestartOutcomeUncertain(f"Unexpected Subiquity restart response HTTP {status}")
+
+
+def _exact_configured_disk(storage: dict[str, Any], guided: dict[str, Any],
+                           inventory: dict[str, Any], serial: str) -> None:
+    """Bind the existing configured-storage evidence to exactly one physical serial."""
+    def disk_ids(value: Any):
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if key == "disk_id":
+                    if not isinstance(child, str) or not child:
+                        raise HandoffError("Subiquity returned an invalid configured disk id")
+                    yield child
+                elif isinstance(child, (dict, list)):
+                    yield from disk_ids(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from disk_ids(child)
+
+    configured = guided.get("configured")
+    if not isinstance(configured, dict):
+        raise HandoffError("Subiquity has no configured storage plan")
+    selected = set(disk_ids(configured))
+    if len(selected) != 1:
+        raise HandoffError("Subiquity did not configure exactly one target disk")
+
+    disks = storage.get("disks")
+    devices = inventory.get("blockdevices")
+    if (not isinstance(disks, list) or not all(isinstance(disk, dict) for disk in disks)
+            or not isinstance(devices, list)
+            or not all(isinstance(disk, dict) for disk in devices)):
+        raise HandoffError("Subiquity returned malformed disk evidence")
+    matches = [disk for disk in disks if isinstance(disk.get("id"), str) and disk["id"] in selected]
+    if len(matches) != 1:
+        raise HandoffError("Configured Subiquity disk id is missing or ambiguous")
+    path = matches[0].get("path")
+    if (not isinstance(path, str) or not re.fullmatch(r"/dev/[a-zA-Z0-9_-]+", path)
+            or sum(disk.get("path") == path for disk in disks) != 1):
+        raise HandoffError("Configured Subiquity disk path is invalid or ambiguous")
+    physical = [disk for disk in devices if disk.get("type") == "disk"]
+    same_path = [disk for disk in physical if disk.get("path") == path]
+    same_serial = [disk for disk in physical if disk.get("serial") == serial]
+    if len(same_path) != 1 or len(same_serial) != 1 or same_path[0] is not same_serial[0]:
+        raise HandoffError("Configured Subiquity disk is not the selected serial")
+
+
+def wait_for_bound_review(serial: str, *, read_inventory: Callable[[], dict[str, Any]],
+                          socket_path: Path = SUBIQUITY_SOCKET,
+                          timeout: float = SUBIQUITY_REVIEW_WAIT) -> None:
+    """Wait for the exact pending review via GET only; never confirm or retry the POST."""
+    deadline = time.monotonic() + timeout
+
+    def read(path: str) -> dict[str, Any]:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RestartOutcomeUncertain("Timed out verifying the serial-bound Subiquity review")
+        connection = UnixHTTPConnection(socket_path, timeout=min(remaining, 2.0))
+        status, body = connection.request("GET", path)
+        if status != 200:
+            raise HandoffError("Read-only Subiquity review endpoint rejected verification")
+        try:
+            result = json.loads(body)
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise HandoffError("Subiquity review returned malformed JSON") from error
+        if not isinstance(result, dict):
+            raise HandoffError("Subiquity review did not return an object")
+        return result
+
+    while time.monotonic() < deadline:
+        try:
+            status = read("/meta/status")
+            state = status.get("state")
+            if state == "NEEDS_CONFIRMATION":
+                if status.get("interactive") is not False:
+                    raise HandoffError("Subiquity did not load the staged noninteractive plan")
+                storage = read("/storage/v2?wait=false")
+                guided = read("/storage/v2/guided?wait=false")
+                if storage.get("status") == guided.get("status") == "DONE":
+                    _exact_configured_disk(storage, guided, read_inventory(), serial)
+                    final = read("/meta/status")
+                    if (final.get("state") != "NEEDS_CONFIRMATION"
+                            or final.get("interactive") is not False):
+                        raise HandoffError("Subiquity left the verified pending review")
+                    return
+            elif not isinstance(state, str) or state not in SUBIQUITY_PRE_REVIEW_STATES:
+                raise HandoffError("Subiquity entered a state outside the pending review path")
+        except RestartOutcomeUncertain:
+            # Startup may transiently close the read-only socket. A lost
+            # connection can never make an unverified plan succeed.
+            pass
+        time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
+    raise RestartOutcomeUncertain("Timed out verifying the serial-bound Subiquity review")
 
 
 def _read_previous_config(path: Path) -> bytes | None:
@@ -325,6 +433,7 @@ def prepare_handoff(request: dict[str, Any], *,
                     read_inventory: Callable[[], dict[str, Any]] | None = None,
                     config_path: Path = AUTOINSTALL_PATH,
                     restart: Callable[[], None] = request_subiquity_restart,
+                    verify_review: Callable[..., None] = wait_for_bound_review,
                     password_hasher: Callable[[str], str] = hash_password) -> dict[str, Any]:
     """Revalidate before staging; this cannot guard the later partition writes."""
     if set(request) != REQUEST_KEYS:
@@ -370,8 +479,27 @@ def prepare_handoff(request: dict[str, Any], *,
         raise RestartOutcomeUncertain(
             "Subiquity restart outcome is unknown; staged config was retained"
         ) from exc
+    def reviewed_inventory() -> dict[str, Any]:
+        snapshot = read_inventory()
+        _plan, current_serial = _revalidate_staging_target(snapshot, proposed)
+        if current_serial != serial:
+            raise HandoffError("The reviewed disk identity changed during restart")
+        return snapshot
+
+    try:
+        verify_review(serial, read_inventory=reviewed_inventory)
+    except RestartOutcomeUncertain:
+        raise
+    except Exception as exc:
+        # A POST was already attempted. Do not retry it or roll back a file
+        # that the restarted service may now rely on.
+        raise RestartOutcomeUncertain(
+            "Subiquity did not prove the pending serial-bound review; staged config was retained"
+        ) from exc
     return {
         "status": "prepared",
+        "installer_state": "NEEDS_CONFIRMATION",
+        "review_target_verified": True,
         "selected_identity": selected_identity,
         "selected_serial": serial,
         "target": target_plan["target"],

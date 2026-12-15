@@ -1,6 +1,7 @@
 """Tests for the Live installer handoff; none of these writes to a block device."""
 from __future__ import annotations
 
+import http.client
 import importlib.util
 import io
 import json
@@ -238,12 +239,16 @@ class LiveAutoinstallTests(unittest.TestCase):
         restarted = []
         with tempfile.TemporaryDirectory() as directory:
             config_path = Path(directory) / "autoinstall.yaml"
+            verify_review = mock.Mock()
             with mock.patch.object(handoff.subprocess, "run") as run:
                 result = handoff.prepare_handoff(
                     request, read_inventory=payload, config_path=config_path,
-                    restart=lambda: restarted.append(True),
+                    restart=lambda: restarted.append(True), verify_review=verify_review,
                     password_hasher=lambda _password: HASH,
                 )
+            verify_review.assert_called_once_with("INSTALL-DISK", read_inventory=mock.ANY)
+            self.assertEqual(result["installer_state"], "NEEDS_CONFIRMATION")
+            self.assertIs(result["review_target_verified"], True)
             self.assertFalse(run.called)
             self.assertEqual(restarted, [True])
             self.assertEqual(result["status"], "prepared")
@@ -413,20 +418,93 @@ class RuntimeGateTests(unittest.TestCase):
                     request = client.recv(4096)
                     observed.append(request)
                     client.sendall(
-                        b"HTTP/1.1 503 Service Unavailable\r\n"
+                        b"HTTP/1.1 404 Not Found\r\n"
                         b"Content-Length: 0\r\nConnection: close\r\n\r\n"
                     )
 
             thread = threading.Thread(target=respond)
             thread.start()
             try:
-                with self.assertRaisesRegex(handoff.DefinitiveRestartError, "HTTP 503"):
+                with self.assertRaisesRegex(handoff.DefinitiveRestartError, "HTTP 404"):
                     handoff.request_subiquity_restart(socket_path)
             finally:
                 thread.join(timeout=5)
                 server.close()
             self.assertEqual(len(observed), 1)
             self.assertTrue(observed[0].startswith(b"POST /meta/restart HTTP/1.1"))
+
+    def test_restart_treats_5xx_as_uncertain_and_never_resends(self):
+        with mock.patch.object(handoff.UnixHTTPConnection, "request", return_value=(503, b"")) as post:
+            with self.assertRaisesRegex(handoff.RestartOutcomeUncertain, "HTTP 503"):
+                handoff.request_subiquity_restart()
+        post.assert_called_once_with("POST", "/meta/restart")
+
+    def test_bootstrap_expected_eof_requires_independent_verification(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "autoinstall.yaml"
+            events = []
+
+            def eof(method, path):
+                events.append((method, path))
+                raise handoff.RestartConnectionClosed("closed before headers")
+
+            def blocked_verification(serial, *, read_inventory):
+                events.append(("verify", serial))
+                self.assertEqual(read_inventory()["blockdevices"][1]["serial"], "INSTALL-DISK")
+                raise handoff.HandoffError("configured disk was not the selected serial")
+
+            with mock.patch.object(handoff.UnixHTTPConnection, "request", side_effect=eof):
+                with self.assertRaisesRegex(handoff.RestartOutcomeUncertain, "staged config was retained"):
+                    handoff.prepare_handoff(
+                        request_for(payload()), read_inventory=payload, config_path=config_path,
+                        verify_review=blocked_verification, password_hasher=lambda _password: HASH,
+                    )
+            self.assertEqual(events, [("POST", "/meta/restart"), ("verify", "INSTALL-DISK")])
+            self.assertTrue(config_path.exists())
+            self.assertEqual(config_path.stat().st_mode & 0o777, 0o600)
+
+    def test_generic_restart_transport_failure_does_not_retry_or_claim_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "autoinstall.yaml"
+            with mock.patch.object(handoff.UnixHTTPConnection, "request",
+                                   side_effect=handoff.RestartOutcomeUncertain("connect failed")) as post:
+                verify = mock.Mock()
+                with self.assertRaisesRegex(handoff.RestartOutcomeUncertain, "connect failed"):
+                    handoff.prepare_handoff(
+                        request_for(payload()), read_inventory=payload, config_path=config_path,
+                        verify_review=verify, password_hasher=lambda _password: HASH,
+                    )
+            post.assert_called_once_with("POST", "/meta/restart")
+            verify.assert_not_called()
+            self.assertTrue(config_path.exists())
+
+    def test_http_eof_is_special_only_for_the_single_restart_post(self):
+        connection = handoff.UnixHTTPConnection(Path("/not-used"))
+        with mock.patch.object(connection._connection, "request") as send, \
+             mock.patch.object(connection._connection, "getresponse",
+                               side_effect=http.client.RemoteDisconnected("closed")):
+            with self.assertRaises(handoff.RestartConnectionClosed):
+                connection.request("POST", "/meta/restart")
+            with self.assertRaises(handoff.RestartOutcomeUncertain) as caught:
+                connection.request("GET", "/meta/status")
+        self.assertNotIsInstance(caught.exception, handoff.RestartConnectionClosed)
+        self.assertEqual(send.call_count, 2)
+
+    def test_successful_post_followed_by_timeout_preserves_root_only_staged_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "autoinstall.yaml"
+            verify = mock.Mock(side_effect=handoff.RestartOutcomeUncertain("timed out"))
+            with mock.patch.object(handoff.UnixHTTPConnection, "request",
+                                   return_value=(200, b"")) as post:
+                with self.assertRaisesRegex(handoff.RestartOutcomeUncertain, "timed out"):
+                    handoff.prepare_handoff(
+                        request_for(payload()), read_inventory=payload, config_path=config_path,
+                        verify_review=verify, password_hasher=lambda _password: HASH,
+                    )
+            post.assert_called_once_with("POST", "/meta/restart")
+            verify.assert_called_once_with("INSTALL-DISK", read_inventory=mock.ANY)
+            self.assertTrue(config_path.exists())
+            self.assertEqual(config_path.stat().st_mode & 0o777, 0o600)
 
     def test_password_hash_command_receives_secret_only_on_stdin(self):
         with mock.patch.object(handoff.subprocess, "run") as run:
@@ -437,6 +515,100 @@ class RuntimeGateTests(unittest.TestCase):
         self.assertEqual(argv, ["openssl", "passwd", "-6", "-stdin"])
         self.assertNotIn("not a cli argument", argv)
         self.assertEqual(kwargs["input"], "not a cli argument\n")
+
+
+class PendingBoundReviewTests(unittest.TestCase):
+    def configured(self):
+        return {
+            "status": "DONE", "disks": [
+                {"id": "selected", "path": "/dev/nvme1n1"},
+                {"id": "keep", "path": "/dev/nvme0n1"},
+            ],
+        }, {"status": "DONE", "configured": {"target": {"disk_id": "selected"}}}
+
+    def status(self, state="NEEDS_CONFIRMATION", interactive=False):
+        return {"state": state, "interactive": interactive}
+
+    def expect_read_only(self, payloads, *, inventory_provider=payload, timeout=1.5):
+        def answer(method, path):
+            self.assertEqual(method, "GET")
+            if not isinstance(payloads[path], list):
+                item = payloads[path]
+            else:
+                item = payloads[path].pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return 200, json.dumps(item).encode()
+
+        with mock.patch.object(handoff.UnixHTTPConnection, "request", side_effect=answer) as request:
+            handoff.wait_for_bound_review("INSTALL-DISK", read_inventory=inventory_provider,
+                                          timeout=timeout)
+            return [call.args for call in request.call_args_list]
+
+    def test_waits_read_only_through_a_disconnected_socket_and_verifies_exact_serial(self):
+        storage, guided = self.configured()
+        timeline = {
+            "/meta/status": [handoff.RestartOutcomeUncertain("socket closed"),
+                             self.status("STARTING_UP", None),
+                             self.status(), self.status()],
+            "/storage/v2?wait=false": storage,
+            "/storage/v2/guided?wait=false": guided,
+        }
+        with mock.patch.object(handoff.time, "sleep"):
+            calls = self.expect_read_only(timeline)
+        self.assertEqual(calls, [
+            ("GET", "/meta/status"), ("GET", "/meta/status"), ("GET", "/meta/status"),
+            ("GET", "/storage/v2?wait=false"), ("GET", "/storage/v2/guided?wait=false"),
+            ("GET", "/meta/status"),
+        ])
+
+    def test_rejects_no_configured_target_even_if_target_is_offered(self):
+        storage, guided = self.configured()
+        guided["targets"] = [{"disk_id": "selected", "allowed": ["DIRECT"]}]
+        guided["configured"] = None
+        with self.assertRaisesRegex(handoff.HandoffError, "no configured storage plan"):
+            handoff._exact_configured_disk(storage, guided, payload(), "INSTALL-DISK")
+
+    def test_rejects_wrong_mixed_and_ambiguous_targets(self):
+        for kind in ("wrong", "mixed", "unknown", "malformed", "duplicate-id", "duplicate-path",
+                     "duplicate-serial", "no-inventory-path"):
+            with self.subTest(kind=kind):
+                records, guided = self.configured()
+                observed = payload()
+                if kind in {"wrong", "unknown", "malformed"}:
+                    guided["configured"]["target"]["disk_id"] = {
+                        "wrong": "keep", "unknown": "unknown", "malformed": None,
+                    }[kind]
+                elif kind == "mixed":
+                    guided["configured"]["second_target"] = {"disk_id": "keep"}
+                elif kind == "duplicate-id":
+                    records["disks"].append({"id": "selected", "path": "/dev/nvme2n1"})
+                elif kind == "duplicate-path":
+                    records["disks"].append({"id": "spare", "path": "/dev/nvme1n1"})
+                elif kind == "duplicate-serial":
+                    observed["blockdevices"].append(disk("/dev/nvme2n1", "INSTALL-DISK"))
+                else:
+                    observed["blockdevices"][1]["path"] = "/dev/nvme9n1"
+                with self.assertRaises(handoff.HandoffError):
+                    handoff._exact_configured_disk(records, guided, observed, "INSTALL-DISK")
+
+    def test_rejects_unexpected_or_already_started_backend(self):
+        for status in (self.status("RUNNING"), self.status("ERROR"), self.status(interactive=True)):
+            with self.subTest(status=status), self.assertRaises(handoff.HandoffError):
+                self.expect_read_only({"/meta/status": status})
+
+    def test_does_not_report_success_if_review_state_changes_after_binding(self):
+        storage, guided = self.configured()
+        with self.assertRaisesRegex(handoff.HandoffError, "left the verified pending review"):
+            self.expect_read_only({
+                "/meta/status": [self.status(), self.status("RUNNING")],
+                "/storage/v2?wait=false": storage,
+                "/storage/v2/guided?wait=false": guided,
+            })
+
+    def test_remains_uncertain_when_backend_never_reaches_pending_review(self):
+        with self.assertRaisesRegex(handoff.RestartOutcomeUncertain, "Timed out"):
+            self.expect_read_only({"/meta/status": self.status("WAITING")}, timeout=0.01)
 
 
 def load_helper_script():
