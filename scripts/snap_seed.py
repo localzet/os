@@ -4,9 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
+import posixpath
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from pathlib import Path
@@ -213,6 +216,62 @@ def verify_preview_has_no_installer(root: str | Path) -> None:
                 raise SeedError(f"Installer launcher forbidden in Live preview: {relative}")
 
 
+def _payload_digest(path: str | Path, *, dir_fd: int | None = None) -> bytes:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    with os.fdopen(fd, "rb") as blob:
+        if not stat.S_ISREG(os.fstat(blob.fileno()).st_mode):
+            raise SeedError(f"Installer blob is not a regular file: {path}")
+        return hashlib.file_digest(blob, "sha256").digest()
+
+
+def _remove_installed_seed_blobs(root_path: Path, payloads: list[Path]) -> None:
+    """Remove only installed copies or aliases of the manifest-identified snaps."""
+    relative = "var/lib/snapd/snaps"
+    directory = root_path / relative
+    if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+        raise SeedError(f"Unsafe preview snap directory: {relative}")
+    if not directory.exists():
+        return
+    directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        verified = []
+        for payload in payloads:
+            name = payload.name
+            try:
+                entry = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(entry.st_mode):
+                # Live preseeding can leave an absolute guest link or a relative
+                # link. Compare its text only; never resolve it against the host.
+                link = os.readlink(name, dir_fd=directory_fd)
+                target = posixpath.normpath(posixpath.join("/" + relative, link))
+                if target != "/" + payload.relative_to(root_path).as_posix():
+                    raise SeedError(f"Unexpected installed installer snap symlink: {relative}/{name}")
+                kind = "seed symlink"
+            elif stat.S_ISREG(entry.st_mode):
+                source = payload.lstat()
+                if (entry.st_dev, entry.st_ino) == (source.st_dev, source.st_ino):
+                    kind = "seed hardlink"
+                elif (entry.st_size == source.st_size and
+                      _payload_digest(name, dir_fd=directory_fd) == _payload_digest(payload)):
+                    kind = "identical seed copy"
+                else:
+                    raise SeedError(f"Installed installer snap differs from the seed: {relative}/{name}")
+            else:
+                raise SeedError(f"Unexpected installed installer snap type: {relative}/{name}")
+            verified.append((name, entry, kind))
+        for name, entry, kind in verified:
+            current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            if (current.st_dev, current.st_ino, current.st_mode, current.st_size, current.st_mtime_ns) != (
+                    entry.st_dev, entry.st_ino, entry.st_mode, entry.st_size, entry.st_mtime_ns):
+                raise SeedError(f"Installed installer snap changed during preview build: {relative}/{name}")
+            os.unlink(name, dir_fd=directory_fd)
+            print(f"PASS: removed installer {kind} {relative}/{name}")
+    finally:
+        os.close(directory_fd)
+
+
 def prepare_preview_seed(root: str | Path) -> None:
     """Remove only upstream installer payloads from a disposable, unbooted root."""
     root_path = _preview_root(root)
@@ -226,6 +285,7 @@ def prepare_preview_seed(root: str | Path) -> None:
         filenames = {entry["file"] for entry in remaining}
         if any(payload.name in filenames for payload in payloads.values()):
             raise SeedError("An installer payload is also listed under another seed name")
+        _remove_installed_seed_blobs(root_path, list(payloads.values()))
         document["snaps"] = remaining
         # The root is disposable. A malformed seed or failed removal aborts the build.
         with tempfile.TemporaryDirectory(prefix="localzet-snap-seed-", dir=seed) as temporary:

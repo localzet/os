@@ -1,3 +1,4 @@
+import os
 import sys
 import tempfile
 import unittest
@@ -86,8 +87,8 @@ class SnapSeedTests(unittest.TestCase):
                                         check=True, timeout=300)
         self.assertEqual(before, {p.relative_to(seed): p.read_bytes() for p in seed.rglob("*") if p.is_file()})
 
-    def preview_cloud_marker(self):
-        path = self.root / "etc/cloud/cloud-init.disabled"
+    def preview_cloud_marker(self, root=None):
+        path = (self.root if root is None else root) / "etc/cloud/cloud-init.disabled"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
         return path
@@ -109,6 +110,89 @@ class SnapSeedTests(unittest.TestCase):
         self.assertFalse((seed / "snaps" / self.snap.name).exists())
         self.assertEqual((seed / "snaps" / core.name).read_bytes(), core.read_bytes())
         self.assertEqual((seed / "assertions" / assertion.name).read_bytes(), assertion.read_bytes())
+
+    def upstream_bootstrap_preseed(self, root=None):
+        root = self.root if root is None else root
+        self.preview_cloud_marker(root)
+        source = self.snap.with_name("ubuntu-desktop-bootstrap_665.snap")
+        assertion = source.with_suffix(".assert")
+        source.write_bytes(self.snap.read_bytes())
+        assertion.write_bytes(self.assertion.read_bytes())
+        snap_seed.add_snap(root, source, assertion, "ubuntu-desktop-bootstrap", classic=True)
+        seed = root / "var/lib/snapd/seed"
+        installed = root / "var/lib/snapd/snaps" / source.name
+        installed.parent.mkdir(parents=True, exist_ok=True)
+        return seed / "snaps" / source.name, installed
+
+    def test_preview_removes_exact_upstream_installed_seed_alias(self):
+        for kind in ("absolute", "relative", "hardlink", "copy"):
+            with self.subTest(kind=kind):
+                root = self.root / kind
+                payload, installed = self.upstream_bootstrap_preseed(root)
+                if kind == "absolute":
+                    installed.symlink_to("/var/lib/snapd/seed/snaps/ubuntu-desktop-bootstrap_665.snap")
+                    self.assertTrue(installed.is_symlink())
+                elif kind == "relative":
+                    installed.symlink_to("../seed/snaps/ubuntu-desktop-bootstrap_665.snap")
+                elif kind == "hardlink":
+                    os.link(payload, installed)
+                else:
+                    installed.write_bytes(payload.read_bytes())
+                unrelated = installed.with_name("core22_1.snap")
+                unrelated.write_bytes(b"keep this installed snap")
+                with patch.object(snap_seed.subprocess, "run") as run:
+                    snap_seed.prepare_preview_seed(root)
+                run.assert_called_once()
+                self.assertFalse(installed.exists() or installed.is_symlink())
+                self.assertFalse(payload.exists())
+                self.assertEqual(unrelated.read_bytes(), b"keep this installed snap")
+
+    def test_preview_refuses_unrelated_installed_blob_or_symlink(self):
+        payload, installed = self.upstream_bootstrap_preseed()
+        manifest = payload.parent.parent / "seed.yaml"
+        manifest_before = manifest.read_bytes()
+        outside = Path(self.temporary.name) / "outside.snap"
+        outside.write_bytes(b"unrelated data")
+        for kind in ("file", "symlink", "directory"):
+            with self.subTest(kind=kind):
+                if kind == "file":
+                    installed.write_bytes(b"x" * payload.stat().st_size)
+                elif kind == "symlink":
+                    installed.symlink_to(outside)
+                else:
+                    installed.mkdir()
+                with patch.object(snap_seed.subprocess, "run") as run:
+                    with self.assertRaisesRegex(snap_seed.SeedError, "Installed installer snap|Unexpected installed"):
+                        snap_seed.prepare_preview_seed(self.root)
+                    run.assert_not_called()
+                self.assertEqual(manifest.read_bytes(), manifest_before)
+                self.assertTrue(payload.is_file())
+                self.assertEqual(outside.read_bytes(), b"unrelated data")
+                if kind == "directory":
+                    installed.rmdir()
+                else:
+                    installed.unlink()
+
+    def test_preview_does_not_follow_symlinked_installed_blob_directory(self):
+        payload, installed = self.upstream_bootstrap_preseed()
+        installed.parent.rmdir()
+        outside = Path(self.temporary.name) / "external"
+        outside.mkdir()
+        (outside / installed.name).write_bytes(payload.read_bytes())
+        installed.parent.symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(snap_seed.SeedError, "Unsafe preview snap directory"):
+            snap_seed.prepare_preview_seed(self.root)
+        self.assertTrue(payload.exists())
+        self.assertEqual((outside / installed.name).read_bytes(), self.snap.read_bytes())
+
+    def test_preview_never_removes_an_unlisted_installer_revision(self):
+        payload, installed = self.upstream_bootstrap_preseed()
+        unknown = installed.with_name("ubuntu-desktop-bootstrap_666.snap")
+        unknown.write_bytes(b"unknown revision")
+        with patch.object(snap_seed.subprocess, "run"):
+            with self.assertRaisesRegex(snap_seed.SeedError, "payload forbidden"):
+                snap_seed.prepare_preview_seed(self.root)
+        self.assertEqual(unknown.read_bytes(), b"unknown revision")
 
     def test_preview_rejects_orphan_and_installed_snap_payloads(self):
         self.preview_cloud_marker()
