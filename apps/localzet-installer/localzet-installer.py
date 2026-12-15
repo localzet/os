@@ -101,7 +101,8 @@ class InstallerChooser(Adw.Application):
         self.username: Gtk.Entry | None = None
         self.password: Gtk.Entry | None = None
         self.password_confirmation: Gtk.Entry | None = None
-        self.disks_by_row: dict[int, dict] = {}
+        # Keep each PyGObject wrapper alive as long as it represents a disk.
+        self.disks_by_row: dict[Gtk.ListBoxRow, dict] = {}
         self.current_plan: dict | None = None
         self.plan_request_id = 0
         self.busy = False
@@ -172,7 +173,7 @@ class InstallerChooser(Adw.Application):
         self.acknowledgement.set_label("Я понимаю, что все разделы и данные на выбранном диске будут удалены")
         _set_accessible_label(self.acknowledgement, "I understand this disk will be erased")
         self.acknowledgement.set_sensitive(False)
-        self.acknowledgement.connect("toggled", self._update_action_state)
+        self.acknowledgement.connect("toggled", self._refresh_action_state)
         body.append(self.acknowledgement)
 
         account_heading = Gtk.Label(label="Учётная запись")
@@ -194,7 +195,7 @@ class InstallerChooser(Adw.Application):
         ):
             fields.append(box)
             _set_accessible_label(entry, accessible_label)
-            entry.connect("changed", self._update_action_state)
+            entry.connect("changed", self._refresh_action_state)
         body.append(fields)
 
         body.append(_label(
@@ -327,27 +328,26 @@ class InstallerChooser(Adw.Application):
             _set_accessible_label(row, f"Target disk: {serial}")
         row.set_child(details)
         self.disk_list.append(row)
-        self.disks_by_row[id(row)] = disk
+        self.disks_by_row[row] = disk
 
     def _on_disk_selected(self, _listbox, row) -> None:
         self.plan_request_id += 1
         request_id = self.plan_request_id
-        if row is None:
-            self.current_plan = None
-            self._refresh_action_state()
-            return
-        disk = self.disks_by_row.get(id(row))
-        if not disk:
-            return
-        identity = str(disk.get("identity") or "")
-        if not IDENTITY_SERIAL.fullmatch(identity):
-            self._set_status("Для этого диска нет уникального серийного номера.", error=True)
-            return
+        # Never leave a stale plan actionable after a changed or rejected selection.
         self.current_plan = None
         if self.acknowledgement is not None:
             self.acknowledgement.set_active(False)
             self.acknowledgement.set_sensitive(False)
         self._refresh_action_state()
+        if self.summary is not None:
+            self.summary.set_text("Выберите доступный SSD, чтобы проверить его серийный номер и разделы.")
+        disk = self.disks_by_row.get(row)
+        if not disk or disk.get("status") != "manual_review_only":
+            return
+        identity = str(disk.get("identity") or "")
+        if not IDENTITY_SERIAL.fullmatch(identity):
+            self._set_status("Для этого диска нет уникального серийного номера.", error=True)
+            return
         if self.summary is not None:
             self.summary.set_text("Повторно проверяем идентификатор и текущую разметку…")
         self._set_status("Проверяем выбранный диск…")
