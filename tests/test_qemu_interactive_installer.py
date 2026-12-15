@@ -356,21 +356,37 @@ class InteractiveDiscoveryTests(unittest.TestCase):
     def test_autoinstall_evidence_requires_exact_marker_and_redacts_credentials(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "autoinstall.yaml"
+            canonical_serial = "0QEMU_QEMU_HARDDISK_LZ_UI_TARGET"
+            devices = {"blockdevices": [
+                {"type": "disk", "path": "/dev/sda", "serial": "LZ_UI_TARGET", "maj:min": "8:0"},
+                {"type": "disk", "path": "/dev/sdb", "serial": "LZ_UI_KEEP", "maj:min": "8:16"},
+            ]}
+
+            def read_properties(path, _timeout):
+                device = next(device for device in devices["blockdevices"] if device["path"] == path)
+                major, minor = device["maj:min"].split(":")
+                return {"DEVNAME": path, "DEVTYPE": "disk", "MAJOR": major, "MINOR": minor,
+                        "ID_SERIAL": f'0QEMU_QEMU_HARDDISK_{device["serial"]}',
+                        "ID_SCSI_SERIAL": device["serial"]}
+
             config = {
                 "version": 1,
                 "source": {"id": "localzet-desktop"},
                 "identity": {"username": "visual-test", "password": "$6$salt$" + "x" * 86},
-                "storage": {"layout": {"name": "direct", "match": {"serial": "LZ_UI_TARGET"}}},
+                "storage": {"layout": {"name": "direct", "match": {"serial": canonical_serial}}},
             }
             password_hash = config["identity"]["password"]
             body = json.dumps(config)
             with patch.object(evidence, "AUTOINSTALL_PATH", path):
                 path.write_text(evidence.AUTOINSTALL_MARKER + "\n" + body + "\n")
-                summary = evidence.autoinstall_summary()
+                summary = evidence.autoinstall_summary(devices, read_properties=read_properties)
                 self.assertEqual(summary["target_serial"], "LZ_UI_TARGET")
                 self.assertFalse(summary["interactive_sections"])
                 self.assertTrue(summary["password_hash_present"])
-                self.assertNotIn(password_hash, json.dumps(summary))
+                public = json.dumps(summary)
+                self.assertNotIn(password_hash, public)
+                self.assertNotIn(config["identity"]["username"], public)
+                self.assertNotIn(canonical_serial, public)
 
                 for raw in (
                     "# unknown marker\n" + body + "\n",
@@ -379,16 +395,19 @@ class InteractiveDiscoveryTests(unittest.TestCase):
                 ):
                     with self.subTest(raw=raw[:32]), self.assertRaises(RuntimeError):
                         path.write_text(raw)
-                        evidence.autoinstall_summary()
+                        evidence.autoinstall_summary(devices, read_properties=read_properties)
 
                 for invalid in (
                     config | {"interactive-sections": ["storage"]},
-                    config | {"storage": {"layout": {"name": "direct", "match": {"serial": "LZ_UI_UNKNOWN"}}}},
+                    config | {"storage": {"layout": {"name": "direct",
+                                                   "match": {"serial": "0QEMU_QEMU_HARDDISK_LZ_UI_KEEP"}}}},
+                    config | {"storage": {"layout": {"name": "direct",
+                                                   "match": {"serial": "LZ_UI_TARGET"}}}},
                 ):
-                    with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):
+                    with self.subTest(storage=invalid["storage"]), self.assertRaises(RuntimeError):
                         path.write_text(evidence.AUTOINSTALL_MARKER + "\n"
                                         + json.dumps(invalid) + "\n")
-                        evidence.autoinstall_summary()
+                        evidence.autoinstall_summary(devices, read_properties=read_properties)
 
     def test_post_handoff_summary_binds_exactly_one_configured_disk_to_target_serial(self):
         inventory = {"blockdevices": [
