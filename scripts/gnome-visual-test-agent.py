@@ -1963,8 +1963,28 @@ def _desktop_ready() -> dict:
     }
 
 
+def _application_icon_resolution(desktop_path: Path, lookup, theme_root: Path) -> dict:
+    result = {
+        "desktop": desktop_path.name, "icon": "", "resolved": None, "uses_upstream": False,
+    }
+    if not desktop_path.is_file():
+        return {**result, "problem": "missing-desktop-entry"}
+    entry = configparser.ConfigParser(interpolation=None)
+    entry.read(desktop_path, encoding="utf-8")
+    icon = entry.get("Desktop Entry", "Icon", fallback="")
+    result["icon"] = icon
+    if not icon:
+        return {**result, "problem": "missing-icon-key"}
+    resolved = lookup(icon)
+    result["resolved"] = str(resolved) if resolved is not None else None
+    if resolved is None:
+        return {**result, "problem": "unresolved-icon"}
+    if resolved.is_relative_to(theme_root):
+        return {**result, "problem": "local-icon-instead-of-upstream"}
+    return {**result, "uses_upstream": True}
+
+
 def _icon_resolution() -> dict:
-    import configparser
     import gi
     gi.require_version("Gtk", "4.0")
     from gi.repository import Gdk, Gio, Gtk
@@ -2018,6 +2038,17 @@ def _icon_resolution() -> dict:
             "uses_expected_upstream": uses_expected_upstream,
         })
 
+    def lookup_application_icon(icon_name: str) -> Path | None:
+        if not theme.has_icon(icon_name):
+            return None
+        paintable = theme.lookup_icon(
+            icon_name, None, 32, 1, Gtk.TextDirection.LTR,
+            Gtk.IconLookupFlags.NONE,
+        )
+        icon_file = paintable.get_file() if paintable else None
+        icon_path = icon_file.get_path() if icon_file else None
+        return Path(icon_path) if icon_path else None
+
     upstream = []
     for desktop_path in (
         Path("/usr/share/applications/org.gnome.Nautilus.desktop"),
@@ -2026,24 +2057,9 @@ def _icon_resolution() -> dict:
         Path("/usr/share/applications/org.gnome.Calculator.desktop"),
         Path("/usr/share/applications/org.gnome.TextEditor.desktop"),
     ):
-        if not desktop_path.is_file():
-            upstream.append({"desktop": desktop_path.name, "resolved": None})
-            continue
-        entry = configparser.ConfigParser(interpolation=None)
-        entry.read(desktop_path, encoding="utf-8")
-        icon_name = entry["Desktop Entry"].get("Icon", "")
-        paintable = theme.lookup_icon(
-            icon_name, None, 32, 1, Gtk.TextDirection.LTR,
-            Gtk.IconLookupFlags.NONE,
-        ) if icon_name else None
-        icon_file = paintable.get_file() if paintable else None
-        resolved = Path(icon_file.get_path()) if icon_file else None
-        upstream.append({
-            "desktop": desktop_path.name,
-            "icon": icon_name,
-            "resolved": str(resolved) if resolved else None,
-            "uses_upstream": bool(resolved and not resolved.is_relative_to(icon_root)),
-        })
+        upstream.append(
+            _application_icon_resolution(desktop_path, lookup_application_icon, icon_root)
+        )
     failures = []
     if theme_name != expected_icon_theme:
         failures.append(f"theme={theme_name!r}, expected={expected_icon_theme!r}")
@@ -2054,7 +2070,8 @@ def _icon_resolution() -> dict:
         for item in places if not item.get("uses_expected_upstream")
     )
     failures.extend(
-        f"application {item['desktop']} resolved to {item['resolved']!r}, expected upstream icon"
+        f"application {item['desktop']}: {item['problem']}, "
+        f"icon={item['icon']!r}, resolved={item['resolved']!r}; expected upstream icon"
         for item in upstream if not item.get("uses_upstream")
     )
     result = {

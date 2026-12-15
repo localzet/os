@@ -40,6 +40,49 @@ class LiveDefaultsTests(unittest.TestCase):
         self.assertIn('done <<< "$mount_targets"', assembler)
         self.assertNotIn("findmnt --list --noheadings --raw", assembler)
 
+    def test_verified_iso_apt_overlay_installs_and_checks_the_pinned_web_browser(self):
+        builder = (ROOT / "scripts/build-live-rootfs.sh").read_text(encoding="utf-8")
+        upstream = builder.split("    # The source ISO layers do not guarantee", 1)[1]
+        upstream = upstream.split("\nelse\n# Use a minimal GNOME stack", 1)[0]
+        self.assertIn("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg", upstream)
+        self.assertIn(
+            'chroot "$root" apt-get "${apt_options[@]}" install '
+            "--yes --no-install-recommends --no-upgrade lvm2 epiphany-browser\n",
+            upstream,
+        )
+        self.assertLess(
+            upstream.index("lvm2 epiphany-browser\n"),
+            upstream.index('if [[ "$profile" == live && "${LOCALZET_LIVE_VISUAL_TEST:-0}" == 1 ]]'),
+        )
+        self.assertIn("dpkg-query -W -f='${db:Status-Status}' epiphany-browser", upstream)
+        self.assertIn("/usr/share/applications/org.gnome.Epiphany.desktop", upstream)
+        self.assertIn("grep -Fxq 'Icon=org.gnome.Epiphany'", upstream)
+        self.assertIn('test -x "$(command -v "$executable")"', upstream)
+
+    def test_browser_icon_gate_distinguishes_missing_package_from_icon_failures(self):
+        resolve = runpy.run_path(
+            str(ROOT / "scripts/gnome-visual-test-agent.py"), run_name="visual_agent"
+        )["_application_icon_resolution"]
+        theme = Path("/usr/share/icons/Localzet")
+        expected = Path("/usr/share/icons/Yaru-blue/32x32/apps/org.gnome.Epiphany.png")
+        with tempfile.TemporaryDirectory() as work:
+            desktop = Path(work) / "org.gnome.Epiphany.desktop"
+            self.assertEqual(resolve(desktop, self.fail, theme)["problem"], "missing-desktop-entry")
+            desktop.write_text("[Desktop Entry]\nExec=epiphany %U\n", encoding="utf-8")
+            self.assertEqual(resolve(desktop, self.fail, theme)["problem"], "missing-icon-key")
+            desktop.write_text(
+                "[Desktop Entry]\nExec=epiphany %U\nIcon=org.gnome.Epiphany\n", encoding="utf-8"
+            )
+            self.assertEqual(resolve(desktop, lambda _: None, theme)["problem"], "unresolved-icon")
+            result = resolve(desktop, lambda _: theme / "web.svg", theme)
+            self.assertEqual(result["problem"], "local-icon-instead-of-upstream")
+            self.assertFalse(result["uses_upstream"])
+            result = resolve(desktop, lambda name: expected if name == expected.stem else None, theme)
+            self.assertEqual(result, {
+                "desktop": "org.gnome.Epiphany.desktop", "icon": "org.gnome.Epiphany",
+                "resolved": str(expected), "uses_upstream": True,
+            })
+
     def test_dock_default_pins_are_installed_live_applications(self):
         schema = ET.parse(
             ROOT / "extensions/localzet-shell@localzet.com/schemas/com.localzet.shell.gschema.xml"

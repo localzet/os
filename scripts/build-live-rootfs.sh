@@ -149,7 +149,8 @@ if [[ -n "$base_iso" ]]; then
     if [[ "$profile" == live && ! -x "$root/usr/lib/user-setup/user-setup-apply" ]]; then
         echo "Verified Live layer lacks Casper's user-setup helper" >&2; exit 2
     fi
-    # The source ISO layers do not guarantee Subiquity's LVM probe command.
+    # The source ISO layers do not guarantee Subiquity's LVM probe or the
+    # GNOME Web app pinned by Localzet. Keep both in the authenticated apt overlay.
     apt_sources=/tmp/localzet-live-packages.sources
     apt_lists=/tmp/localzet-live-apt-lists
     apt_sources_path="$root$apt_sources"
@@ -179,7 +180,28 @@ EOF
     rm -f -- "$root/etc/resolv.conf"
     install -m 0644 "$build/resolv.conf.host" "$root/etc/resolv.conf"
     chroot "$root" apt-get "${apt_options[@]}" update
-    chroot "$root" apt-get "${apt_options[@]}" install --yes --no-install-recommends --no-upgrade lvm2
+    chroot "$root" apt-get "${apt_options[@]}" install --yes --no-install-recommends --no-upgrade lvm2 epiphany-browser
+    if ! chroot "$root" /bin/sh -eu -s <<'VERIFY_PINNED_WEB'
+desktop=/usr/share/applications/org.gnome.Epiphany.desktop
+test "$(dpkg-query -W -f='${db:Status-Status}' epiphany-browser)" = installed
+test -s "$desktop"
+grep -Fxq 'Icon=org.gnome.Epiphany' "$desktop"
+executable="$(awk -F= '
+    $0 == "[Desktop Entry]" { entry = 1; next }
+    entry && /^\[/ { exit }
+    entry && $1 == "Exec" { split($2, parts, "[[:space:]]+"); print parts[1]; exit }
+' "$desktop")"
+case "$executable" in
+    epiphany|epiphany-browser|/usr/bin/epiphany|/usr/bin/epiphany-browser)
+        test -x "$(command -v "$executable")" ;;
+    *) exit 1 ;;
+esac
+dpkg-query -W -f='Pinned browser: ${Package} ${Version}\n' epiphany-browser
+VERIFY_PINNED_WEB
+    then
+        echo "The authenticated Ubuntu rootfs lacks the pinned GNOME Web launcher, executable, or icon key" >&2
+        exit 2
+    fi
     if [[ "$profile" == live && "${LOCALZET_LIVE_VISUAL_TEST:-0}" == 1 ]]; then
         chroot "$root" apt-get "${apt_options[@]}" install --yes --no-install-recommends --no-upgrade python3-pyatspi
         chroot "$root" /usr/bin/python3 -c 'import pyatspi; import gi'
