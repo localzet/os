@@ -108,8 +108,20 @@ INSTALLER_PAGES = {
     "software": ("third-party software", "proprietary software", "стороннее программное обеспечение", "проприетарное"),
     "storage": ("disk setup", "disk partitioning", "erase disk and install", "manual partitioning", "install alongside", "настройка диска", "разметка диска", "стереть диск", "ручная разметка", "ручная установка", "установить рядом"),
 }
+SOURCE_ONBOARDING_PAGES = {
+    "language", "accessibility", "keyboard", "network", "installer-update",
+    "try-install", "installation-mode", "applications", "software",
+}
+SOURCE_ADVANCE = {"next", "continue", "далее", "продолжить"}
+SOURCE_UPDATE_SKIP = {"skip", "пропустить"}
+SOURCE_INTERACTIVE_LABELS = {"interactive installation", "интерактивная установка"}
+SOURCE_AUTOMATED_LABELS = {
+    "automated with autoinstall file", "automated with landscape", "автоматическая установка",
+    "автоматизированно с помощью файла автоустановки", "автоматизированно с landscape",
+}
 INSTALLER_ACTIONS = {
     "next": {"next", "continue", "далее", "продолжить", "skip", "пропустить"},
+    "source-next": SOURCE_ADVANCE | SOURCE_UPDATE_SKIP,
 }
 STORAGE_OPTIONS = {
     "alongside": {
@@ -141,6 +153,7 @@ SELECTABLE_CONTROL_ROLES = {
 INSTALLER_ACTION_PAGES = {
     # Storage navigation is allowed only after an exact safe choice is verified.
     "next": set(INSTALLER_PAGES) - {"confirmation", "guided-storage"},
+    "source-next": SOURCE_ONBOARDING_PAGES,
 }
 INSTALLER_BRAND_TOKENS = ("ubuntu", "localzet")
 INSTALLER_APP_TOKENS = ("bootstrap", "install", "установ")
@@ -1242,6 +1255,27 @@ def _installer_select(page: str, option: str) -> dict:
             "selected_option": selected}
 
 
+
+def _require_interactive_install_mode(nodes, pyatspi):
+    """Refuse the source-route action unless the native interactive radio is selected."""
+    applicable = []
+    for node in nodes:
+        if _role_name(node) not in SELECTABLE_CONTROL_ROLES or not _is_showing(node):
+            continue
+        label = " ".join(_node_name(node).casefold().split())
+        for mode, labels in (("interactive", SOURCE_INTERACTIVE_LABELS),
+                             ("automated", SOURCE_AUTOMATED_LABELS)):
+            if any(label == name or label.startswith(name + " ") for name in labels):
+                checked = any(_has_accessible_state(node, state) for state in (
+                    pyatspi.STATE_CHECKED, pyatspi.STATE_SELECTED, pyatspi.STATE_PRESSED,
+                ))
+                applicable.append((mode, checked))
+                break
+    if ([checked for mode, checked in applicable if mode == "interactive"] != [True]
+            or any(mode == "automated" and checked for mode, checked in applicable)):
+        raise RuntimeError("native interactive installation mode is not independently verified")
+
+
 def _installer_action(action: str, page: str) -> dict:
     """Activate one fixed non-destructive Bootstrap action through AT-SPI."""
     import pyatspi
@@ -1270,13 +1304,19 @@ def _installer_action(action: str, page: str) -> dict:
         )
 
     nodes = list(_descendants(window))
-    accessible_text = " ".join(_node_name(node).casefold() for node in nodes)
+    if action == "source-next" and normalized_title != "localzet os":
+        raise RuntimeError("source setup requires the exact active Localzet OS Bootstrap window")
+    text_nodes = (node for node in nodes if _is_showing(node)) if action == "source-next" else nodes
+    accessible_text = " ".join(_node_name(node).casefold() for node in text_nodes)
     page_marker = next((marker for marker in INSTALLER_PAGES[page]
                         if marker in accessible_text), None)
     if page_marker is None:
         raise RuntimeError(f"active installer window does not expose the {page} page")
 
     selected_option = None
+    if action == "source-next" and page == "installation-mode":
+        _require_interactive_install_mode(nodes, pyatspi)
+        selected_option = "interactive"
     if page == "storage":
         selected_option = _selected_storage_option(nodes, pyatspi)
         if selected_option != "erase":
@@ -1286,6 +1326,9 @@ def _installer_action(action: str, page: str) -> dict:
         if selected_option != "none":
             raise RuntimeError("refusing Next unless no-encryption is visibly selected")
 
+    button_labels = INSTALLER_ACTIONS[action]
+    if action == "source-next":
+        button_labels = SOURCE_UPDATE_SKIP if page == "installer-update" else SOURCE_ADVANCE
     matches = []
     for node in nodes:
         if _role_name(node) not in {"button", "push button"}:
@@ -1293,7 +1336,7 @@ def _installer_action(action: str, page: str) -> dict:
         if not _is_showing(node) or not _has_accessible_state(node, pyatspi.STATE_ENABLED):
             continue
         name = _node_name(node)
-        if name.casefold() not in INSTALLER_ACTIONS[action]:
+        if name.casefold() not in button_labels:
             continue
         try:
             if node.queryAction().nActions >= 1:

@@ -66,6 +66,61 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         self.assertIn("skip", interactive.NEXT)
         self.assertIn("пропустить", interactive.NEXT)
 
+    def test_source_onboarding_replays_proven_route_and_stops_before_storage_action(self):
+        route = ("language", "accessibility", "keyboard", "network", "installer-update",
+                 "try-install", "installation-mode", "applications", "software", "storage")
+        initial = {"screen": "language", "active_frame": True}
+        boundary = {"screen": "storage", "active_frame": True, "ocr": "Настройка диска"}
+
+        def respond(operation, args):
+            self.assertEqual(operation, "installer_action")
+            self.assertEqual(args["action"], "source-next")
+            page = args["page"]
+            return {"action": args["action"], "page": page, "window": "Localzet OS",
+                    "button": "Пропустить" if page == "installer-update" else "Далее",
+                    "page_marker": interactive.SCREENS[page][0],
+                    "selected_option": "interactive" if page == "installation-mode" else None}
+
+        control = Mock()
+        control.call.side_effect = respond
+        actions = []
+        frames = [{"screen": page, "active_frame": True} for page in route[1:-1]] + [boundary]
+        with patch.object(interactive, "frame",
+                          side_effect=[{"screen": "loading", "active_frame": True}, *frames]), \
+             patch.object(interactive.time, "sleep"), patch.object(interactive.visual, "press") as press:
+            result = interactive.complete_bootstrap_source(
+                Mock(), control, Path("unused"), [], initial, actions,
+            )
+        self.assertIs(result, boundary)
+        self.assertEqual([x["page"] for x in actions], list(route[:-1]))
+        self.assertEqual(control.call.call_count, len(route) - 1)
+        self.assertNotIn("storage", interactive.ACCESSIBLE_ACTION_PAGES["source-next"])
+        self.assertNotIn("confirmation", interactive.ACCESSIBLE_ACTION_PAGES["source-next"])
+        press.assert_not_called()
+
+    def test_source_onboarding_never_retries_or_advances_unexpected_pages(self):
+        initial = {"screen": "language", "active_frame": True}
+        for unexpected in ("storage", "filesystem-encryption", "confirmation", "guided-storage",
+                           "software", "installation-mode", None):
+            with self.subTest(unexpected=unexpected):
+                result = {"window": "Localzet OS", "button": "Next"}
+                observation = {"screen": unexpected, "active_frame": True}
+                with patch.object(interactive, "activate_installer_action", return_value=result) as action, \
+                     patch.object(interactive, "frame", return_value=observation), \
+                     patch.object(interactive.time, "sleep"), self.assertRaises((RuntimeError, TimeoutError)):
+                    interactive.complete_bootstrap_source(
+                        Mock(), Mock(), Path("unused"), [], initial, [],
+                    )
+                self.assertEqual([x.args[1:] for x in action.call_args_list],
+                                 [("source-next", "language")])
+
+        with patch.object(interactive, "activate_installer_action") as action, \
+             self.assertRaisesRegex(RuntimeError, "language page"):
+            interactive.complete_bootstrap_source(
+                Mock(), Mock(), Path("unused"), [], {"screen": "storage", "active_frame": True}, [],
+            )
+        action.assert_not_called()
+
     def test_installer_actions_require_structured_guest_confirmation(self):
         class Control:
             selections = {"storage": "alongside", "filesystem-encryption": "encrypted"}

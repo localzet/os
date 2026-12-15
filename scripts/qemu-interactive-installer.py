@@ -33,6 +33,7 @@ CONTROL_SERIAL = "LZ_UI_KEEP"
 READONLY_SERIAL = "LZ_UI_READONLY"
 LUKS_SERIAL = "LZ_UI_LUKS"
 APPLIED_PLAN_ATTESTATION = "subiquity-applied-actions-v1"
+EXPECTED_SOURCE_ID = "localzet-desktop"
 CONSOLE = re.compile(r"gnu grub|kernel panic|display output is not active|systemd\s*\[\s*1\s*\]|\btty\d+\b|login:|run a command", re.I)
 SCREENS = {
     "confirmation": ("ready to install", "review your choices", "confirm installation", "write changes to disk", "готово к установке", "просмотрите свой выбор", "подтвердите установку", "записать изменения"),
@@ -58,6 +59,8 @@ INSTALLER_GUEST_FLOW_TIMEOUT = 370
 # The independent guest review check is bounded at 120 s.
 INSTALLER_REVIEW_STATE_RPC_TIMEOUT = 130
 INSTALLER_TAB_LIMIT = 12
+SOURCE_ONBOARDING_TIMEOUT = 240
+SOURCE_FRAME_ATTEMPTS = 6
 INSTALLER_WARNING = (
     "Я понимаю, что все разделы и данные на диске "
     f"serial:{TARGET_SERIAL} будут удалены"
@@ -364,13 +367,34 @@ def frame(qmp, output, name, records):
     return record
 
 
+# Pinned Bootstrap 665 onboarding only. CodecsAndDrivers.Next saves the
+# chosen install source; the first StoragePage load merely reads the model.
+# The historical route is proven in real BIOS and UEFI frames (run #559).
+SOURCE_NEXT = {
+    "language": {"accessibility", "keyboard"},
+    "accessibility": {"keyboard"},
+    "keyboard": {"network"},
+    "network": {"installer-update", "try-install", "installation-mode", "applications", "software"},
+    "installer-update": {"try-install", "installation-mode", "applications", "software"},
+    "try-install": {"installation-mode", "applications", "software"},
+    "installation-mode": {"applications", "software"},
+    "applications": {"software"},
+    "software": {"storage"},
+}
+SOURCE_BUTTONS = {"next", "continue", "далее", "продолжить"}
+SOURCE_UPDATE_SKIP = {"skip", "пропустить"}
+SOURCE_STORAGE_TITLES = {"disk setup", "настройка диска"}
+
+
 ACCESSIBLE_ACTION_BUTTONS = {
     "next": NEXT,
+    "source-next": SOURCE_BUTTONS | SOURCE_UPDATE_SKIP,
 }
 ACCESSIBLE_ACTION_PAGES = {
     "next": set(SCREENS) - {
         "confirmation", "guided-storage", "loading",
     },
+    "source-next": set(SOURCE_NEXT),
 }
 STORAGE_OPTIONS = {"alongside", "erase", "manual"}
 KNOWN_INSTALLER_OPTIONS = {
@@ -500,6 +524,49 @@ def wait_for_installer(qmp, output, records, timeout=360):
         time.sleep(6)
     raise RuntimeError("upstream autostart did not reach a recognized installer page; no relaunch or input")
 
+
+
+
+def complete_bootstrap_source(qmp, agent, output, records, initial, actions,
+                              timeout=SOURCE_ONBOARDING_TIMEOUT):
+    """Use only the genuine onboarding wizard, stopping on first storage view."""
+    current = initial
+    deadline = time.monotonic() + timeout
+    if not current.get("active_frame") or current.get("screen") != "language":
+        raise RuntimeError("expected the active Bootstrap language page before source setup")
+    for step in range(len(SOURCE_NEXT)):
+        page = current["screen"]
+        if page not in SOURCE_NEXT or not current.get("active_frame") or time.monotonic() >= deadline:
+            raise RuntimeError("Bootstrap source setup stopped on an unapproved or expired page")
+        result = activate_installer_action(agent, "source-next", page)
+        labels = SOURCE_UPDATE_SKIP if page == "installer-update" else SOURCE_BUTTONS
+        if (result.get("window") != "Localzet OS" or result.get("button", "").casefold() not in labels
+                or (page == "installation-mode" and result.get("selected_option") != "interactive")):
+            raise RuntimeError("Bootstrap did not attest the expected non-storage onboarding action")
+        actions.append(result)
+
+        for attempt in range(SOURCE_FRAME_ATTEMPTS):
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Bootstrap source setup did not finish in time")
+            time.sleep(2)
+            observed = frame(qmp, output, f"01-source-{step:02d}-{attempt:02d}", records)
+            screen = observed.get("screen")
+            if not observed.get("active_frame") or screen in {None, "loading", page}:
+                continue  # Inspect frames only; never retry the action.
+            if screen not in SOURCE_NEXT[page]:
+                raise RuntimeError("Bootstrap source setup reached an unexpected wizard page")
+            if screen == "storage":
+                text = " ".join(observed.get("ocr", "").casefold().split())
+                if (page != "software" or not any(title in text for title in SOURCE_STORAGE_TITLES)):
+                    raise RuntimeError("could not prove the initial, read-only Bootstrap storage page")
+                return observed
+            current = observed
+            break
+        else:
+            raise TimeoutError("no verified Bootstrap source page transition")
+    raise RuntimeError("Bootstrap source setup did not reach the storage boundary")
+
+
 def capture_chooser_and_acknowledge(qmp, agent, output, records, report):
     """Drive only the focused, unchecked warning for the disposable test SSD."""
     def stage(name, selected, timeout):
@@ -603,12 +670,17 @@ def main():
                 # The guest test channel follows the actual Localzet UI and
                 # stages only a serial-bound review. It never confirms install.
                 initial = wait_for_installer(qmp, args.out, records)
-                if not initial["active_frame"]:
-                    raise RuntimeError("upstream Bootstrap is not visible before handoff")
-                capture_chooser_and_acknowledge(qmp, agent, args.out, records, report)
+                report["source_onboarding_actions"] = []
+                source_boundary = complete_bootstrap_source(
+                    qmp, agent, args.out, records, initial, report["source_onboarding_actions"],
+                )
+                report["source_storage_boundary_frame"] = source_boundary["file"]
                 baseline = wait_for_handoff_record(evidence_file, process, timeout=60, phase="pre-handoff")
-                if baseline.get("graph_attestation_ready") is not True:
-                    raise RuntimeError("no untouched pre-handoff storage action baseline")
+                if (baseline.get("graph_attestation_ready") is not True
+                        or baseline.get("source_id") != EXPECTED_SOURCE_ID):
+                    raise RuntimeError("no untouched storage baseline for the expected Localzet source")
+                report["pre_handoff_source_id"] = baseline["source_id"]
+                capture_chooser_and_acknowledge(qmp, agent, args.out, records, report)
                 report["handoff_ui"] = agent.call(
                     "installer_prepare_test", timeout=INSTALLER_GUEST_FLOW_TIMEOUT,
                 )

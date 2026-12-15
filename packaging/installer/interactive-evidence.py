@@ -32,8 +32,10 @@ SOCKET = "/run/subiquity/socket"
 SNAP_SOCKET = "/run/snapd.socket"
 SNAP_ENDPOINT = "/v2/snaps/ubuntu-desktop-bootstrap"
 GUIDED_DISCOVERY = "/storage/v2/guided?wait=false"
+SOURCE_PATH = "/source"
+EXPECTED_SOURCE_ID = "localzet-desktop"
 STATUS_ENDPOINT = STATUS_PATH
-ENDPOINTS = {ACTIONS_PATH, STORAGE_PATH, STATUS_PATH, GUIDED_DISCOVERY}
+ENDPOINTS = {ACTIONS_PATH, STORAGE_PATH, STATUS_PATH, GUIDED_DISCOVERY, SOURCE_PATH}
 READONLY_ENDPOINTS = {SOCKET: ENDPOINTS, SNAP_SOCKET: {SNAP_ENDPOINT}}
 MAX_RESPONSE = 1024 * 1024
 TARGET_SERIAL = "LZ_UI_TARGET"
@@ -152,7 +154,7 @@ def autoinstall_summary(devices, *, read_properties=None):
     username = identity.get("username") if isinstance(identity, dict) else None
     if (config.get("version") != 1
             or not isinstance(source, dict)
-            or source.get("id") != "localzet-desktop"
+            or source.get("id") != EXPECTED_SOURCE_ID
             or not isinstance(serial, str)
             or not isinstance(match, dict) or set(match) != {"serial"}
             or not isinstance(layout, dict)
@@ -200,6 +202,15 @@ def public_state(value, accepted):
     return value if isinstance(value, str) and value in accepted else "UNRECOGNIZED"
 
 
+def expected_localzet_source(record):
+    """Match the single default source compiled into this instrumented Live ISO."""
+    items = record.get("sources")
+    return (record.get("current_id") == EXPECTED_SOURCE_ID
+            and isinstance(items, list) and len(items) == 1
+            and isinstance(items[0], dict) and items[0].get("id") == EXPECTED_SOURCE_ID
+            and items[0].get("default") is True)
+
+
 def inspect_pre_handoff(read_json):
     """Observe the existing preconditions without ever exporting raw API data."""
     initial = read_json(STATUS_PATH)
@@ -227,10 +238,14 @@ def inspect_pre_handoff(read_json):
     if diagnostic["blockers"]:
         return None, diagnostic
 
+    source = read_json(SOURCE_PATH)
     repeated = read_json(ACTIONS_PATH)
+    repeated_source = read_json(SOURCE_PATH)
     final = read_json(STATUS_PATH)
+    source_ok = (expected_localzet_source(source) and expected_localzet_source(repeated_source))
     diagnostic.update({
         "repeated_graph_status": public_state(repeated.get("status"), PROBE_STATES),
+        "exact_localzet_source": source_ok,
         "original_actions_unchanged": graph.get("orig_config") == repeated.get("orig_config"),
         "applied_actions_unchanged": graph.get("config") == repeated.get("config"),
         "closing_state": public_state(final.get("state"), PUBLIC_BACKEND_STATES),
@@ -239,6 +254,8 @@ def inspect_pre_handoff(read_json):
     })
     if graph != repeated:
         diagnostic["blockers"].append("graph-changed")
+    if not source_ok:
+        diagnostic["blockers"].append("wrong-source")
     if not stable_waiting(final, post=False):
         diagnostic["blockers"].append("closing-status")
     verified = None if diagnostic["blockers"] else (graph, storage, guided)
@@ -292,6 +309,7 @@ def main():
                     emit(channel, {"type": "storage", "phase": "pre-handoff",
                                    "snap": snap, "inventory": devices,
                                    "live_source": media, "graph_attestation_ready": True,
+                                   "source_id": EXPECTED_SOURCE_ID,
                                    "storage": {key: storage.get(key) for key in
                                                ("status", "disks", "install_minimum_size")},
                                    "guided": {"status": guided["status"],

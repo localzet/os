@@ -20,6 +20,9 @@ SPEC.loader.exec_module(evidence)
 
 
 CANONICAL_SERIAL = "0QEMU_QEMU_HARDDISK_LZ_UI_TARGET"
+EXPECTED_SOURCE = {"current_id": "localzet-desktop", "sources": [
+    {"id": "localzet-desktop", "default": True, "name": "private label"},
+]}
 
 
 def config(serial=CANONICAL_SERIAL):
@@ -100,6 +103,10 @@ class AutoinstallHandoffEvidenceTests(unittest.TestCase):
             ("other-graph-field", ["graph-changed"]),
             ("closing-state", ["closing-status"]),
             ("closing-interactive", ["closing-status"]),
+            ("wrong-source", ["wrong-source"]),
+            ("changed-source", ["wrong-source"]),
+            ("duplicate-source", ["wrong-source"]),
+            ("source-not-default", ["wrong-source"]),
         ):
             with self.subTest(fault=fault):
                 _devices, first, _after, projection = example()
@@ -107,6 +114,8 @@ class AutoinstallHandoffEvidenceTests(unittest.TestCase):
                 initial = {"state": "WAITING", "interactive": True,
                            "error": "private backend diagnostic"}
                 closing = initial.copy()
+                source = json.loads(json.dumps(EXPECTED_SOURCE))
+                repeated_source = json.loads(json.dumps(EXPECTED_SOURCE))
                 guided = {"status": "DONE", "configured": None,
                           "targets": [{"label": "private disk label"}]}
                 if fault == "initial-state":
@@ -129,11 +138,20 @@ class AutoinstallHandoffEvidenceTests(unittest.TestCase):
                     closing["state"] = "RUNNING"
                 elif fault == "closing-interactive":
                     closing["interactive"] = False
+                elif fault == "wrong-source":
+                    source["current_id"] = "private other source"
+                elif fault == "changed-source":
+                    repeated_source["current_id"] = "private changed source"
+                elif fault == "duplicate-source":
+                    source["sources"].append(source["sources"][0])
+                elif fault == "source-not-default":
+                    source["sources"][0]["default"] = "private malformed default flag"
                 replies = {
                     evidence.STATUS_PATH: [initial, closing],
                     evidence.ACTIONS_PATH: [first, graph],
                     evidence.STORAGE_PATH: [projection],
                     evidence.GUIDED_DISCOVERY: [guided],
+                    evidence.SOURCE_PATH: [source, repeated_source],
                 }
                 read_json = mock.Mock(side_effect=lambda path: replies[path].pop(0))
                 snapshot, report = evidence.inspect_pre_handoff(read_json)
@@ -155,7 +173,8 @@ class AutoinstallHandoffEvidenceTests(unittest.TestCase):
                     self.assertEqual(snapshot, (first, projection, guided))
                     self.assertEqual([call.args[0] for call in read_json.call_args_list], [
                         evidence.STATUS_PATH, evidence.ACTIONS_PATH, evidence.STORAGE_PATH,
-                        evidence.GUIDED_DISCOVERY, evidence.ACTIONS_PATH, evidence.STATUS_PATH,
+                        evidence.GUIDED_DISCOVERY, evidence.SOURCE_PATH, evidence.ACTIONS_PATH,
+                        evidence.SOURCE_PATH, evidence.STATUS_PATH,
                     ])
 
 
@@ -170,6 +189,7 @@ class AutoinstallHandoffEvidenceTests(unittest.TestCase):
             evidence.ACTIONS_PATH: [pre, pre, post, post],
             evidence.STORAGE_PATH: [projection, projection, projection],
             evidence.GUIDED_DISCOVERY: [{"status": "DONE", "configured": None, "targets": []}],
+            evidence.SOURCE_PATH: [EXPECTED_SOURCE, EXPECTED_SOURCE],
         }
         get = mock.Mock(side_effect=lambda path: replies[path].pop(0))
         staged_path = mock.Mock()
@@ -199,6 +219,11 @@ class AutoinstallHandoffEvidenceTests(unittest.TestCase):
         self.assertEqual(check["blockers"], [])
         self.assertEqual(check["initial_state"], "WAITING")
         self.assertEqual(check["closing_state"], "WAITING")
+        baseline = next(x for x in records if x.get("phase") == "pre-handoff")
+        self.assertEqual(baseline["source_id"], "localzet-desktop")
+        self.assertIs(check["exact_localzet_source"], True)
+        self.assertNotIn("private label", channel.getvalue())
+        self.assertEqual(get.call_args_list.count(mock.call(evidence.SOURCE_PATH)), 2)
         self.assertEqual(get.call_args_list.count(mock.call(evidence.GUIDED_DISCOVERY)), 1)
         self.assertEqual(records[-1]["target"]["attestation"], "subiquity-applied-actions-v1")
         self.assertNotIn("guided", records[-1])
@@ -220,6 +245,9 @@ class AutoinstallHandoffEvidenceTests(unittest.TestCase):
 
     def test_meta_status_is_get_only_and_explicitly_allowlisted(self):
         self.assertIn(evidence.STATUS_ENDPOINT, evidence.ENDPOINTS)
+        self.assertIn(evidence.SOURCE_PATH, evidence.ENDPOINTS)
+        with self.assertRaisesRegex(ValueError, "unapproved"):
+            evidence.get_json(evidence.SOURCE_PATH, path=evidence.SNAP_SOCKET)
         with self.assertRaisesRegex(ValueError, "unapproved"):
             evidence.get_json("/meta/confirm")
 

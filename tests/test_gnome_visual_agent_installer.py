@@ -157,6 +157,60 @@ class InstallerAccessibilityTests(unittest.TestCase):
         self.assertEqual(result["page_marker"], "какие приложения хотели бы установить")
         self.assertEqual(result["button"], "Next")
 
+    def test_source_onboarding_requires_the_exact_active_title_and_visible_page(self):
+        with self.assertRaisesRegex(RuntimeError, "exact active Localzet OS"):
+            agent._installer_action("source-next", "language")
+        self.window.name = "Localzet OS"
+        self.label.states.remove("showing")
+        with self.assertRaisesRegex(RuntimeError, "does not expose"):
+            agent._installer_action("source-next", "language")
+        self.assertEqual(self.button.action.calls, 0)
+        self.label.states.add("showing")
+        result = agent._installer_action("source-next", "language")
+        self.assertEqual(result["action"], "source-next")
+        self.assertEqual(self.button.action.calls, 1)
+
+    def test_source_onboarding_only_skips_updates_and_never_uses_install_or_storage_buttons(self):
+        self.window.name = "Localzet OS"
+        self.label.name = "Доступно обновление для программы установки"
+        update = Node("Update", "push button", states={"showing", "enabled"}, actions=1)
+        self.window.children.append(update)
+        self.nodes.append(update)
+        with self.assertRaisesRegex(RuntimeError, "found 0"):
+            agent._installer_action("source-next", "installer-update")
+        self.button.name = "Пропустить"
+        result = agent._installer_action("source-next", "installer-update")
+        self.assertEqual(result["button"], "Пропустить")
+        self.assertEqual(update.action.calls, 0)
+        self.assertEqual(self.button.action.calls, 1)
+        for page in ("storage", "guided-storage", "filesystem-encryption", "confirmation"):
+            with self.subTest(page=page), self.assertRaises(agent.RequestError):
+                agent.validate_request({"id": 9, "op": "installer_action",
+                                        "args": {"action": "source-next", "page": page}})
+        with self.assertRaises(agent.RequestError):
+            agent._installer_action("source-next", "storage")
+        self.assertEqual(self.button.action.calls, 1)
+
+    def test_source_onboarding_refuses_automated_or_ambiguous_installer_selection(self):
+        self.window.name = "Localzet OS"
+        self.label.name = "Интерактивная установка"
+        interactive = Node("Интерактивная установка", "radio button", states={"showing"})
+        automated = Node("Automated with Landscape", "radio button", states={"showing", "checked"})
+        self.window.children.extend([interactive, automated])
+        self.nodes.extend([interactive, automated])
+        with self.assertRaisesRegex(RuntimeError, "interactive installation mode"):
+            agent._installer_action("source-next", "installation-mode")
+        interactive.states.add("checked")
+        with self.assertRaisesRegex(RuntimeError, "interactive installation mode"):
+            agent._installer_action("source-next", "installation-mode")
+        self.assertEqual(self.button.action.calls, 0)
+        automated.states.remove("checked")
+        result = agent._installer_action("source-next", "installation-mode")
+        self.assertEqual(result["selected_option"], "interactive")
+        self.assertEqual(self.button.action.calls, 1)
+        self.assertEqual(interactive.action.calls, 0)
+        self.assertEqual(automated.action.calls, 0)
+
     def test_storage_page_refuses_next_when_alongside_is_selected(self):
         self.label.name = "Настройка диска Установить Ubuntu рядом с другими разделами"
         alongside = Node("Установить Ubuntu рядом с другими разделами", "radio button",

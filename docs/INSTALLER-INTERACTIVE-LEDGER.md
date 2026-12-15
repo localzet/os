@@ -258,3 +258,28 @@ before hashing the password and immediately before staging the root-only
 configuration. This limits the development flow to unused disks; it is not
 a protection against changes after staging or a physical write-boundary
 validation. Mounted, read-only and encrypted devices remain blocked.
+
+## #577: configure the genuine Bootstrap source before opening the chooser
+
+[Run #577](https://github.com/localzet/os/actions/runs/49651339980) reached
+`WAITING` and interactive mode in BIOS and UEFI, but all three storage
+queries remained `PROBING`. No Localzet handoff or final confirmation ran;
+all four disposable disk hashes matched in each VM. Both separate automated
+installs booted without the ISO with unchanged control disks.
+
+Bootstrap 665's [source model](https://github.com/canonical/ubuntu-desktop-provision/blob/fc9a9699bc775fc1d4fbabc74322e1d5fc3b1ff8/apps/ubuntu_bootstrap/lib/pages/source/source_model.dart)
+saves the install source on the preceding software page. The pinned
+[Subiquity probe](https://github.com/canonical/subiquity/blob/e3ba1544aea0f861ab28e3dd3952737bf0bd151c/subiquity/server/controllers/filesystem.py#L462-L508)
+cannot complete guided readiness first. The CI path now follows only genuine
+Bootstrap onboarding up to the *first view* of its storage page. It never
+selects a native storage mode, advances from that page, or simulates source
+configuration. The unchanged preflight also requires read-only evidence of
+the exact `localzet-desktop` source before opening the separate Localzet
+chooser.
+
+This adds no new product automation: for the experimental live handoff, first
+complete native Bootstrap onboarding through the software page, then open
+the Localzet chooser at the unmodified storage screen. Do not select or advance
+native storage. The new route still requires fresh BIOS and UEFI CI. It is
+not an acceptance of the final review, write boundary, cancellation, or
+physical-disk installation.
