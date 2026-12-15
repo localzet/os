@@ -190,3 +190,22 @@ candidate has passed 517 repository tests, four installer UI contract tests,
 shell syntax checks locally. The fresh BIOS/UEFI runtime run at this commit is
 still pending; do not mark the interactive installer accepted or enable
 physical installation before inspecting those results and the actual frames.
+
+## #567: Live chooser activation blocked before disk selection
+
+[Run #567](https://github.com/localzet/os/actions/runs/49035019480) on
+`8a669b1` passed the separate BIOS and UEFI autoinstall and detached boot
+checks; both full control-image hashes matched before and after. The
+[interactive evidence](https://github.com/localzet/os/actions/runs/49035019480/artifacts/16645576609)
+shows a crash reporter on UEFI and an authentication prompt for crash
+diagnostics on BIOS. Neither reached the target selector. In each guest
+all four whole-image hashes matched, no final confirmation was sent, and
+the completed backend snapshot was missing.
+
+Source review found that GTK activation referenced a nonexistent
+`_update_action_state` callback. The candidate binds the existing
+`_refresh_action_state`, retains each actual disk row rather than its
+transient Python ID, and clears stale plan/consent on a changed or rejected
+selection. Headless regression tests exercise these paths; they do not
+substitute for real QMP evidence. Fresh interactive, partition-plan,
+cancellation, backend and hardware acceptance remain outstanding.
