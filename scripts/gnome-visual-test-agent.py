@@ -175,7 +175,7 @@ INSTALLER_REVIEW_STATE_TIMEOUT = 120.0
 PREPARE_DIAGNOSTIC_CODES = {
     "restart-rejected", "restart-transport", "restart-response",
     "review-timeout", "review-backend-error", "review-state", "review-interactive",
-    "review-probe", "review-target", "review-unverified",
+    "review-probe", "review-target", "review-unverified", "review-baseline",
 }
 PREPARE_DIAGNOSTIC_LABEL = "Не удалось безопасно подготовить проверку Ubuntu. Код: {}."
 # Match public, static GTK status labels only. Never return arbitrary UI text.

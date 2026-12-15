@@ -32,6 +32,7 @@ TARGET_SERIAL = "LZ_UI_TARGET"
 CONTROL_SERIAL = "LZ_UI_KEEP"
 READONLY_SERIAL = "LZ_UI_READONLY"
 LUKS_SERIAL = "LZ_UI_LUKS"
+APPLIED_PLAN_ATTESTATION = "subiquity-applied-actions-v1"
 CONSOLE = re.compile(r"gnu grub|kernel panic|display output is not active|systemd\s*\[\s*1\s*\]|\btty\d+\b|login:|run a command", re.I)
 SCREENS = {
     "confirmation": ("ready to install", "review your choices", "confirm installation", "write changes to disk", "готово к установке", "просмотрите свой выбор", "подтвердите установку", "записать изменения"),
@@ -152,29 +153,30 @@ def read_evidence(path):
     return records
 
 
-def wait_for_handoff_record(path, process, timeout=HANDOFF_TIMEOUT):
+def wait_for_handoff_record(path, process, timeout=HANDOFF_TIMEOUT, *, phase="post-handoff"):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         records = read_evidence(path)
         record = next((item for item in reversed(records)
                        if item.get("type") == "storage"
-                       and item.get("phase") == "post-handoff"), None)
+                       and item.get("phase") == phase), None)
         if record is not None:
             return record
         if process.poll() is not None:
-            raise RuntimeError("QEMU exited before the post-handoff evidence arrived")
+            raise RuntimeError(f"QEMU exited before {phase} storage evidence arrived")
         time.sleep(1)
-    raise TimeoutError("Localzet installer handoff did not reach Subiquity review")
+    raise TimeoutError(f"Subiquity {phase} storage evidence was not observed")
 
 
 def assess_backend(record):
     """Observe actual guided eligibility, not permission to write or manual refusal."""
     if record.get("type") != "storage":
         raise ValueError("missing completed backend snapshot")
-    if record.get("phase") != "post-handoff":
-        raise ValueError("backend snapshot must be post-handoff")
+    if record.get("phase") != "pre-handoff":
+        raise ValueError("guided discovery snapshot must be pre-handoff")
     storage, guided = record["storage"], record["guided"]
-    if storage.get("status") != "DONE" or guided.get("status") != "DONE":
+    if (storage.get("status") != "DONE" or guided.get("status") != "DONE"
+            or guided.get("configured_present") is not False):
         raise ValueError("backend probe not completed")
     devices = record["inventory"]["blockdevices"]
     expected = {TARGET_SERIAL, CONTROL_SERIAL, READONLY_SERIAL, LUKS_SERIAL}
@@ -252,7 +254,7 @@ def assess_backend(record):
             "manual_path_unverified": True, "write_boundary_verified": False}
 
 
-def require_post_handoff_evidence(record, target_serial, hashes_before, hashes_after):
+def require_post_handoff_evidence(record, target_serial, hashes_before, hashes_after, *, firmware):
     """Require a real final-review screen and unchanged disposable disks."""
     if not isinstance(record, dict) or record.get("type") != "storage":
         raise ValueError("missing post-handoff installer evidence")
@@ -266,8 +268,22 @@ def require_post_handoff_evidence(record, target_serial, hashes_before, hashes_a
     target = record.get("target")
     if (not isinstance(config, dict) or config.get("target_serial") != target_serial
             or not isinstance(target, dict) or target.get("target_serial") != target_serial
-            or target.get("configured_target_count") != 1):
-        raise ValueError("autoinstall target is not bound to the selected serial")
+            or type(target.get("configured_target_count")) is not int
+            or target.get("configured_target_count") != 1
+            or target.get("attestation") != APPLIED_PLAN_ATTESTATION
+            or target.get("partition_table") != "gpt"
+            or firmware not in {"bios", "uefi"} or target.get("bootloader") != firmware.upper()
+            or not isinstance(target.get("configured_disk_id"), str)
+            or not target["configured_disk_id"]):
+        raise ValueError("applied storage plan is not bound to the selected serial")
+    partitions = target.get("partitions")
+    boot_kind = "efi-system" if firmware == "uefi" else "bios-grub"
+    if (not isinstance(partitions, list) or len(partitions) != 2
+            or any(not isinstance(part, dict) or type(part.get("size_bytes")) is not int
+                   or part["size_bytes"] <= 0 or type(part.get("number")) is not int
+                   or part["number"] != number or part.get("role") != role
+                   for part, number, role in zip(partitions, (1, 2), (boot_kind, "ext4-root")))):
+        raise ValueError("applied storage plan is missing the exact root and firmware partitions")
 
     ui = record.get("ui")
     if (not isinstance(ui, dict) or ui.get("page") != "confirmation"
@@ -289,6 +305,14 @@ def require_post_handoff_evidence(record, target_serial, hashes_before, hashes_a
             or not isinstance(frame_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", frame_hash)
             or resolution != [WIDTH, HEIGHT]):
         raise ValueError("QMP framebuffer does not prove the active confirmation screen")
+    ocr = frame_record.get("ocr")
+    if not isinstance(ocr, str):
+        raise ValueError("Missing framebuffer text for the final review")
+    ocr = ocr.casefold()
+    firmware_words = ("efi",) if firmware == "uefi" else ("bios", "grub")
+    if (not all(word in ocr for word in (target_serial.casefold(), "gpt", "ext4"))
+            or not any(word in ocr for word in firmware_words)):
+        raise ValueError("QMP review does not visibly show the selected target and partition/boot plan")
 
     hashes_valid = (
         isinstance(hashes_before, dict) and bool(hashes_before)
@@ -582,6 +606,9 @@ def main():
                 if not initial["active_frame"]:
                     raise RuntimeError("upstream Bootstrap is not visible before handoff")
                 capture_chooser_and_acknowledge(qmp, agent, args.out, records, report)
+                baseline = wait_for_handoff_record(evidence_file, process, timeout=60, phase="pre-handoff")
+                if baseline.get("graph_attestation_ready") is not True:
+                    raise RuntimeError("no untouched pre-handoff storage action baseline")
                 report["handoff_ui"] = agent.call(
                     "installer_prepare_test", timeout=INSTALLER_GUEST_FLOW_TIMEOUT,
                 )
@@ -592,12 +619,12 @@ def main():
                 storage_record["final_confirmation_started"] = False
                 review_frame = frame(qmp, args.out, "07-final-review", records)
                 storage_record["frame"] = review_frame
-                report["status"] = "serial-bound-final-review-captured"
                 report["target_serial"] = TARGET_SERIAL
                 report["final_review"] = require_post_handoff_evidence(
                     storage_record, TARGET_SERIAL, report["before"],
-                    {p.name: digest(p) for p in disks},
+                    {p.name: digest(p) for p in disks}, firmware=args.firmware,
                 )
+                report["status"] = "serial-bound-final-review-captured"
                 report["confirmation_ui"] = storage_record["ui"]
                 report["storage_phase"] = storage_record["phase"]
                 report["installer_state"] = storage_record["installer_state"]
@@ -623,7 +650,8 @@ def main():
                 if qmp:
                     qmp.close()
                 guest_records = read_evidence(evidence_file)
-                storage_record = next((r for r in guest_records if r.get("type") == "storage"), None)
+                storage_record = next((r for r in guest_records if r.get("type") == "storage"
+                                       and r.get("phase") == "pre-handoff"), None)
                 try:
                     report["backend_assessment"] = assess_backend(storage_record or {})
                 except (KeyError, TypeError, ValueError) as error:
@@ -635,7 +663,7 @@ def main():
                     raise RuntimeError("a disposable disk changed before final confirmation")
                 if "error" not in report:
                     # In this path `guided.targets` are potential choices;
-                    # only Subiquity's configured serial-bound plan is active.
+                    # only Subiquity's attested applied model is active.
                     if ("backend_assessment_error" in report
                             and report.get("status") != "serial-bound-final-review-captured"):
                         raise RuntimeError(report["backend_assessment_error"])

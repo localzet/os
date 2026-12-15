@@ -1,8 +1,13 @@
 """Read-only evidence checks for runtime serial-bound installer handoff."""
+import contextlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import unittest
+from unittest import mock
+
+from test_installer_applied_plan import BINDING, example
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,50 +87,60 @@ class AutoinstallHandoffEvidenceTests(unittest.TestCase):
             path.unlink(missing_ok=True)
             evidence.AUTOINSTALL_PATH = original
 
-    def test_configured_storage_target_must_resolve_to_selected_serial(self):
-        payload = {"blockdevices": [
-            disk("/dev/vda", "LZ_UI_TARGET"), disk("/dev/vdb", "LZ_UI_KEEP"),
-        ]}
-        storage = {"disks": [
-            {"id": "disk-vda", "path": "/dev/vda"},
-            {"id": "disk-vdb", "path": "/dev/vdb"},
-        ]}
-        guided = {"configured": {"target": {"disk_id": "disk-vda"}}}
-        result = evidence.post_handoff_storage_summary(
-            payload, storage, guided, "LZ_UI_TARGET"
-        )
-        self.assertEqual(result["configured_target_count"], 1)
-        self.assertEqual(result["target_serial"], "LZ_UI_TARGET")
-        guided["configured"] = {"targets": [
-            {"disk_id": "disk-vda"}, {"disk_id": "disk-vdb"},
-        ]}
-        with self.assertRaisesRegex(RuntimeError, "exactly one disk"):
-            evidence.post_handoff_storage_summary(
-                payload, storage, guided, "LZ_UI_TARGET"
-            )
-
-    def test_configured_target_rejects_disk_id_mismatch(self):
-        payload = {"blockdevices": [disk("/dev/vda", "LZ_UI_TARGET")]}
-        storage = {"disks": [{"id": "disk-vda", "path": "/dev/vda"}]}
-        guided = {"configured": {"target": {"disk_id": "disk-vda"}}}
-        with self.assertRaisesRegex(RuntimeError, "selected serial"):
-            evidence.post_handoff_storage_summary(
-                payload, storage, guided, "LZ_UI_KEEP"
-            )
+    def test_observer_uses_guided_only_for_baseline_and_attests_applied_storage_afterward(self):
+        devices, pre, post, projection = example()
+        for i, serial in enumerate(("LZ_UI_READONLY", "LZ_UI_LUKS"), start=2):
+            devices["blockdevices"].append(disk(f"/dev/sd{chr(ord('a') + i)}", serial))
+        waiting = {"state": "WAITING", "interactive": True}
+        pending = {"state": "NEEDS_CONFIRMATION", "interactive": False}
+        replies = {
+            evidence.STATUS_PATH: [waiting, waiting, pending, pending, pending],
+            evidence.ACTIONS_PATH: [pre, pre, post, post],
+            evidence.STORAGE_PATH: [projection, projection, projection],
+            evidence.GUIDED_DISCOVERY: [{"status": "DONE", "configured": None, "targets": []}],
+        }
+        get = mock.Mock(side_effect=lambda path: replies[path].pop(0))
+        staged_path = mock.Mock()
+        staged_path.is_file.side_effect = [False, True]
+        channel = io.StringIO()
+        snap = {"revision": "665", "version": "26.04.1", "status": "active"}
+        with contextlib.ExitStack() as stack:
+            for name, value in {
+                "AUTOINSTALL_PATH": staged_path, "PORT": mock.Mock(),
+                "boot_state": mock.Mock(return_value={"casper": True}),
+                "inventory": mock.Mock(return_value=devices),
+                "installer_snap": mock.Mock(return_value=snap),
+                "get_json": get, "run": mock.Mock(return_value="/dev/sr0"),
+                "disk_serials": mock.Mock(), "bind_serial": mock.Mock(return_value=BINDING),
+                "running_firmware": mock.Mock(return_value="UEFI"),
+                "staged_configuration": mock.Mock(return_value=b"not published"),
+                "autoinstall_summary": mock.Mock(return_value={"target_serial": BINDING.observed}),
+            }.items():
+                stack.enter_context(mock.patch.object(evidence, name, value))
+            stack.enter_context(mock.patch.object(evidence.Path, "is_socket", return_value=True))
+            evidence.PORT.open.return_value = contextlib.nullcontext(channel)
+            evidence.main()
+        records = [json.loads(line) for line in channel.getvalue().splitlines()]
+        self.assertEqual([x.get("phase") for x in records if x["type"] == "storage"],
+                         ["pre-handoff", "post-handoff"])
+        self.assertEqual(get.call_args_list.count(mock.call(evidence.GUIDED_DISCOVERY)), 1)
+        self.assertEqual(records[-1]["target"]["attestation"], "subiquity-applied-actions-v1")
+        self.assertNotIn("guided", records[-1])
+        self.assertNotIn("not published", channel.getvalue())
 
     def test_public_handoff_state_omits_arbitrary_backend_and_account_data(self):
         observed = evidence.public_handoff_state(
             {"state": "ERROR", "interactive": False, "error": "private backend message"},
-            {"configured": {"user": "private account data"}},
+            applied_plan_attested=True,
         )
         self.assertEqual(observed, {"type": "handoff-state", "installer_state": "ERROR",
-                                    "interactive": False, "guided_configured": True})
+                                    "interactive": False, "applied_plan_attested": True})
         for malformed in (None, {}, "private account data", ["ERROR"]):
             observed = evidence.public_handoff_state(
-                {"state": malformed, "interactive": "unknown"}, {"configured": None},
+                {"state": malformed, "interactive": "unknown"}, applied_plan_attested="unknown",
             )
             self.assertEqual(observed, {"type": "handoff-state", "installer_state": "UNRECOGNIZED",
-                                        "interactive": None, "guided_configured": False})
+                                        "interactive": None, "applied_plan_attested": False})
 
     def test_meta_status_is_get_only_and_explicitly_allowlisted(self):
         self.assertIn(evidence.STATUS_ENDPOINT, evidence.ENDPOINTS)

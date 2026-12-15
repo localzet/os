@@ -178,7 +178,7 @@ class InteractiveDiscoveryTests(unittest.TestCase):
     def test_backend_assessment_distinguishes_actual_guided_candidates_from_policy(self):
         def disk(serial, path, **kwargs):
             return {"type": "disk", "serial": serial, "path": path, **kwargs}
-        record = {"type": "storage", "phase": "post-handoff", "live_source": "/dev/sr0",
+        record = {"type": "storage", "phase": "pre-handoff", "live_source": "/dev/sr0",
                   "inventory": {"blockdevices": [
                       disk(interactive.TARGET_SERIAL, "/dev/vda"),
                       disk(interactive.CONTROL_SERIAL, "/dev/vdb", pttype="gpt",
@@ -192,19 +192,19 @@ class InteractiveDiscoveryTests(unittest.TestCase):
                       {"id": "control", "path": "/dev/vdb"},
                       {"id": "encrypted", "path": "/dev/vdd"},
                   ]},
-                  "guided": {"status": "DONE", "targets": [
+                  "guided": {"status": "DONE", "configured_present": False, "targets": [
                       {"disk_id": "target", "allowed": ["DIRECT"]},
                       {"disk_id": "control", "allowed": ["DIRECT"]},
                       {"disk_id": "encrypted", "allowed": ["DIRECT"]},
                       {"allowed": ["MANUAL"]},
                   ]}}
-        for phase in (None, "pre-handoff", "unknown"):
+        for phase in (None, "post-handoff", "unknown"):
             invalid = record.copy()
             if phase is None:
                 invalid.pop("phase")
             else:
                 invalid["phase"] = phase
-            with self.subTest(phase=phase), self.assertRaisesRegex(ValueError, "post-handoff"):
+            with self.subTest(phase=phase), self.assertRaisesRegex(ValueError, "pre-handoff"):
                 interactive.assess_backend(invalid)
         result = interactive.assess_backend(record)
         self.assertEqual(
@@ -409,52 +409,29 @@ class InteractiveDiscoveryTests(unittest.TestCase):
                                         + json.dumps(invalid) + "\n")
                         evidence.autoinstall_summary(devices, read_properties=read_properties)
 
-    def test_post_handoff_summary_binds_exactly_one_configured_disk_to_target_serial(self):
-        inventory = {"blockdevices": [
-            {"type": "disk", "path": "/dev/vda", "serial": "LZ_UI_TARGET"},
-            {"type": "disk", "path": "/dev/vdb", "serial": "LZ_UI_KEEP"},
-        ]}
-        storage = {"disks": [{"id": "target", "path": "/dev/vda"},
-                             {"id": "keep", "path": "/dev/vdb"}]}
-        guided = {"configured": {"disk_id": "target"}}
-        self.assertEqual(
-            evidence.post_handoff_storage_summary(inventory, storage, guided, "LZ_UI_TARGET"),
-            {"configured_disk_id": "target", "target_serial": "LZ_UI_TARGET",
-             "configured_target_count": 1},
-        )
-        for bad_inventory, bad_guided in (
-            (inventory, {"configured": {"disk_id": "target", "other": {"disk_id": "keep"}}}),
-            (inventory, {"configured": None}),
-            ({"blockdevices": inventory["blockdevices"][:1] + [
-                {"type": "disk", "path": "/dev/vda", "serial": "LZ_UI_KEEP"}]}, guided),
-            (inventory, {"configured": {"disk_id": "unknown"}}),
-        ):
-            with self.subTest(guided=bad_guided, inventory=bad_inventory), self.assertRaises(RuntimeError):
-                evidence.post_handoff_storage_summary(
-                    bad_inventory, storage, bad_guided, "LZ_UI_TARGET"
-                )
-
     def test_post_handoff_acceptance_requires_review_page_target_and_unchanged_hashes(self):
         record = {
             "type": "storage",
             "phase": "post-handoff",
             "installer_state": "NEEDS_CONFIRMATION",
             "autoinstall": {"target_serial": "LZ_UI_TARGET"},
-            "target": {"target_serial": "LZ_UI_TARGET", "configured_target_count": 1},
-            "guided": {"status": "DONE", "configured_present": True,
-                       "targets": [{"disk_id": "target", "allowed": ["DIRECT"]},
-                                   {"disk_id": "keep", "allowed": ["DIRECT"]}]},
+            "target": {"target_serial": "LZ_UI_TARGET", "configured_target_count": 1,
+                       "configured_disk_id": "disk-selected", "attestation": interactive.APPLIED_PLAN_ATTESTATION,
+                       "partition_table": "gpt", "bootloader": "UEFI", "partitions": [
+                           {"role": "efi-system", "number": 1, "size_bytes": 1075 * 1024**2},
+                           {"role": "ext4-root", "number": 2, "size_bytes": 30 * 1024**3},
+                       ]},
             "ui": {"window": "Ubuntu Desktop Bootstrap", "page": "confirmation",
                    "active": True, "final_confirmation_started": False},
             "frame": {"active_frame": True, "screen": "confirmation",
-                      "sha256": "a" * 64,
+                      "sha256": "a" * 64, "ocr": "Ready to install LZ_UI_TARGET GPT EFI ext4",
                       "resolution": [interactive.WIDTH, interactive.HEIGHT]},
             "final_confirmation_started": False,
         }
         before = {"target.raw": "b" * 64, "keep.raw": "c" * 64,
                   "readonly.raw": "d" * 64, "luks.raw": "e" * 64}
         after = before.copy()
-        interactive.require_post_handoff_evidence(record, "LZ_UI_TARGET", before, after)
+        interactive.require_post_handoff_evidence(record, "LZ_UI_TARGET", before, after, firmware="uefi")
 
         invalid_records = []
         for field, value in (("phase", "pre-handoff"), ("installer_state", "INSTALLING"),
@@ -478,10 +455,15 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         invalid["ui"].pop("final_confirmation_started")
         invalid_records.append(("ui.final_confirmation_started", "missing", invalid))
         for field, value in (("active_frame", False), ("screen", "storage"),
-                             ("sha256", "short"), ("resolution", [800, 600])):
+                             ("sha256", "short"), ("resolution", [800, 600]),
+                             ("ocr", "Ready to install LZ_UI_TARGET")):
             invalid = copy.deepcopy(record)
             invalid["frame"][field] = value
             invalid_records.append((f"frame.{field}", value, invalid))
+        for field in ("configured_disk_id", "attestation", "partition_table", "bootloader", "partitions"):
+            invalid = copy.deepcopy(record)
+            invalid["target"].pop(field)
+            invalid_records.append((f"target.{field}", "missing", invalid))
         for field in ("phase", "installer_state", "autoinstall", "target", "ui", "frame",
                       "final_confirmation_started"):
             invalid = {key: value for key, value in record.items() if key != field}
@@ -490,13 +472,13 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         for field, value, invalid in invalid_records:
             with self.subTest(field=field, value=value), self.assertRaises((ValueError, RuntimeError)):
                 interactive.require_post_handoff_evidence(
-                    invalid, "LZ_UI_TARGET", before, after
+                    invalid, "LZ_UI_TARGET", before, after, firmware="uefi"
                 )
         with self.assertRaises((ValueError, RuntimeError)):
-            interactive.require_post_handoff_evidence(record, "LZ_UI_KEEP", before, after)
+            interactive.require_post_handoff_evidence(record, "LZ_UI_KEEP", before, after, firmware="uefi")
         with self.assertRaises((ValueError, RuntimeError)):
             interactive.require_post_handoff_evidence(
-                record, "LZ_UI_TARGET", before, after | {"target.raw": "f" * 64}
+                record, "LZ_UI_TARGET", before, after | {"target.raw": "f" * 64}, firmware="uefi"
             )
         for invalid_before, invalid_after in (
             ({"target.raw": "bad"}, {"target.raw": "bad"}),
@@ -506,7 +488,7 @@ class InteractiveDiscoveryTests(unittest.TestCase):
             with self.subTest(before=invalid_before, after=invalid_after), \
                     self.assertRaises(ValueError):
                 interactive.require_post_handoff_evidence(
-                    record, "LZ_UI_TARGET", invalid_before, invalid_after
+                    record, "LZ_UI_TARGET", invalid_before, invalid_after, firmware="uefi"
                 )
 
     def test_only_distinct_regular_scratch_disks(self):

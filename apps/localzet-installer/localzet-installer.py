@@ -30,7 +30,7 @@ PREPARE_HELPER_TIMEOUT = 110
 PREPARE_DIAGNOSTIC_CODES = {
     "restart-rejected", "restart-transport", "restart-response",
     "review-timeout", "review-backend-error", "review-state", "review-interactive",
-    "review-probe", "review-target", "review-unverified",
+    "review-probe", "review-target", "review-unverified", "review-baseline",
 }
 PREPARE_DIAGNOSTIC_LABEL = "Не удалось безопасно подготовить проверку Ubuntu. Код: {}."
 IDENTITY_SERIAL = re.compile(r"^serial:.+$")

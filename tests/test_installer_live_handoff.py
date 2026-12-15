@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import stat
 import tempfile
 import threading
 import unittest
@@ -16,6 +17,11 @@ from unittest import mock
 import yaml
 
 from localzet.installer import live_handoff as handoff
+from localzet.installer import applied_plan as review
+from localzet.installer.udev_serial import DeviceSerials
+from test_installer_applied_plan import example
+
+MOCK_BASELINE = object()
 
 
 DEVICE_NUMBERS = {
@@ -42,6 +48,7 @@ def plan_with_udev(source, selected, **kwargs):
 
 def prepare_with_udev(request, **kwargs):
     kwargs.setdefault("read_properties", fixture_properties)
+    kwargs.setdefault("capture_baseline", lambda _binding, _inventory: MOCK_BASELINE)
     return handoff.prepare_handoff(request, **kwargs)
 
 
@@ -295,7 +302,7 @@ class LiveAutoinstallTests(unittest.TestCase):
                     restart=lambda: restarted.append(True), verify_review=verify_review,
                     password_hasher=lambda _password: HASH,
                 )
-            verify_review.assert_called_once_with("INSTALL-DISK", read_inventory=mock.ANY)
+            verify_review.assert_called_once_with(MOCK_BASELINE, read_inventory=mock.ANY)
             self.assertEqual(result["installer_state"], "NEEDS_CONFIRMATION")
             self.assertIs(result["review_target_verified"], True)
             self.assertFalse(run.called)
@@ -498,8 +505,9 @@ class RuntimeGateTests(unittest.TestCase):
                 events.append((method, path))
                 raise handoff.RestartConnectionClosed("closed before headers")
 
-            def blocked_verification(serial, *, read_inventory):
-                events.append(("verify", serial))
+            def blocked_verification(baseline, *, read_inventory):
+                self.assertIs(baseline, MOCK_BASELINE)
+                events.append(("verify", "INSTALL-DISK"))
                 self.assertEqual(read_inventory()["blockdevices"][1]["serial"], "INSTALL-DISK")
                 raise handoff.HandoffError("configured disk was not the selected serial")
 
@@ -552,7 +560,7 @@ class RuntimeGateTests(unittest.TestCase):
                         verify_review=verify, password_hasher=lambda _password: HASH,
                     )
             post.assert_called_once_with("POST", "/meta/restart")
-            verify.assert_called_once_with("INSTALL-DISK", read_inventory=mock.ANY)
+            verify.assert_called_once_with(MOCK_BASELINE, read_inventory=mock.ANY)
             self.assertTrue(config_path.exists())
             self.assertEqual(config_path.stat().st_mode & 0o777, 0o600)
 
@@ -568,79 +576,112 @@ class RuntimeGateTests(unittest.TestCase):
 
 
 class PendingBoundReviewTests(unittest.TestCase):
-    def configured(self):
-        return {
-            "status": "DONE", "disks": [
-                {"id": "selected", "path": "/dev/nvme1n1"},
-                {"id": "keep", "path": "/dev/nvme0n1"},
-            ],
-        }, {"status": "DONE", "configured": {"target": {"disk_id": "selected"}}}
+    def setUp(self):
+        self.binding = DeviceSerials("/dev/nvme1n1", "259:1", "INSTALL-DISK",
+                                     "QEMU_Controller_INSTALL-DISK", "INSTALL-DISK")
+        self.devices, self.pre, self.post, self.projection = example(
+            binding=self.binding, keep_path="/dev/nvme0n1", keep_serial="KEEP-DISK",
+            keep_number="259:0",
+        )
+        self.baseline = review.baseline_plan(self.pre, self.devices, self.binding, "UEFI")
 
     def status(self, state="NEEDS_CONFIRMATION", interactive=False):
         return {"state": state, "interactive": interactive}
 
-    def expect_read_only(self, payloads, *, inventory_provider=payload, timeout=1.5):
+    def expect_read_only(self, payloads, *, inventory_provider=None, timeout=1.5):
+        inventory_provider = inventory_provider or (lambda: self.devices)
+
         def answer(method, path):
             self.assertEqual(method, "GET")
-            if not isinstance(payloads[path], list):
-                item = payloads[path]
-            else:
-                item = payloads[path].pop(0)
+            item = payloads[path].pop(0) if isinstance(payloads[path], list) else payloads[path]
             if isinstance(item, Exception):
                 raise item
             return 200, json.dumps(item).encode()
 
         with mock.patch.object(handoff.UnixHTTPConnection, "request", side_effect=answer) as request:
-            handoff.wait_for_bound_review("INSTALL-DISK", read_inventory=inventory_provider,
+            handoff.wait_for_bound_review(self.baseline, read_inventory=inventory_provider,
                                           timeout=timeout)
             return [call.args for call in request.call_args_list]
 
-    def test_waits_read_only_through_a_disconnected_socket_and_verifies_exact_serial(self):
-        storage, guided = self.configured()
+    def test_waits_read_only_through_a_disconnected_socket_and_verifies_applied_graph(self):
         timeline = {
             "/meta/status": [handoff.RestartOutcomeUncertain("socket closed"),
                              self.status("STARTING_UP", None),
-                             self.status(), self.status()],
-            "/storage/v2?wait=false": storage,
-            "/storage/v2/guided?wait=false": guided,
+                             self.status(), self.status(), self.status()],
+            "/storage?wait=false": self.post,
+            "/storage/v2?wait=false": self.projection,
         }
         with mock.patch.object(handoff.time, "sleep"):
             calls = self.expect_read_only(timeline)
         self.assertEqual(calls, [
             ("GET", "/meta/status"), ("GET", "/meta/status"), ("GET", "/meta/status"),
-            ("GET", "/storage/v2?wait=false"), ("GET", "/storage/v2/guided?wait=false"),
-            ("GET", "/meta/status"),
+            ("GET", "/meta/status"), ("GET", "/storage?wait=false"),
+            ("GET", "/storage/v2?wait=false"), ("GET", "/storage?wait=false"),
+            ("GET", "/storage/v2?wait=false"), ("GET", "/meta/status"),
         ])
 
-    def test_rejects_no_configured_target_even_if_target_is_offered(self):
-        storage, guided = self.configured()
-        guided["targets"] = [{"disk_id": "selected", "allowed": ["DIRECT"]}]
-        guided["configured"] = None
-        with self.assertRaisesRegex(handoff.HandoffError, "no configured storage plan"):
-            handoff._exact_configured_disk(storage, guided, payload(), "INSTALL-DISK")
+    def test_baseline_requires_untouched_interactive_graph_before_any_mutation(self):
+        waiting = self.status("WAITING", True)
+        timeline = [waiting, self.pre, self.pre, waiting]
+        calls = []
 
-    def test_rejects_wrong_mixed_and_ambiguous_targets(self):
-        for kind in ("wrong", "mixed", "unknown", "malformed", "duplicate-id", "duplicate-path",
-                     "duplicate-serial", "no-inventory-path"):
-            with self.subTest(kind=kind):
-                records, guided = self.configured()
-                observed = payload()
-                if kind in {"wrong", "unknown", "malformed"}:
-                    guided["configured"]["target"]["disk_id"] = {
-                        "wrong": "keep", "unknown": "unknown", "malformed": None,
-                    }[kind]
-                elif kind == "mixed":
-                    guided["configured"]["second_target"] = {"disk_id": "keep"}
-                elif kind == "duplicate-id":
-                    records["disks"].append({"id": "selected", "path": "/dev/nvme2n1"})
-                elif kind == "duplicate-path":
-                    records["disks"].append({"id": "spare", "path": "/dev/nvme1n1"})
-                elif kind == "duplicate-serial":
-                    observed["blockdevices"].append(disk("/dev/nvme2n1", "INSTALL-DISK"))
+        def answer(method, path):
+            self.assertEqual(method, "GET")
+            calls.append(path)
+            return 200, json.dumps(timeline.pop(0)).encode()
+
+        with mock.patch.object(handoff.UnixHTTPConnection, "request", side_effect=answer), \
+             mock.patch.object(handoff, "running_firmware", return_value="UEFI"):
+            verified = handoff.capture_storage_baseline(self.binding, self.devices)
+        self.assertEqual(verified, self.baseline)
+        self.assertEqual(calls, ["/meta/status", "/storage?wait=false", "/storage?wait=false",
+                                 "/meta/status"])
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "autoinstall.yaml"
+            restart = mock.Mock()
+            with mock.patch.object(handoff.UnixHTTPConnection, "request",
+                                   return_value=(200, json.dumps(self.status()).encode())):
+                with self.assertRaises(handoff.HandoffError) as caught:
+                    prepare_with_udev(
+                        request_for(), read_inventory=payload, config_path=config_path,
+                        capture_baseline=handoff.capture_storage_baseline, restart=restart,
+                        password_hasher=lambda _password: HASH,
+                    )
+            self.assertEqual(caught.exception.diagnostic_code, "review-baseline")
+            self.assertFalse(config_path.exists())
+            restart.assert_not_called()
+
+    def test_private_post_restart_staging_read_checks_the_open_file(self):
+        for mode, uid, data, allowed in (
+            (stat.S_IFREG | 0o600, os.geteuid(), b"private", True),
+            (stat.S_IFREG | 0o644, os.geteuid(), b"private", False),
+            (stat.S_IFREG | 0o600, os.geteuid() + 1, b"private", False),
+            (stat.S_IFBLK | 0o600, os.geteuid(), b"private", False),
+            (stat.S_IFREG | 0o600, os.geteuid(), b"oversized private", False),
+        ):
+            with self.subTest(mode=mode, uid=uid, allowed=allowed), \
+                 mock.patch.object(handoff.os, "open", return_value=19) as op, \
+                 mock.patch.object(handoff.os, "fdopen") as fdopen, \
+                 mock.patch.object(handoff.os, "fstat", return_value=mock.Mock(
+                     st_mode=mode, st_uid=uid, st_size=7)):
+                stream = fdopen.return_value.__enter__.return_value
+                stream.fileno.return_value = 19
+                stream.read.return_value = data
+                path = Path("/not-used")
+                if allowed:
+                    self.assertEqual(handoff.read_staged_configuration(path), data)
                 else:
-                    observed["blockdevices"][1]["path"] = "/dev/nvme9n1"
-                with self.assertRaises(handoff.HandoffError):
-                    handoff._exact_configured_disk(records, guided, observed, "INSTALL-DISK")
+                    with self.assertRaises(handoff.HandoffError):
+                        handoff.read_staged_configuration(path)
+                op.assert_called_once_with(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+
+    def test_rejects_pending_state_with_no_applied_graph(self):
+        with self.assertRaises(handoff.HandoffError) as caught:
+            self.expect_read_only({
+                "/meta/status": self.status(), "/storage?wait=false": self.pre,
+                "/storage/v2?wait=false": self.projection,
+            })
+        self.assertEqual(caught.exception.diagnostic_code, "review-target")
 
     def test_rejects_unexpected_or_already_started_backend(self):
         for status, code in ((self.status("RUNNING"), "review-state"),
@@ -651,23 +692,24 @@ class PendingBoundReviewTests(unittest.TestCase):
             self.assertEqual(raised.exception.diagnostic_code, code)
 
     def test_invalid_review_responses_get_a_fixed_probe_code(self):
-        for reply in ((500, b"private backend message"), (200, b"not-json"), (200, b"[]")):
+        for reply in ((500, b"private backend message"), (200, b"not-json"), (200, b"[]"),
+                      (200, b'{"state":"WAITING","state":"NEEDS_CONFIRMATION"}')):
             with self.subTest(reply=reply), \
                  mock.patch.object(handoff.UnixHTTPConnection, "request", return_value=reply) as get:
                 with self.assertRaises(handoff.HandoffError) as caught:
-                    handoff.wait_for_bound_review("INSTALL-DISK", read_inventory=payload)
+                    handoff.wait_for_bound_review(self.baseline, read_inventory=payload)
                 self.assertEqual(caught.exception.diagnostic_code, "review-probe")
                 self.assertNotIn("private backend message", str(caught.exception))
                 get.assert_called_once_with("GET", "/meta/status")
 
     def test_does_not_report_success_if_review_state_changes_after_binding(self):
-        storage, guided = self.configured()
-        with self.assertRaisesRegex(handoff.HandoffError, "left the verified pending review"):
+        with self.assertRaises(handoff.HandoffError) as caught:
             self.expect_read_only({
-                "/meta/status": [self.status(), self.status("RUNNING")],
-                "/storage/v2?wait=false": storage,
-                "/storage/v2/guided?wait=false": guided,
+                "/meta/status": [self.status(), self.status(), self.status("RUNNING")],
+                "/storage?wait=false": self.post,
+                "/storage/v2?wait=false": self.projection,
             })
+        self.assertEqual(caught.exception.diagnostic_code, "review-target")
 
     def test_remains_uncertain_when_backend_never_reaches_pending_review(self):
         with self.assertRaisesRegex(handoff.RestartOutcomeUncertain, "Timed out"):

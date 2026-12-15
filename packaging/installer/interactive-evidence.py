@@ -18,15 +18,22 @@ if live_source.is_dir():
     sys.path.insert(0, str(live_source))
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+from localzet.installer.applied_plan import (
+    ACTIONS_PATH, STATUS_PATH, STORAGE_PATH, AppliedPlanError, attest_pending,
+    baseline_plan, running_firmware, stable_waiting,
+)
+from localzet.installer.live_handoff import (
+    EXPECTED_BOOTSTRAP_REVISION, EXPECTED_BOOTSTRAP_VERSION, read_staged_configuration,
+)
 from localzet.installer.udev_serial import SerialBindingError, bind_serial, disk_serials
 
 PORT = Path("/dev/virtio-ports/org.localzet.installer-evidence")
 SOCKET = "/run/subiquity/socket"
 SNAP_SOCKET = "/run/snapd.socket"
 SNAP_ENDPOINT = "/v2/snaps/ubuntu-desktop-bootstrap"
-ENDPOINTS = {"/storage/v2?wait=false", "/storage/v2/guided?wait=false"}
-STATUS_ENDPOINT = "/meta/status"
-ENDPOINTS.add(STATUS_ENDPOINT)
+GUIDED_DISCOVERY = "/storage/v2/guided?wait=false"
+STATUS_ENDPOINT = STATUS_PATH
+ENDPOINTS = {ACTIONS_PATH, STORAGE_PATH, STATUS_PATH, GUIDED_DISCOVERY}
 READONLY_ENDPOINTS = {SOCKET: ENDPOINTS, SNAP_SOCKET: {SNAP_ENDPOINT}}
 MAX_RESPONSE = 1024 * 1024
 TARGET_SERIAL = "LZ_UI_TARGET"
@@ -59,7 +66,14 @@ def get_json(endpoint, *, path=SOCKET):
         raw = response.read(MAX_RESPONSE + 1)
         if len(raw) > MAX_RESPONSE:
             raise RuntimeError("local API response exceeds evidence limit")
-        value = json.loads(raw)
+        def unique_keys(items):
+            result = {}
+            for key, value in items:
+                if key in result:
+                    raise RuntimeError("local API response contains duplicate keys")
+                result[key] = value
+            return result
+        value = json.loads(raw, object_pairs_hook=unique_keys)
         if not isinstance(value, dict):
             raise RuntimeError("unexpected local API response type")
         return value
@@ -76,8 +90,8 @@ def installer_snap():
             or not isinstance(result, dict)
             or result.get("name") != "ubuntu-desktop-bootstrap"
             or result.get("status") != "active"
-            or not isinstance(result.get("revision"), str)
-            or not result["revision"].isdigit()):
+            or result.get("revision") != EXPECTED_BOOTSTRAP_REVISION
+            or result.get("version") != EXPECTED_BOOTSTRAP_VERSION):
         raise RuntimeError("installer snap is not an active asserted revision")
     # Export only the fields needed to identify the active seed.
     return {"name": result["name"], "status": result["status"],
@@ -109,6 +123,10 @@ def boot_state():
     if AUTOINSTALL_PATH.exists():
         raise RuntimeError("unexpected pre-existing autoinstall configuration")
     return {"casper": True, "visual_test": True, "autoinstall": False}
+
+
+def staged_configuration():
+    return read_staged_configuration(AUTOINSTALL_PATH)
 
 
 def autoinstall_summary(devices, *, read_properties=None):
@@ -161,7 +179,7 @@ PUBLIC_BACKEND_STATES = {
 }
 
 
-def public_handoff_state(status, guided):
+def public_handoff_state(status, *, applied_plan_attested=False):
     """Expose only fixed enums/booleans, not backend messages or account data."""
     state = status.get("state")
     interactive = status.get("interactive")
@@ -170,42 +188,8 @@ def public_handoff_state(status, guided):
         "installer_state": state if isinstance(state, str) and state in PUBLIC_BACKEND_STATES
             else "UNRECOGNIZED",
         "interactive": interactive if isinstance(interactive, bool) else None,
-        "guided_configured": isinstance(guided.get("configured"), dict),
+        "applied_plan_attested": applied_plan_attested is True,
     }
-
-
-def configured_disk_ids(value):
-    found = []
-    if isinstance(value, dict):
-        disk_id = value.get("disk_id")
-        if isinstance(disk_id, str):
-            found.append(disk_id)
-        for child in value.values():
-            found.extend(configured_disk_ids(child))
-    elif isinstance(value, list):
-        for child in value:
-            found.extend(configured_disk_ids(child))
-    return found
-
-
-def post_handoff_storage_summary(inventory_data, storage, guided, target_serial):
-    configured = guided.get("configured")
-    disk_ids = configured_disk_ids(configured)
-    if not disk_ids or len(set(disk_ids)) != 1:
-        raise RuntimeError("post-handoff storage plan does not select exactly one disk")
-    disk_id = disk_ids[0]
-    matches = [disk for disk in storage.get("disks", [])
-               if isinstance(disk, dict) and disk.get("id") == disk_id]
-    if len(matches) != 1 or not isinstance(matches[0].get("path"), str):
-        raise RuntimeError("configured storage target does not resolve to one disk")
-    path = matches[0]["path"]
-    devices = [disk for disk in inventory_data.get("blockdevices", [])
-               if isinstance(disk, dict) and disk.get("type") == "disk"
-               and disk.get("path") == path]
-    if len(devices) != 1 or devices[0].get("serial") != target_serial:
-        raise RuntimeError("configured storage plan does not bind to the selected serial")
-    return {"configured_disk_id": disk_id, "target_serial": target_serial,
-            "configured_target_count": 1}
 
 
 def emit(channel, data):
@@ -220,7 +204,7 @@ def main():
         deadline = time.monotonic() + 540
         last_error = "not ready"
         snap_reported = False
-        initial_storage_reported = False
+        baseline = None
         last_handoff_state = None
         while time.monotonic() < deadline:
             try:
@@ -239,47 +223,58 @@ def main():
                     media = None
                 if not Path(SOCKET).is_socket():
                     raise RuntimeError("Subiquity socket not available")
-                storage = get_json("/storage/v2?wait=false")
-                guided = get_json("/storage/v2/guided?wait=false")
-                if storage.get("status") != "DONE" or guided.get("status") != "DONE":
-                    raise RuntimeError("storage probe not complete")
-                if not initial_storage_reported:
-                    # Preserve the pre-handoff baseline; it is not acceptance.
+                if baseline is None:
+                    if AUTOINSTALL_PATH.is_file():
+                        raise RuntimeError("No untouched pre-handoff storage baseline")
+                    status = get_json(STATUS_PATH)
+                    graph = get_json(ACTIONS_PATH)
+                    storage = get_json(STORAGE_PATH)
+                    guided = get_json(GUIDED_DISCOVERY)
+                    if (not stable_waiting(status, post=False)
+                            or storage.get("status") != "DONE" or guided.get("status") != "DONE"
+                            or guided.get("configured") is not None
+                            or graph != get_json(ACTIONS_PATH)
+                            or not stable_waiting(get_json(STATUS_PATH), post=False)):
+                        raise RuntimeError("storage probe not complete")
+                    binding = bind_serial(disk_serials(devices), TARGET_SERIAL)
+                    baseline = baseline_plan(graph, devices, binding, running_firmware())
                     emit(channel, {"type": "storage", "phase": "pre-handoff",
                                    "snap": snap, "inventory": devices,
-                                   "live_source": media,
+                                   "live_source": media, "graph_attestation_ready": True,
                                    "storage": {key: storage.get(key) for key in
                                                ("status", "disks", "install_minimum_size")},
                                    "guided": {"status": guided["status"],
-                                              "configured_present": guided.get("configured") is not None,
+                                              "configured_present": False,
                                               "targets": guided.get("targets")}})
-                    initial_storage_reported = True
                 if AUTOINSTALL_PATH.is_file():
+                    staged = staged_configuration()
                     config = autoinstall_summary(devices)
-                    status = get_json(STATUS_ENDPOINT)
-                    observation = public_handoff_state(status, guided)
+                    status = get_json(STATUS_PATH)
+                    observation = public_handoff_state(status)
                     if observation != last_handoff_state:
                         emit(channel, observation)
                         last_handoff_state = observation
-                    state = status.get("state")
-                    if state != "NEEDS_CONFIRMATION":
+                    if not stable_waiting(status, post=True):
                         raise RuntimeError("Subiquity has not reached final confirmation state")
-                    target = post_handoff_storage_summary(
-                        devices, storage, guided, config["target_serial"]
-                    )
+
+                    def read_verified_inventory():
+                        current = inventory()
+                        binding = bind_serial(disk_serials(current), TARGET_SERIAL)
+                        if binding != baseline.binding:
+                            raise AppliedPlanError("The fixed disposable target identity changed")
+                        return current
+
+                    target = attest_pending(get_json, read_verified_inventory, baseline)
+                    if staged != staged_configuration():
+                        raise RuntimeError("Staged autoinstall configuration changed during review")
+                    emit(channel, public_handoff_state(status, applied_plan_attested=True))
                     emit(channel, {"type": "storage", "phase": "post-handoff",
-                                   "snap": snap, "installer_state": state,
-                                   "autoinstall": config, "target": target,
-                                   "inventory": devices, "live_source": media,
-                                   "storage": {key: storage.get(key) for key in
-                                               ("status", "disks", "install_minimum_size")},
-                                   "guided": {"status": guided["status"],
-                                              "configured_present": guided.get("configured") is not None,
-                                              "targets": guided.get("targets")}})
+                                   "snap": snap, "installer_state": "NEEDS_CONFIRMATION",
+                                   "autoinstall": config, "target": target})
                     return
                 last_error = "waiting for Localzet serial-bound handoff"
                 time.sleep(3)
-            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError,
+            except (OSError, ValueError, RuntimeError, RecursionError, subprocess.SubprocessError,
                     http.client.HTTPException) as error:
                 message = str(error)
                 if isinstance(error, subprocess.CalledProcessError) and error.stderr:
