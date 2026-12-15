@@ -14,7 +14,10 @@ assert SPEC.loader
 SPEC.loader.exec_module(evidence)
 
 
-def config(serial="LZ_UI_TARGET"):
+CANONICAL_SERIAL = "0QEMU_QEMU_HARDDISK_LZ_UI_TARGET"
+
+
+def config(serial=CANONICAL_SERIAL):
     return {
         "version": 1,
         "source": {"id": "localzet-desktop"},
@@ -29,6 +32,18 @@ def disk(path, serial):
     return {"type": "disk", "path": path, "serial": serial}
 
 
+def observe_config():
+    devices = {"blockdevices": [
+        disk("/dev/sda", "LZ_UI_TARGET") | {"maj:min": "8:0"},
+    ]}
+    def read_properties(path, _timeout):
+        if path != "/dev/sda":
+            raise AssertionError("Unexpected device")
+        return {"DEVNAME": path, "DEVTYPE": "disk", "MAJOR": "8", "MINOR": "0",
+                "ID_SERIAL": CANONICAL_SERIAL, "ID_SCSI_SERIAL": "LZ_UI_TARGET"}
+    return evidence.autoinstall_summary(devices, read_properties=read_properties)
+
+
 class AutoinstallHandoffEvidenceTests(unittest.TestCase):
     def test_autoinstall_summary_accepts_only_the_bounded_localzet_marker(self):
         path = ROOT / "tests/.autoinstall-evidence-fixture"
@@ -37,10 +52,12 @@ class AutoinstallHandoffEvidenceTests(unittest.TestCase):
             evidence.AUTOINSTALL_PATH = path
             path.write_text(evidence.AUTOINSTALL_MARKER + "\n"
                             + json.dumps(config()) + "\n", encoding="utf-8")
-            result = evidence.autoinstall_summary()
+            result = observe_config()
             self.assertEqual(result["target_serial"], "LZ_UI_TARGET")
             self.assertTrue(result["password_hash_present"])
             self.assertNotIn(config()["identity"]["password"], json.dumps(result))
+            self.assertNotIn(config()["identity"]["username"], json.dumps(result))
+            self.assertNotIn(CANONICAL_SERIAL, json.dumps(result))
         finally:
             path.unlink(missing_ok=True)
             evidence.AUTOINSTALL_PATH = original
@@ -55,11 +72,12 @@ class AutoinstallHandoffEvidenceTests(unittest.TestCase):
             path.write_text(evidence.AUTOINSTALL_MARKER + "\n"
                             + json.dumps(invalid) + "\n", encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "interactive-sections"):
-                evidence.autoinstall_summary()
-            path.write_text(evidence.AUTOINSTALL_MARKER + "\n"
-                            + json.dumps(config("NOT_A_QEMU_SERIAL")) + "\n", encoding="utf-8")
-            with self.assertRaisesRegex(RuntimeError, "serial-bound contract"):
-                evidence.autoinstall_summary()
+                observe_config()
+            for serial in ("NOT_A_QEMU_SERIAL", "LZ_UI_TARGET", CANONICAL_SERIAL + "*"):
+                path.write_text(evidence.AUTOINSTALL_MARKER + "\n"
+                                + json.dumps(config(serial)) + "\n", encoding="utf-8")
+                with self.subTest(serial=serial), self.assertRaisesRegex(RuntimeError, "serial-bound contract"):
+                    observe_config()
         finally:
             path.unlink(missing_ok=True)
             evidence.AUTOINSTALL_PATH = original

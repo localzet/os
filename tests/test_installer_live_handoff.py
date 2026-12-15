@@ -16,12 +16,39 @@ from unittest import mock
 import yaml
 
 from localzet.installer import live_handoff as handoff
-from localzet.installer.target import read_only_target_plan
+
+
+DEVICE_NUMBERS = {
+    "/dev/nvme0n1": "259:0", "/dev/nvme1n1": "259:1", "/dev/nvme2n1": "259:2",
+}
+SERIAL_PROPERTIES = {
+    "/dev/nvme0n1": ("KEEP-DISK", "KEEP-DISK"),
+    "/dev/nvme1n1": ("INSTALL-DISK", "QEMU_Controller_INSTALL-DISK"),
+    "/dev/nvme2n1": ("SPARE-DISK", "SPARE-DISK"),
+}
+
+
+def fixture_properties(path, _timeout):
+    observed, canonical = SERIAL_PROPERTIES[path]
+    major, minor = DEVICE_NUMBERS[path].split(":")
+    return {"DEVNAME": path, "DEVTYPE": "disk", "MAJOR": major, "MINOR": minor,
+            "ID_SERIAL": canonical, "ID_SERIAL_SHORT": observed}
+
+
+def plan_with_udev(source, selected, **kwargs):
+    kwargs.setdefault("read_properties", fixture_properties)
+    return handoff.plan(source, selected, **kwargs)
+
+
+def prepare_with_udev(request, **kwargs):
+    kwargs.setdefault("read_properties", fixture_properties)
+    return handoff.prepare_handoff(request, **kwargs)
 
 
 def disk(path: str, serial: str, **kwargs):
     value = {
         "name": path.rsplit("/", 1)[-1], "path": path, "type": "disk",
+        "maj:min": DEVICE_NUMBERS.get(path, "259:99"),
         "size": 128 * 1024**3, "ro": False, "rm": False, "rota": False,
         "model": "Test SSD", "serial": serial, "wwn": "", "tran": "nvme",
         "mountpoints": [], "children": [],
@@ -46,7 +73,7 @@ HASH = "$6$salt$" + "A" * 86
 
 def request_for(inventory_payload=None):
     inventory_payload = inventory_payload or payload()
-    target_plan = read_only_target_plan(inventory_payload, "serial:INSTALL-DISK")
+    target_plan = plan_with_udev(inventory_payload, "serial:INSTALL-DISK")
     return {
         "selected_identity": target_plan["selected_identity"],
         "hardware_fingerprint": target_plan["hardware_fingerprint"],
@@ -76,10 +103,10 @@ class LiveInventoryTests(unittest.TestCase):
         self.assertEqual(result["disks"][1]["status"], "blocked")
         self.assertIn("Disk serial is not unique", result["disks"][1]["blockers"])
         with self.assertRaisesRegex(handoff.HandoffError, "ambiguous"):
-            handoff.plan(source, "serial:INSTALL-DISK")
+            plan_with_udev(source, "serial:INSTALL-DISK")
 
     def test_plan_is_read_only_and_requires_unique_serial_for_autoinstall(self):
-        result = handoff.plan(payload(), "serial:INSTALL-DISK")
+        result = plan_with_udev(payload(), "serial:INSTALL-DISK")
         self.assertEqual(result["operation"], "read_only_target_plan")
         self.assertFalse(result["install_ready"])
         self.assertFalse(result["write_operations_available"])
@@ -87,7 +114,7 @@ class LiveInventoryTests(unittest.TestCase):
         source["blockdevices"][1]["serial"] = ""
         source["blockdevices"][1]["wwn"] = "0x1234"
         with self.assertRaisesRegex(handoff.HandoffError, "unique serial"):
-            handoff.plan(source, "wwn:0x1234")
+            plan_with_udev(source, "wwn:0x1234")
 
 
 class BlankOnlyHandoffTests(unittest.TestCase):
@@ -97,16 +124,15 @@ class BlankOnlyHandoffTests(unittest.TestCase):
         for key in remove:
             del source["blockdevices"][1][key]
         source["blockdevices"].append(disk("/dev/nvme2n1", "SPARE-DISK"))
-        # Keep the generic inspector advisory, and construct a valid request
-        # using it to prove the privileged helper enforces its own policy.
-        request = request_for(source)
+        # Simulate the real race: the user reviewed a blank disk earlier.
+        request = request_for()
         rows = handoff.build_inventory(source)["disks"]
         row = rows[1]
         self.assertEqual(row["status"], "blocked")
         self.assertEqual(rows[2]["status"], "manual_review_only")
         self.assertRegex("; ".join(row["blockers"]), reason)
         with self.assertRaisesRegex(handoff.HandoffError, reason):
-            handoff.plan(source, "serial:INSTALL-DISK")
+            plan_with_udev(source, "serial:INSTALL-DISK")
         with tempfile.TemporaryDirectory() as directory:
             config_path = Path(directory) / "autoinstall.yaml"
             previous = b"previous Localzet contents"
@@ -116,7 +142,7 @@ class BlankOnlyHandoffTests(unittest.TestCase):
                 restart = mock.Mock()
                 hasher = mock.Mock()
                 with self.assertRaisesRegex(handoff.HandoffError, reason):
-                    handoff.prepare_handoff(
+                    prepare_with_udev(
                         request, read_inventory=lambda: source, config_path=config_path,
                         restart=restart, password_hasher=hasher,
                     )
@@ -154,8 +180,8 @@ class BlankOnlyHandoffTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             config_path = Path(directory) / "autoinstall.yaml"
             with mock.patch.object(handoff, "_atomic_write") as write:
-                with self.assertRaisesRegex(handoff.HandoffError, "layout_fingerprint"):
-                    handoff.prepare_handoff(
+                with self.assertRaisesRegex(handoff.HandoffError, "partition-table"):
+                    prepare_with_udev(
                         request_for(initial), read_inventory=reads, config_path=config_path,
                         restart=restart, password_hasher=hasher,
                     )
@@ -172,7 +198,7 @@ class BlankOnlyHandoffTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             config_path = Path(directory) / "autoinstall.yaml"
             with self.assertRaisesRegex(OSError, "probe failed"):
-                handoff.prepare_handoff(
+                prepare_with_udev(
                     request_for(initial), read_inventory=reads, config_path=config_path,
                     restart=restart, password_hasher=lambda _password: HASH,
                 )
@@ -213,8 +239,8 @@ class LiveAutoinstallTests(unittest.TestCase):
         called = []
         with tempfile.TemporaryDirectory() as directory:
             config_path = Path(directory) / "autoinstall.yaml"
-            with self.assertRaisesRegex(handoff.HandoffError, "layout_fingerprint"):
-                handoff.prepare_handoff(
+            with self.assertRaisesRegex(handoff.HandoffError, "Existing partitions"):
+                prepare_with_udev(
                     request, read_inventory=lambda: source, config_path=config_path,
                     restart=lambda: called.append("restart"),
                     password_hasher=lambda _password: HASH,
@@ -229,11 +255,33 @@ class LiveAutoinstallTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             config_path = Path(directory) / "autoinstall.yaml"
             with self.assertRaisesRegex(handoff.HandoffError, "hardware_fingerprint"):
-                handoff.prepare_handoff(
+                prepare_with_udev(
                     request, read_inventory=lambda: source, config_path=config_path,
                     restart=lambda: None, password_hasher=lambda _password: HASH,
                 )
             self.assertFalse(config_path.exists())
+
+    def test_prepare_refuses_canonical_drift_without_hashing_or_staging(self):
+        request = request_for()
+
+        def remapped(path, timeout):
+            result = fixture_properties(path, timeout)
+            if path == "/dev/nvme1n1":
+                result["ID_SERIAL"] = "New_Controller_Same_Short"
+            return result
+
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "autoinstall.yaml"
+            restart = mock.Mock()
+            hasher = mock.Mock()
+            with self.assertRaisesRegex(handoff.HandoffError, "hardware_fingerprint"):
+                prepare_with_udev(
+                    request, read_inventory=payload, read_properties=remapped,
+                    config_path=config_path, password_hasher=hasher, restart=restart,
+                )
+            self.assertFalse(config_path.exists())
+        hasher.assert_not_called()
+        restart.assert_not_called()
 
     def test_prepare_stages_config_but_never_runs_a_disk_writer(self):
         request = request_for()
@@ -242,7 +290,7 @@ class LiveAutoinstallTests(unittest.TestCase):
             config_path = Path(directory) / "autoinstall.yaml"
             verify_review = mock.Mock()
             with mock.patch.object(handoff.subprocess, "run") as run:
-                result = handoff.prepare_handoff(
+                result = prepare_with_udev(
                     request, read_inventory=payload, config_path=config_path,
                     restart=lambda: restarted.append(True), verify_review=verify_review,
                     password_hasher=lambda _password: HASH,
@@ -260,8 +308,9 @@ class LiveAutoinstallTests(unittest.TestCase):
             config = json.loads(contents[len(handoff.LOCALZET_MARKER):])
             self.assertEqual(yaml.safe_load(contents), config)
             self.assertEqual(config["storage"]["layout"]["match"], {
-                "serial": "INSTALL-DISK",
+                "serial": "QEMU_Controller_INSTALL-DISK",
             })
+            self.assertEqual(result["selected_serial"], "INSTALL-DISK")
             self.assertEqual(config["identity"]["password"], HASH)
             self.assertNotIn(request["password"], contents)
             self.assertEqual(config_path.stat().st_mode & 0o777, 0o600)
@@ -273,7 +322,7 @@ class LiveAutoinstallTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             config_path = Path(directory) / "autoinstall.yaml"
             with self.assertRaisesRegex(handoff.HandoffError, "Username"):
-                handoff.prepare_handoff(
+                prepare_with_udev(
                     request, read_inventory=payload, config_path=config_path,
                     restart=lambda: called.append("restart"),
                     password_hasher=lambda _password: called.append("hash") or HASH,
@@ -285,7 +334,7 @@ class LiveAutoinstallTests(unittest.TestCase):
         request = request_for()
         request["password_confirmation"] = "different password"
         with self.assertRaisesRegex(handoff.HandoffError, "does not match"):
-            handoff.prepare_handoff(
+            prepare_with_udev(
                 request, read_inventory=payload,
                 password_hasher=lambda _password: HASH,
             )
@@ -297,7 +346,7 @@ class LiveAutoinstallTests(unittest.TestCase):
             user_config = b"version: 1\nstorage: {}\n"
             config_path.write_bytes(user_config)
             with self.assertRaises(handoff.HandoffError):
-                handoff.prepare_handoff(
+                prepare_with_udev(
                     request, read_inventory=payload, config_path=config_path,
                     restart=lambda: None, password_hasher=lambda _password: HASH,
                 )
@@ -312,7 +361,7 @@ class LiveAutoinstallTests(unittest.TestCase):
             config_path = root / "autoinstall.yaml"
             config_path.symlink_to(victim)
             with self.assertRaisesRegex(handoff.HandoffError, "trusted regular"):
-                handoff.prepare_handoff(
+                prepare_with_udev(
                     request, read_inventory=payload, config_path=config_path,
                     restart=lambda: None, password_hasher=lambda _password: HASH,
                 )
@@ -327,7 +376,7 @@ class LiveAutoinstallTests(unittest.TestCase):
                 raise handoff.DefinitiveRestartError("HTTP 503")
 
             with self.assertRaises(handoff.DefinitiveRestartError):
-                handoff.prepare_handoff(
+                prepare_with_udev(
                     request, read_inventory=payload, config_path=config_path,
                     restart=reject, password_hasher=lambda _password: HASH,
                 )
@@ -342,7 +391,7 @@ class LiveAutoinstallTests(unittest.TestCase):
                 raise handoff.RestartOutcomeUncertain("connection closed")
 
             with self.assertRaises(handoff.RestartOutcomeUncertain):
-                handoff.prepare_handoff(
+                prepare_with_udev(
                     request, read_inventory=payload, config_path=config_path,
                     restart=uncertain, password_hasher=lambda _password: HASH,
                 )
@@ -360,7 +409,7 @@ class LiveAutoinstallTests(unittest.TestCase):
 
             with mock.patch.object(handoff, "_read_previous_config", return_value=previous):
                 with self.assertRaises(handoff.DefinitiveRestartError):
-                    handoff.prepare_handoff(
+                    prepare_with_udev(
                         request, read_inventory=payload, config_path=config_path,
                         restart=reject, password_hasher=lambda _password: HASH,
                     )
@@ -456,7 +505,7 @@ class RuntimeGateTests(unittest.TestCase):
 
             with mock.patch.object(handoff.UnixHTTPConnection, "request", side_effect=eof):
                 with self.assertRaisesRegex(handoff.RestartOutcomeUncertain, "staged config was retained"):
-                    handoff.prepare_handoff(
+                    prepare_with_udev(
                         request_for(payload()), read_inventory=payload, config_path=config_path,
                         verify_review=blocked_verification, password_hasher=lambda _password: HASH,
                     )
@@ -471,7 +520,7 @@ class RuntimeGateTests(unittest.TestCase):
                                    side_effect=handoff.RestartOutcomeUncertain("connect failed")) as post:
                 verify = mock.Mock()
                 with self.assertRaisesRegex(handoff.RestartOutcomeUncertain, "connect failed"):
-                    handoff.prepare_handoff(
+                    prepare_with_udev(
                         request_for(payload()), read_inventory=payload, config_path=config_path,
                         verify_review=verify, password_hasher=lambda _password: HASH,
                     )
@@ -498,7 +547,7 @@ class RuntimeGateTests(unittest.TestCase):
             with mock.patch.object(handoff.UnixHTTPConnection, "request",
                                    return_value=(200, b"")) as post:
                 with self.assertRaisesRegex(handoff.RestartOutcomeUncertain, "timed out"):
-                    handoff.prepare_handoff(
+                    prepare_with_udev(
                         request_for(payload()), read_inventory=payload, config_path=config_path,
                         verify_review=verify, password_hasher=lambda _password: HASH,
                     )

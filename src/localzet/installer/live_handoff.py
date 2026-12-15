@@ -1,6 +1,7 @@
 """Prepare a serial-bound Subiquity configuration without writing disks."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,14 @@ from localzet.installer.target import (
     TargetSelectionError,
     identity,
     read_only_target_plan,
-    revalidate_target,
+)
+from localzet.installer.udev_serial import (
+    DeviceSerials,
+    LITERAL_MATCH,
+    PropertyReader,
+    SerialBindingError,
+    bind_serial,
+    disk_serials,
 )
 
 
@@ -138,21 +146,38 @@ def _serial_for_unused_identity(payload: dict[str, Any], selected_identity: str)
     return serial
 
 
-def plan(payload: dict[str, Any], selected_identity: str) -> dict[str, Any]:
-    """Review an unused disk with a unique serial for the experimental handoff."""
+def _bound_plan(payload: dict[str, Any], selected_identity: str,
+                read_properties: PropertyReader | None) -> tuple[dict[str, Any], DeviceSerials]:
     try:
         result = read_only_target_plan(payload, selected_identity)
-        _serial_for_unused_identity(payload, selected_identity)
-        return result
-    except TargetSelectionError as exc:
+        serial = _serial_for_unused_identity(payload, selected_identity)
+        binding = bind_serial(disk_serials(payload, read_properties), serial)
+    except (TargetSelectionError, SerialBindingError) as exc:
         raise HandoffError(str(exc)) from exc
+    if binding.path != result["current_device_path_unstable"]:
+        raise HandoffError("The reviewed disk and the verified udev node do not agree")
+    # Keep the existing request shape, while binding confirmation to both
+    # identities and this exact kernel device. A changed node must be reviewed again.
+    fingerprint = [result["hardware_fingerprint"], binding.observed, binding.canonical,
+                   binding.path, binding.device_number]
+    result["hardware_fingerprint"] = hashlib.sha256(
+        json.dumps(fingerprint, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return result, binding
+
+
+def plan(payload: dict[str, Any], selected_identity: str, *,
+         read_properties: PropertyReader | None = None) -> dict[str, Any]:
+    """Review an unused disk bound to a unique canonical udev serial."""
+    result, _binding = _bound_plan(payload, selected_identity, read_properties)
+    return result
 
 
 def build_autoinstall_config(*, serial: str, real_name: str, username: str,
                              hostname: str, password_hash: str) -> dict[str, Any]:
     """Build a fully specified config; interactive sections disable disk matching."""
-    if not serial or any(char in serial for char in "*?[]\\"):
-        raise HandoffError("A literal disk serial is required")
+    if not isinstance(serial, str) or not LITERAL_MATCH.fullmatch(serial):
+        raise HandoffError("A literal canonical disk serial is required")
     if not PASSWORD_HASH.fullmatch(password_hash):
         raise HandoffError("Password hashing did not return a valid SHA-512 hash")
     return {
@@ -447,17 +472,19 @@ def _restore_previous(path: Path, previous: bytes | None, expected_current: byte
     _atomic_write(path, previous)
 
 
-def _revalidate_staging_target(payload: dict[str, Any],
-                              proposed: dict[str, Any]) -> tuple[dict[str, Any], str]:
-    try:
-        target_plan = revalidate_target(payload, proposed)
-    except TargetSelectionError as exc:
-        raise HandoffError(str(exc)) from exc
-    return target_plan, _serial_for_unused_identity(payload, proposed["selected_identity"])
+def _revalidate_staging_target(payload: dict[str, Any], proposed: dict[str, Any],
+                              read_properties: PropertyReader | None,
+                              ) -> tuple[dict[str, Any], DeviceSerials]:
+    target_plan, binding = _bound_plan(payload, proposed["selected_identity"], read_properties)
+    for key in ("hardware_fingerprint", "layout_fingerprint"):
+        if not proposed.get(key) or proposed[key] != target_plan[key]:
+            raise HandoffError(f"Target changed since review: {key}")
+    return target_plan, binding
 
 
 def prepare_handoff(request: dict[str, Any], *,
                     read_inventory: Callable[[], dict[str, Any]] | None = None,
+                    read_properties: PropertyReader | None = None,
                     config_path: Path = AUTOINSTALL_PATH,
                     restart: Callable[[], None] = request_subiquity_restart,
                     verify_review: Callable[..., None] = wait_for_bound_review,
@@ -475,13 +502,13 @@ def prepare_handoff(request: dict[str, Any], *,
     }
     real_name, username, password = _validated_account(request)
     read_inventory = read_inventory if read_inventory is not None else read_lsblk
-    _revalidate_staging_target(read_inventory(), proposed)
+    _revalidate_staging_target(read_inventory(), proposed, read_properties)
     password_hash = password_hasher(password)
     hostname = f"localzet-{username.replace('_', '-')}-pc"
     # Do not let a valid pre-hash snapshot authorize staging after a slow hash.
-    target_plan, serial = _revalidate_staging_target(read_inventory(), proposed)
+    target_plan, binding = _revalidate_staging_target(read_inventory(), proposed, read_properties)
     config = build_autoinstall_config(
-        serial=serial, real_name=real_name, username=username,
+        serial=binding.canonical, real_name=real_name, username=username,
         hostname=hostname, password_hash=password_hash,
     )
     content = (LOCALZET_MARKER + json.dumps(
@@ -511,13 +538,13 @@ def prepare_handoff(request: dict[str, Any], *,
         ) from exc
     def reviewed_inventory() -> dict[str, Any]:
         snapshot = read_inventory()
-        _plan, current_serial = _revalidate_staging_target(snapshot, proposed)
-        if current_serial != serial:
+        _plan, current_binding = _revalidate_staging_target(snapshot, proposed, read_properties)
+        if current_binding != binding:
             raise HandoffError("The reviewed disk identity changed during restart")
         return snapshot
 
     try:
-        verify_review(serial, read_inventory=reviewed_inventory)
+        verify_review(binding.observed, read_inventory=reviewed_inventory)
     except RestartOutcomeUncertain:
         raise
     except Exception as exc:
@@ -533,7 +560,7 @@ def prepare_handoff(request: dict[str, Any], *,
         "installer_state": "NEEDS_CONFIRMATION",
         "review_target_verified": True,
         "selected_identity": selected_identity,
-        "selected_serial": serial,
+        "selected_serial": binding.observed,
         "target": target_plan["target"],
         "final_confirmation_required": True,
         "disk_writes_started": False,

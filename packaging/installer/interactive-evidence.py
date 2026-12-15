@@ -9,7 +9,16 @@ import json
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import time
+
+# The Live profile carries the same root-owned source as the launcher.
+live_source = Path("/opt/localzet-os/src")
+if live_source.is_dir():
+    sys.path.insert(0, str(live_source))
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+from localzet.installer.udev_serial import SerialBindingError, bind_serial, disk_serials
 
 PORT = Path("/dev/virtio-ports/org.localzet.installer-evidence")
 SOCKET = "/run/subiquity/socket"
@@ -20,7 +29,8 @@ STATUS_ENDPOINT = "/meta/status"
 ENDPOINTS.add(STATUS_ENDPOINT)
 READONLY_ENDPOINTS = {SOCKET: ENDPOINTS, SNAP_SOCKET: {SNAP_ENDPOINT}}
 MAX_RESPONSE = 1024 * 1024
-SERIALS = {"LZ_UI_TARGET", "LZ_UI_KEEP", "LZ_UI_READONLY", "LZ_UI_LUKS"}
+TARGET_SERIAL = "LZ_UI_TARGET"
+SERIALS = {TARGET_SERIAL, "LZ_UI_KEEP", "LZ_UI_READONLY", "LZ_UI_LUKS"}
 AUTOINSTALL_PATH = Path("/autoinstall.yaml")
 AUTOINSTALL_MARKER = "# Localzet OS installer handoff v1"
 
@@ -81,7 +91,7 @@ def run(*args):
 
 def inventory():
     return json.loads(run("lsblk", "--json", "--bytes", "--output",
-                          "NAME,PATH,TYPE,SIZE,RO,RM,ROTA,MODEL,SERIAL,WWN,TRAN,"
+                          "NAME,PATH,MAJ:MIN,TYPE,SIZE,RO,RM,ROTA,MODEL,SERIAL,WWN,TRAN,"
                           "MOUNTPOINTS,FSTYPE,PTTYPE,PARTUUID,UUID,START"))
 
 
@@ -101,7 +111,7 @@ def boot_state():
     return {"casper": True, "visual_test": True, "autoinstall": False}
 
 
-def autoinstall_summary():
+def autoinstall_summary(devices, *, read_properties=None):
     """Validate the Localzet handoff without exporting password material."""
     raw = AUTOINSTALL_PATH.read_text(encoding="utf-8")
     marker, separator, body = raw.partition("\n")
@@ -126,7 +136,7 @@ def autoinstall_summary():
             or not isinstance(source, dict)
             or source.get("id") != "localzet-desktop"
             or not isinstance(serial, str)
-            or serial not in SERIALS
+            or not isinstance(match, dict) or set(match) != {"serial"}
             or not isinstance(layout, dict)
             or layout.get("name") != "direct"
             or not isinstance(username, str)
@@ -134,9 +144,15 @@ def autoinstall_summary():
             or not isinstance(password_hash, str)
             or not password_hash.startswith("$6$")):
         raise RuntimeError("autoinstall config does not match the Localzet serial-bound contract")
-    return {"target_serial": serial, "source_id": source["id"],
-            "layout": layout["name"], "username": username,
-            "password_hash_present": True, "interactive_sections": False}
+    try:
+        binding = bind_serial(disk_serials(devices, read_properties), TARGET_SERIAL)
+    except SerialBindingError as exc:
+        raise RuntimeError("Fixed disposable target has no unique canonical udev identity") from exc
+    if serial != binding.canonical:
+        raise RuntimeError("autoinstall config does not match the Localzet serial-bound contract")
+    return {"target_serial": binding.observed, "source_id": source["id"],
+            "layout": layout["name"], "password_hash_present": True,
+            "interactive_sections": False}
 
 
 PUBLIC_BACKEND_STATES = {
@@ -239,7 +255,7 @@ def main():
                                               "targets": guided.get("targets")}})
                     initial_storage_reported = True
                 if AUTOINSTALL_PATH.is_file():
-                    config = autoinstall_summary()
+                    config = autoinstall_summary(devices)
                     status = get_json(STATUS_ENDPOINT)
                     observation = public_handoff_state(status, guided)
                     if observation != last_handoff_state:
