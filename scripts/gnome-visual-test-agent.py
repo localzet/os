@@ -169,6 +169,19 @@ INSTALLER_TEST_ACCOUNT = {
 }
 SUBIQUITY_SOCKET = Path("/run/subiquity/socket")
 INSTALLER_TEST_FLOW_TIMEOUT = 360.0
+# GTK allows the privileged helper 110 s; keep time for its completion on GLib.
+INSTALLER_CHOOSER_CLOSE_TIMEOUT = 125.0
+INSTALLER_REVIEW_STATE_TIMEOUT = 120.0
+# Match public, static GTK status labels only. Never return arbitrary UI text.
+INSTALLER_CHOOSER_REFUSALS = {
+    "Системный помощник не ответил вовремя. Диск не изменён.": "helper-timeout",
+    "Не удалось запустить системный помощник. Диск не изменён.": "helper-unavailable",
+    "Не удалось подготовить проверку Ubuntu. Проверьте права Live-сеанса и повторите попытку.":
+        "helper-prepare-refused",
+    "Системный помощник отклонил запрос. Диск не изменён.": "helper-rejected",
+    "Системный помощник вернул неполный ответ. Диск не изменён.": "helper-response-invalid",
+    "Ubuntu не подтвердила подготовку финальной проверки.": "review-not-verified",
+}
 MEDIA_CONTROLS = {
     "pause": "Пауза",
     "play": "Воспроизвести",
@@ -925,18 +938,20 @@ def _test_acknowledgement_state(*, checked: bool, deadline: float, wait: bool = 
 def _activate_test_review(*, deadline: float) -> str:
     import pyatspi
 
+    control_deadline = min(time.monotonic() + 45.0, deadline)
     button, window, nodes = _wait_chooser_control(
         INSTALLER_TEST_REVIEW, {"button", "push button"},
-        timeout=45.0, deadline=deadline,
+        timeout=45.0, deadline=control_deadline,
     )
-    control_deadline = min(time.monotonic() + 45.0, deadline)
     while (not _has_accessible_state(button, pyatspi.STATE_SENSITIVE)
            and time.monotonic() < control_deadline):
         time.sleep(0.25)
         button, window, nodes = _wait_chooser_control(
             INSTALLER_TEST_REVIEW, {"button", "push button"},
-            timeout=1.0, deadline=deadline,
+            timeout=1.0, deadline=control_deadline,
         )
+    if time.monotonic() >= control_deadline:
+        raise TimeoutError("The Localzet review action did not become ready in time")
     row = _unique_named_control(nodes, INSTALLER_TEST_TARGET_LABEL, INSTALLER_TEST_ROW_ROLES)
     _require_test_target(row, selected=True)
     warning = _unique_named_control(nodes, INSTALLER_TEST_WARNING, {"check box", "checkbox"})
@@ -985,7 +1000,7 @@ def _subiquity_confirmation_state() -> str | None:
     return state
 
 
-def _installer_review_state(*, timeout: float = 120.0,
+def _installer_review_state(*, timeout: float = INSTALLER_REVIEW_STATE_TIMEOUT,
                             deadline: float | None = None) -> dict:
     import pyatspi
 
@@ -1079,6 +1094,26 @@ def _installer_stage_test(stage: str) -> dict:
     return state
 
 
+def _wait_for_chooser_handoff(*, deadline: float) -> None:
+    close_deadline = min(time.monotonic() + INSTALLER_CHOOSER_CLOSE_TIMEOUT, deadline)
+    while time.monotonic() < close_deadline:
+        windows = [node for node in _accessible_nodes()
+                   if _role_name(node) in {"frame", "window"} and _is_showing(node)
+                   and " ".join(_node_name(node).casefold().split()) == "localzet installer"]
+        if not windows:
+            return
+        if len(windows) != 1:
+            raise RuntimeError("Multiple Localzet chooser windows during the handoff")
+        for entry in _chooser_descendants(windows[0]):
+            if _role_name(entry) != "label" or not _is_showing(entry):
+                continue
+            refusal = INSTALLER_CHOOSER_REFUSALS.get(_node_name(entry))
+            if refusal is not None:
+                raise RuntimeError(f"Localzet chooser reported a handoff refusal: {refusal}")
+        time.sleep(0.25)
+    raise TimeoutError("Localzet chooser did not close before the handoff deadline; final review not verified")
+
+
 def _installer_prepare_test() -> dict:
     """Fill the fixed CI account and open, but do not confirm, final review."""
     _session_is_graphical_user()
@@ -1089,17 +1124,9 @@ def _installer_prepare_test() -> dict:
         _set_test_entry(nodes, label, value, password=label in {"Пароль", "Повторите пароль"})
     review_button = _activate_test_review(deadline=deadline)
 
-    # The GTK app closes after Subiquity accepts the staged review request.
-    close_deadline = min(time.monotonic() + 30, deadline)
-    while time.monotonic() < close_deadline:
-        if not any(_role_name(node) in {"frame", "window"} and _is_showing(node)
-                   and " ".join(_node_name(node).casefold().split()) == "localzet installer"
-                   for node in _accessible_nodes()):
-            break
-        time.sleep(0.25)
-    else:
-        raise RuntimeError("Localzet Installer did not close after successful handoff")
-    review = _installer_review_state(timeout=120, deadline=deadline)
+    # Closing is not proof; a separate active Bootstrap review is required.
+    _wait_for_chooser_handoff(deadline=deadline)
+    review = _installer_review_state(timeout=INSTALLER_REVIEW_STATE_TIMEOUT, deadline=deadline)
     review.update({"target_serial": INSTALLER_TEST_TARGET,
                    "target_identity": INSTALLER_TEST_IDENTITY,
                    "target_status": target_disk["status"],

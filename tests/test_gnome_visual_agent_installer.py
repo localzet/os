@@ -727,6 +727,61 @@ class InstallerAccessibilityTests(unittest.TestCase):
                    and isinstance(kw.value, ast.Constant)}
         self.assertIn(agent.INSTALLER_TEST_REVIEW, buttons)
 
+    def test_handoff_deadlines_outlive_nested_operations(self):
+        app_path = AGENT_PATH.parents[1] / "apps/localzet-installer/localzet-installer.py"
+        app = ast.parse(app_path.read_text(encoding="utf-8"))
+        helper_timeout = next(
+            ast.literal_eval(node.value) for node in app.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "PREPARE_HELPER_TIMEOUT"
+                    for target in node.targets)
+        )
+        self.assertLess(helper_timeout, agent.INSTALLER_CHOOSER_CLOSE_TIMEOUT)
+        self.assertLessEqual(15 + 45 + 45 + agent.INSTALLER_CHOOSER_CLOSE_TIMEOUT
+                             + agent.INSTALLER_REVIEW_STATE_TIMEOUT,
+                             agent.INSTALLER_TEST_FLOW_TIMEOUT)
+        self.assertLess(agent.INSTALLER_TEST_FLOW_TIMEOUT, host.INSTALLER_GUEST_FLOW_TIMEOUT)
+        self.assertLess(agent.INSTALLER_REVIEW_STATE_TIMEOUT, host.INSTALLER_REVIEW_STATE_RPC_TIMEOUT)
+        app_strings = {node.value for node in ast.walk(app)
+                       if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+        self.assertTrue(set(agent.INSTALLER_CHOOSER_REFUSALS) <= app_strings)
+
+    def test_handoff_wait_allows_the_gtk_helper_time_and_closure_is_not_review_proof(self):
+        window = Node("Localzet Installer", "frame", states={"showing"})
+        with patch.object(agent, "_accessible_nodes", side_effect=[[window], []]), \
+                patch.object(agent.time, "monotonic", side_effect=[100.0, 130.0, 210.0]), \
+                patch.object(agent.time, "sleep"):
+            agent._wait_for_chooser_handoff(deadline=500.0)
+
+    def test_handoff_wait_reports_only_allowlisted_status_within_chooser(self):
+        refusal = "Системный помощник отклонил запрос. Диск не изменён."
+        secret = "EXAMPLE-SECRET-DO-NOT-REPORT"
+        account = Node(secret, "password text", states={"showing"})
+        raw_status = Node(f"unexpected backend message: {secret}", "label", states={"showing"})
+        status = Node(refusal, "label", states={"showing"})
+        window = Node("Localzet Installer", "frame", states={"showing"},
+                      children=[account, raw_status, status])
+        with patch.object(agent, "_accessible_nodes", return_value=[window]):
+            with self.assertRaises(RuntimeError) as raised:
+                agent._wait_for_chooser_handoff(deadline=time.monotonic() + 2.0)
+        self.assertEqual(str(raised.exception),
+                         "Localzet chooser reported a handoff refusal: helper-rejected")
+        self.assertNotIn(secret, str(raised.exception))
+
+    def test_handoff_wait_never_echoes_unknown_or_foreign_messages_on_timeout(self):
+        raw_status = Node("EXAMPLE-SECRET-DO-NOT-REPORT", "label", states={"showing"})
+        refusal = Node("Системный помощник отклонил запрос. Диск не изменён.", "label",
+                       states={"showing"})
+        window = Node("Localzet Installer", "frame", states={"showing"}, children=[raw_status])
+        foreign = Node("Ubuntu Desktop Bootstrap", "frame", states={"showing"}, children=[refusal])
+        with patch.object(agent, "_accessible_nodes", return_value=[window, foreign]), \
+                patch.object(agent.time, "monotonic", side_effect=[100.0, 100.0, 225.0]), \
+                patch.object(agent.time, "sleep"):
+            with self.assertRaises(TimeoutError) as raised:
+                agent._wait_for_chooser_handoff(deadline=1000.0)
+        self.assertEqual(str(raised.exception),
+                         "Localzet chooser did not close before the handoff deadline; final review not verified")
+
     def test_prepare_test_uses_only_the_fixed_disposable_disk_and_account(self):
         inventory = {"disks": [{"serial": "LZ_UI_TARGET",
                                 "identity": "serial:LZ_UI_TARGET",

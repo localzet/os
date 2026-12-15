@@ -54,6 +54,8 @@ OVERVIEW = ("type to search", "введите для поиска")
 OCR_TIMEOUT = 90
 HANDOFF_TIMEOUT = 240
 INSTALLER_GUEST_FLOW_TIMEOUT = 370
+# The independent guest review check is bounded at 120 s.
+INSTALLER_REVIEW_STATE_RPC_TIMEOUT = 130
 INSTALLER_TAB_LIMIT = 12
 INSTALLER_WARNING = (
     "Я понимаю, что все разделы и данные на диске "
@@ -584,7 +586,9 @@ def main():
                     "installer_prepare_test", timeout=INSTALLER_GUEST_FLOW_TIMEOUT,
                 )
                 storage_record = wait_for_handoff_record(evidence_file, process)
-                storage_record["ui"] = agent.call("installer_review_state", timeout=90)
+                storage_record["ui"] = agent.call(
+                    "installer_review_state", timeout=INSTALLER_REVIEW_STATE_RPC_TIMEOUT,
+                )
                 storage_record["final_confirmation_started"] = False
                 review_frame = frame(qmp, args.out, "07-final-review", records)
                 storage_record["frame"] = review_frame

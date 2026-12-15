@@ -25,6 +25,8 @@ from localzet_installer_contract import (
 
 
 HELPER = "/usr/lib/localzet/localzet-installer-helper"
+# Allow bounded inventory, password hashing, restart and read-only review verification.
+PREPARE_HELPER_TIMEOUT = 110
 IDENTITY_SERIAL = re.compile(r"^serial:.+$")
 
 
@@ -38,7 +40,7 @@ def call_helper(arguments: list[str], payload: dict | None = None,
             input=request,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            timeout=90,
+            timeout=PREPARE_HELPER_TIMEOUT if privileged else 90,
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
