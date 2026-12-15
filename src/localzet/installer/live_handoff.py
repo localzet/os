@@ -49,8 +49,26 @@ class RestartOutcomeUncertain(HandoffError):
     """The restart response was lost; preserve the staged file for recovery."""
 
 
+_SIGNATURE_FIELDS = ("pttype", "fstype", "uuid", "partuuid")
+
+
+def _blank_layout_blockers(device: dict[str, Any]) -> list[str]:
+    """Keep the experimental erase/review flow off existing layouts."""
+    blockers: list[str] = []
+    children = device.get("children")
+    if children is not None and not isinstance(children, list):
+        blockers.append("Partition inventory is invalid")
+    elif children:
+        blockers.append("Existing partitions are protected")
+    if any(key not in device for key in _SIGNATURE_FIELDS):
+        blockers.append("Disk signature inventory is incomplete")
+    if any(device.get(key) not in (None, "") for key in _SIGNATURE_FIELDS):
+        blockers.append("Existing partition-table or filesystem signatures are protected")
+    return blockers
+
+
 def build_inventory(payload: dict[str, Any]) -> dict[str, Any]:
-    """Return disk facts and mark identities unusable by serial matching."""
+    """Return Live installer eligibility, without changing generic inventory."""
     result = inventory(payload)
     devices = [item for item in payload.get("blockdevices", [])
                if item.get("type") == "disk"]
@@ -69,6 +87,7 @@ def build_inventory(payload: dict[str, Any]) -> dict[str, Any]:
         serial = str(device.get("serial") or "").strip()
         info["identity"] = stable_id
         blockers = info["blockers"]
+        blockers.extend(_blank_layout_blockers(device))
         if not serial:
             blockers.append("A disk serial is required by the supported installer")
         elif serial_counts[serial] != 1:
@@ -82,7 +101,7 @@ def build_inventory(payload: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def _serial_for_identity(payload: dict[str, Any], selected_identity: str) -> str:
+def _serial_for_unused_identity(payload: dict[str, Any], selected_identity: str) -> str:
     devices = payload.get("blockdevices")
     if not isinstance(devices, list):
         raise HandoffError("lsblk inventory is malformed")
@@ -95,14 +114,17 @@ def _serial_for_identity(payload: dict[str, Any], selected_identity: str) -> str
         raise HandoffError("Selected disk needs one unique serial for the installer")
     if any(char in serial for char in "*?[]\\") or any(ord(char) < 32 for char in serial):
         raise HandoffError("Selected disk serial contains unsupported match characters")
+    blockers = _blank_layout_blockers(matches[0])
+    if blockers:
+        raise HandoffError("Selected disk is not eligible: " + "; ".join(blockers))
     return serial
 
 
 def plan(payload: dict[str, Any], selected_identity: str) -> dict[str, Any]:
-    """Build a read-only target plan and require an exact unique serial."""
+    """Review an unused disk with a unique serial for the experimental handoff."""
     try:
         result = read_only_target_plan(payload, selected_identity)
-        _serial_for_identity(payload, selected_identity)
+        _serial_for_unused_identity(payload, selected_identity)
         return result
     except TargetSelectionError as exc:
         raise HandoffError(str(exc)) from exc
@@ -290,11 +312,21 @@ def _restore_previous(path: Path, previous: bytes | None, expected_current: byte
     _atomic_write(path, previous)
 
 
-def prepare_handoff(request: dict[str, Any], *, payload: dict[str, Any],
+def _revalidate_staging_target(payload: dict[str, Any],
+                              proposed: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    try:
+        target_plan = revalidate_target(payload, proposed)
+    except TargetSelectionError as exc:
+        raise HandoffError(str(exc)) from exc
+    return target_plan, _serial_for_unused_identity(payload, proposed["selected_identity"])
+
+
+def prepare_handoff(request: dict[str, Any], *,
+                    read_inventory: Callable[[], dict[str, Any]] | None = None,
                     config_path: Path = AUTOINSTALL_PATH,
                     restart: Callable[[], None] = request_subiquity_restart,
                     password_hasher: Callable[[str], str] = hash_password) -> dict[str, Any]:
-    """Revalidate a reviewed target and stage config; never touches a disk."""
+    """Revalidate before staging; this cannot guard the later partition writes."""
     if set(request) != REQUEST_KEYS:
         raise HandoffError("Installer request has an unsupported shape")
     previous = _read_previous_config(config_path)
@@ -305,15 +337,13 @@ def prepare_handoff(request: dict[str, Any], *, payload: dict[str, Any],
         "hardware_fingerprint": request["hardware_fingerprint"],
         "layout_fingerprint": request["layout_fingerprint"],
     }
-    try:
-        target_plan = revalidate_target(payload, proposed)
-        serial = _serial_for_identity(payload, selected_identity)
-    except TargetSelectionError as exc:
-        raise HandoffError(str(exc)) from exc
-
     real_name, username, password = _validated_account(request)
+    read_inventory = read_inventory if read_inventory is not None else read_lsblk
+    _revalidate_staging_target(read_inventory(), proposed)
     password_hash = password_hasher(password)
     hostname = f"localzet-{username.replace('_', '-')}-pc"
+    # Do not let a valid pre-hash snapshot authorize staging after a slow hash.
+    target_plan, serial = _revalidate_staging_target(read_inventory(), proposed)
     config = build_autoinstall_config(
         serial=serial, real_name=real_name, username=username,
         hostname=hostname, password_hash=password_hash,
@@ -362,11 +392,10 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("prepare", help="Stage target config and request Subiquity reload")
     args = parser.parse_args(argv)
     try:
-        payload = read_lsblk()
         if args.command == "inventory":
-            result = build_inventory(payload)
+            result = build_inventory(read_lsblk())
         elif args.command == "plan":
-            result = plan(payload, args.identity)
+            result = plan(read_lsblk(), args.identity)
         else:
             if os.geteuid() != 0:
                 raise HandoffError("Preparing an installer handoff requires administrator authorization")
@@ -383,7 +412,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise HandoffError("Installer request is not valid JSON") from exc
             if not isinstance(request, dict):
                 raise HandoffError("Installer request must be a JSON object")
-            result = prepare_handoff(request, payload=payload)
+            result = prepare_handoff(request, config_path=AUTOINSTALL_PATH)
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
         return 0
     except (OSError, ValueError, subprocess.SubprocessError, HandoffError) as exc:

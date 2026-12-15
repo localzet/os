@@ -23,6 +23,7 @@ def disk(path: str, serial: str, **kwargs):
         "size": 128 * 1024**3, "ro": False, "rm": False, "rota": False,
         "model": "Test SSD", "serial": serial, "wwn": "", "tran": "nvme",
         "mountpoints": [], "children": [],
+        "pttype": None, "fstype": None, "uuid": None, "partuuid": None,
     }
     value.update(kwargs)
     return value
@@ -87,6 +88,96 @@ class LiveInventoryTests(unittest.TestCase):
             handoff.plan(source, "wwn:0x1234")
 
 
+class BlankOnlyHandoffTests(unittest.TestCase):
+    def assert_protected(self, target_changes, reason, *, remove=()):
+        source = payload()
+        source["blockdevices"][1].update(target_changes)
+        for key in remove:
+            del source["blockdevices"][1][key]
+        source["blockdevices"].append(disk("/dev/nvme2n1", "SPARE-DISK"))
+        # Keep the generic inspector advisory, and construct a valid request
+        # using it to prove the privileged helper enforces its own policy.
+        request = request_for(source)
+        rows = handoff.build_inventory(source)["disks"]
+        row = rows[1]
+        self.assertEqual(row["status"], "blocked")
+        self.assertEqual(rows[2]["status"], "manual_review_only")
+        self.assertRegex("; ".join(row["blockers"]), reason)
+        with self.assertRaisesRegex(handoff.HandoffError, reason):
+            handoff.plan(source, "serial:INSTALL-DISK")
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "autoinstall.yaml"
+            previous = b"previous Localzet contents"
+            config_path.write_bytes(previous)
+            with mock.patch.object(handoff, "_read_previous_config", return_value=previous), \
+                 mock.patch.object(handoff, "_atomic_write") as write:
+                restart = mock.Mock()
+                hasher = mock.Mock()
+                with self.assertRaisesRegex(handoff.HandoffError, reason):
+                    handoff.prepare_handoff(
+                        request, read_inventory=lambda: source, config_path=config_path,
+                        restart=restart, password_hasher=hasher,
+                    )
+                write.assert_not_called()
+            self.assertEqual(config_path.read_bytes(), previous)
+            hasher.assert_not_called()
+            restart.assert_not_called()
+
+    def test_existing_gpt_ext4_is_blocked_even_when_unmounted(self):
+        self.assert_protected({
+            "pttype": "gpt",
+            "children": [{"type": "part", "fstype": "ext4", "mountpoints": [None]}],
+        }, "Existing partitions")
+
+    def test_gpt_without_partitions_is_not_blank(self):
+        self.assert_protected({"pttype": "gpt"}, "partition-table")
+
+    def test_signatures_without_partitions_are_not_blank(self):
+        self.assert_protected({"fstype": "ext4"}, "filesystem signatures")
+
+    def test_fat_esp_is_not_blank(self):
+        self.assert_protected({
+            "children": [{"type": "part", "fstype": "vfat", "mountpoints": [None]}],
+        }, "Existing partitions")
+
+    def test_missing_signature_facts_fail_closed(self):
+        self.assert_protected({}, "signature inventory is incomplete", remove=("pttype",))
+
+    def test_ready_to_stage_rejects_gpt_appearing_during_password_hash(self):
+        initial, changed = payload(), payload()
+        changed["blockdevices"][1]["pttype"] = "gpt"
+        reads = mock.Mock(side_effect=[initial, changed])
+        hasher = mock.Mock(return_value=HASH)
+        restart = mock.Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "autoinstall.yaml"
+            with mock.patch.object(handoff, "_atomic_write") as write:
+                with self.assertRaisesRegex(handoff.HandoffError, "layout_fingerprint"):
+                    handoff.prepare_handoff(
+                        request_for(initial), read_inventory=reads, config_path=config_path,
+                        restart=restart, password_hasher=hasher,
+                    )
+                write.assert_not_called()
+            self.assertFalse(config_path.exists())
+        self.assertEqual(reads.call_count, 2)
+        hasher.assert_called_once()
+        restart.assert_not_called()
+
+    def test_failed_second_inventory_is_not_a_blank_result(self):
+        initial = payload()
+        reads = mock.Mock(side_effect=[initial, OSError("probe failed")])
+        restart = mock.Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "autoinstall.yaml"
+            with self.assertRaisesRegex(OSError, "probe failed"):
+                handoff.prepare_handoff(
+                    request_for(initial), read_inventory=reads, config_path=config_path,
+                    restart=restart, password_hasher=lambda _password: HASH,
+                )
+            self.assertFalse(config_path.exists())
+        restart.assert_not_called()
+
+
 class LiveAutoinstallTests(unittest.TestCase):
     def test_config_uses_direct_layout_match_and_full_identity_without_interactive_sections(self):
         config = handoff.build_autoinstall_config(
@@ -122,7 +213,7 @@ class LiveAutoinstallTests(unittest.TestCase):
             config_path = Path(directory) / "autoinstall.yaml"
             with self.assertRaisesRegex(handoff.HandoffError, "layout_fingerprint"):
                 handoff.prepare_handoff(
-                    request, payload=source, config_path=config_path,
+                    request, read_inventory=lambda: source, config_path=config_path,
                     restart=lambda: called.append("restart"),
                     password_hasher=lambda _password: HASH,
                 )
@@ -137,7 +228,7 @@ class LiveAutoinstallTests(unittest.TestCase):
             config_path = Path(directory) / "autoinstall.yaml"
             with self.assertRaisesRegex(handoff.HandoffError, "hardware_fingerprint"):
                 handoff.prepare_handoff(
-                    request, payload=source, config_path=config_path,
+                    request, read_inventory=lambda: source, config_path=config_path,
                     restart=lambda: None, password_hasher=lambda _password: HASH,
                 )
             self.assertFalse(config_path.exists())
@@ -149,7 +240,7 @@ class LiveAutoinstallTests(unittest.TestCase):
             config_path = Path(directory) / "autoinstall.yaml"
             with mock.patch.object(handoff.subprocess, "run") as run:
                 result = handoff.prepare_handoff(
-                    request, payload=payload(), config_path=config_path,
+                    request, read_inventory=payload, config_path=config_path,
                     restart=lambda: restarted.append(True),
                     password_hasher=lambda _password: HASH,
                 )
@@ -177,7 +268,7 @@ class LiveAutoinstallTests(unittest.TestCase):
             config_path = Path(directory) / "autoinstall.yaml"
             with self.assertRaisesRegex(handoff.HandoffError, "Username"):
                 handoff.prepare_handoff(
-                    request, payload=payload(), config_path=config_path,
+                    request, read_inventory=payload, config_path=config_path,
                     restart=lambda: called.append("restart"),
                     password_hasher=lambda _password: called.append("hash") or HASH,
                 )
@@ -189,7 +280,7 @@ class LiveAutoinstallTests(unittest.TestCase):
         request["password_confirmation"] = "different password"
         with self.assertRaisesRegex(handoff.HandoffError, "does not match"):
             handoff.prepare_handoff(
-                request, payload=payload(),
+                request, read_inventory=payload,
                 password_hasher=lambda _password: HASH,
             )
 
@@ -201,7 +292,7 @@ class LiveAutoinstallTests(unittest.TestCase):
             config_path.write_bytes(user_config)
             with self.assertRaises(handoff.HandoffError):
                 handoff.prepare_handoff(
-                    request, payload=payload(), config_path=config_path,
+                    request, read_inventory=payload, config_path=config_path,
                     restart=lambda: None, password_hasher=lambda _password: HASH,
                 )
             self.assertEqual(config_path.read_bytes(), user_config)
@@ -216,7 +307,7 @@ class LiveAutoinstallTests(unittest.TestCase):
             config_path.symlink_to(victim)
             with self.assertRaisesRegex(handoff.HandoffError, "trusted regular"):
                 handoff.prepare_handoff(
-                    request, payload=payload(), config_path=config_path,
+                    request, read_inventory=payload, config_path=config_path,
                     restart=lambda: None, password_hasher=lambda _password: HASH,
                 )
             self.assertEqual(victim.read_text(encoding="utf-8"), "keep")
@@ -231,7 +322,7 @@ class LiveAutoinstallTests(unittest.TestCase):
 
             with self.assertRaises(handoff.DefinitiveRestartError):
                 handoff.prepare_handoff(
-                    request, payload=payload(), config_path=config_path,
+                    request, read_inventory=payload, config_path=config_path,
                     restart=reject, password_hasher=lambda _password: HASH,
                 )
             self.assertFalse(config_path.exists())
@@ -246,7 +337,7 @@ class LiveAutoinstallTests(unittest.TestCase):
 
             with self.assertRaises(handoff.RestartOutcomeUncertain):
                 handoff.prepare_handoff(
-                    request, payload=payload(), config_path=config_path,
+                    request, read_inventory=payload, config_path=config_path,
                     restart=uncertain, password_hasher=lambda _password: HASH,
                 )
             self.assertTrue(config_path.exists())
@@ -264,7 +355,7 @@ class LiveAutoinstallTests(unittest.TestCase):
             with mock.patch.object(handoff, "_read_previous_config", return_value=previous):
                 with self.assertRaises(handoff.DefinitiveRestartError):
                     handoff.prepare_handoff(
-                        request, payload=payload(), config_path=config_path,
+                        request, read_inventory=payload, config_path=config_path,
                         restart=reject, password_hasher=lambda _password: HASH,
                     )
             self.assertEqual(config_path.read_bytes(), previous)
@@ -363,12 +454,13 @@ class HelperCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             config_path = Path(directory) / "autoinstall.yaml"
             with mock.patch.object(handoff.os, "geteuid", return_value=0), \
-                 mock.patch.object(handoff, "read_lsblk", return_value=payload()), \
+                 mock.patch.object(handoff, "read_lsblk") as read_inventory, \
                  mock.patch.object(handoff, "require_supported_bootstrap",
                                    side_effect=handoff.HandoffError("not validated")), \
                  mock.patch.object(handoff, "AUTOINSTALL_PATH", config_path):
                 result = helper.main(["prepare"])
             self.assertEqual(result, 2)
+            read_inventory.assert_not_called()
             self.assertFalse(config_path.exists())
 
 
