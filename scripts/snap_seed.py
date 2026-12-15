@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Add an asserted snap to a root filesystem's first-boot seed."""
+"""Maintain asserted snaps in a prepared root filesystem's first-boot seed."""
 
 from __future__ import annotations
 
@@ -157,6 +157,91 @@ def verify_existing_seed(root: str | Path, name: str) -> Path:
     return payload
 
 
+LIVE_INSTALLER_SNAPS = ("ubuntu-desktop-bootstrap", "ubuntu-desktop-installer", "subiquity")
+PREVIEW_FORBIDDEN_PATHS = (
+    "autoinstall.yaml",
+    "usr/bin/localzet-installer",
+    "usr/lib/localzet/localzet-installer.py",
+    "usr/lib/localzet/localzet_installer_contract.py",
+    "usr/lib/localzet/localzet-installer-helper",
+    "usr/lib/localzet/install-desktop-bootstrap.sh",
+    "usr/lib/localzet/vm-install-test.sh",
+    "usr/lib/systemd/system/localzet-install-test.service",
+    "usr/share/applications/com.localzet.installer.desktop",
+    "usr/share/dbus-1/services/com.localzet.installer.service",
+    "etc/sudoers.d/localzet-installer",
+)
+
+
+def _preview_root(root: str | Path) -> Path:
+    root_path = Path(root).resolve(strict=True)
+    if root_path == Path("/") or not root_path.is_dir():
+        raise SeedError("Expected a disposable rootfs, not the running host")
+    cloud_init_marker = root_path / "etc/cloud/cloud-init.disabled"
+    if cloud_init_marker.is_symlink() or not cloud_init_marker.is_file():
+        raise SeedError("The Live preview must disable cloud-init")
+    return root_path
+
+
+def verify_preview_has_no_installer(root: str | Path) -> None:
+    """Fail if a prepared preview can launch any of the built-in installers."""
+    root_path = _preview_root(root)
+    for relative in PREVIEW_FORBIDDEN_PATHS:
+        path = root_path / relative
+        if path.exists() or path.is_symlink():
+            raise SeedError(f"Installer artifact forbidden in Live preview: {relative}")
+    for name in LIVE_INSTALLER_SNAPS:
+        if existing_seed_payload(root_path, name) is not None:
+            raise SeedError(f"Installer seed entry forbidden in Live preview: {name}")
+        for relative in ("var/lib/snapd/seed/snaps", "var/lib/snapd/snaps"):
+            directory = root_path / relative
+            if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+                raise SeedError(f"Unsafe preview snap directory: {relative}")
+            if any(directory.glob(f"{name}_*.snap")):
+                raise SeedError(f"Installer snap payload forbidden in Live preview: {relative}/{name}")
+        for relative in (
+            f"snap/{name}",
+            f"snap/bin/{name}",
+            f"usr/bin/{name}",
+            f"usr/sbin/{name}",
+            f"etc/xdg/autostart/{name}.desktop",
+            f"usr/share/applications/{name}.desktop",
+            f"var/lib/snapd/desktop/applications/{name}_{name}.desktop",
+        ):
+            path = root_path / relative
+            if path.exists() or path.is_symlink():
+                raise SeedError(f"Installer launcher forbidden in Live preview: {relative}")
+
+
+def prepare_preview_seed(root: str | Path) -> None:
+    """Remove only upstream installer payloads from a disposable, unbooted root."""
+    root_path = _preview_root(root)
+    payloads = {name: payload for name in LIVE_INSTALLER_SNAPS
+                if (payload := existing_seed_payload(root_path, name)) is not None}
+    if payloads:
+        seed = root_path / "var/lib/snapd/seed"
+        manifest = seed / "seed.yaml"
+        document = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+        remaining = [entry for entry in document["snaps"] if entry["name"] not in payloads]
+        filenames = {entry["file"] for entry in remaining}
+        if any(payload.name in filenames for payload in payloads.values()):
+            raise SeedError("An installer payload is also listed under another seed name")
+        document["snaps"] = remaining
+        # The root is disposable. A malformed seed or failed removal aborts the build.
+        with tempfile.TemporaryDirectory(prefix="localzet-snap-seed-", dir=seed) as temporary:
+            staged = Path(temporary) / "seed.yaml"
+            staged.write_text(yaml.safe_dump(document, allow_unicode=True, sort_keys=False),
+                              encoding="utf-8")
+            staged.chmod(0o644)
+            os.replace(staged, manifest)
+        for payload in payloads.values():
+            payload.unlink()
+        # Keep assertions for unrelated snaps; assertions alone cannot run a snap.
+        subprocess.run(["snap", "debug", "validate-seed", str(manifest)],
+                       check=True, timeout=300)
+    verify_preview_has_no_installer(root_path)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rootfs")
@@ -165,11 +250,24 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--verify-existing", action="store_true")
     mode.add_argument("--verify-absent", action="store_true")
-    parser.add_argument("--name", required=True)
+    mode.add_argument("--prepare-preview", action="store_true")
+    mode.add_argument("--verify-preview", action="store_true")
+    parser.add_argument("--name")
     parser.add_argument("--channel", default="stable")
     parser.add_argument("--classic", action="store_true")
     args = parser.parse_args()
     try:
+        if args.prepare_preview or args.verify_preview:
+            if args.name is not None or args.snap is not None or args.assertion is not None:
+                raise SeedError("The preview seed operation takes only a rootfs")
+            if args.prepare_preview:
+                prepare_preview_seed(args.rootfs)
+            else:
+                verify_preview_has_no_installer(args.rootfs)
+            print("PASS: prepared Live preview has no installer artifacts")
+            return
+        if args.name is None:
+            raise SeedError("Snap operation requires --name")
         if args.verify_existing or args.verify_absent:
             if args.snap is not None or args.assertion is not None:
                 raise SeedError("Seed inspection cannot add a payload")

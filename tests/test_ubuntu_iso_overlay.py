@@ -110,7 +110,10 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
             self.assertNotIn("/casper/minimal.squashfs", listing)
             self.assertNotIn("/casper/minimal.ru.squashfs", listing)
 
-    def run_assembler_with_mocked_base(self, iso_files):
+    def run_assembler_with_mocked_base(
+        self, iso_files, *, root_mode="interactive-test", requested_mode="interactive-test",
+        disposable=True, preview_privilege_residue=False,
+    ):
         temporary = tempfile.TemporaryDirectory()
         base = Path(temporary.name)
         source = base / "source"
@@ -137,6 +140,7 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         assembler = assembler.replace("/usr/lib/grub/", f"{modules}/")
         (scripts / "assemble-live-iso.sh").write_text(assembler, encoding="utf-8")
         shutil.copy2(ROOT / "scripts/ubuntu_iso_layers.py", scripts / "ubuntu_iso_layers.py")
+        shutil.copy2(ROOT / "scripts/snap_seed.py", scripts / "snap_seed.py")
         (source / "packaging/live/grub.cfg").write_text("", encoding="utf-8")
         (rootfs / "etc/passwd").write_text("root:x:0:0:root:/root:/bin/bash\n", encoding="utf-8")
         (rootfs / "etc/shadow").write_text("root:*:::::::\n", encoding="utf-8")
@@ -176,8 +180,19 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
         shutil.copytree(rootfs, live, symlinks=True)
         (rootfs / "usr/lib/localzet/rootfs-profile").write_text("install\n")
         (live / "usr/lib/localzet/rootfs-profile").write_text("live\n")
+        (live / "usr/lib/localzet/live-installer-mode").write_text(f"{root_mode}\n")
+        if root_mode == "none":
+            (live / "etc/cloud").mkdir()
+            (live / "etc/cloud/cloud-init.disabled").touch()
+        if preview_privilege_residue:
+            (live / "etc/sudoers.d").mkdir()
+            (live / "etc/sudoers.d/localzet-installer").touch()
         env = os.environ.copy()
-        env.update({"PATH": f"{stub_bin}:{env['PATH']}", "MOCK_ISO_FILES": iso_files, "LOCALZET_LIVE_ROOTFS": str(live)})
+        env.pop("LOCALZET_LIVE_INSTALLER_MODE", None)
+        env.update({"PATH": f"{stub_bin}:{env['PATH']}", "MOCK_ISO_FILES": iso_files,
+                    "LOCALZET_LIVE_ROOTFS": str(live), "LOCALZET_DISPOSABLE_VM": str(int(disposable))})
+        if requested_mode is not None:
+            env["LOCALZET_LIVE_INSTALLER_MODE"] = requested_mode
         result = subprocess.run(
             [
                 "bash",
@@ -285,13 +300,10 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
             self.assertIn('elevated-button-color: "#5799f5"', whitelabel)
             self.assertIn('elevated-button-text-color: "#091120"', whitelabel)
             self.assertIn("vmd", (rootfs / "etc/initramfs-tools/modules").read_text(encoding="utf-8").splitlines())
-            self.assertEqual(
-                (rootfs / "usr/lib/localzet/install-desktop-bootstrap.sh").read_text(encoding="utf-8"),
-                (ROOT / "packaging/live/install-desktop-bootstrap.sh").read_text(encoding="utf-8"),
-            )
+            self.assertFalse((rootfs / "usr/lib/localzet/install-desktop-bootstrap.sh").exists())
+            self.assertFalse((rootfs / "usr/lib/localzet/live-installer-mode").exists())
             self.assertFalse((rootfs / "usr/lib/systemd/system/localzet-desktop-bootstrap.service").exists())
             self.assertFalse((rootfs / "usr/lib/systemd/system/cloud-init.service.d/localzet-desktop-bootstrap.conf").exists())
-            self.assertTrue((rootfs / "usr/lib/localzet/install-desktop-bootstrap.sh").is_file())
             self.assertIn(
                 f"systemctl --root={rootfs} enable localzet-live-ready.service NetworkManager.service",
                 command_log.read_text(encoding="utf-8"),
@@ -321,12 +333,20 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
             }
             command_log.write_text("")
             mount_log.write_text("")
+            stale_launcher = rootfs / "etc/xdg/autostart/ubuntu-desktop-bootstrap.desktop"
+            stale_launcher.parent.mkdir(parents=True, exist_ok=True)
+            stale_launcher.touch()
             live = subprocess.run(
                 ["bash", str(ROOT / "packaging/live/customize-rootfs.sh"), str(rootfs)],
                 env=live_env, capture_output=True, text=True, check=False,
             )
             self.assertEqual(live.returncode, 0, live.stdout + live.stderr)
             self.assertIn("PASS: Live profile uses verified upstream Casper initrd", live.stdout)
+            self.assertEqual((rootfs / "usr/lib/localzet/live-installer-mode").read_text(), "none\n")
+            self.assertTrue((rootfs / "etc/cloud/cloud-init.disabled").is_file())
+            self.assertFalse(stale_launcher.exists())
+            self.assertFalse((rootfs / "usr/lib/localzet/install-desktop-bootstrap.sh").exists())
+            self.assertFalse((rootfs / "etc/sudoers.d/localzet-installer").exists())
             self.assertNotIn("update-initramfs", command_log.read_text())
             self.assertEqual(mount_log.read_text(), "")
             self.assertFalse((rootfs / "boot/initrd.img-test").exists())
@@ -407,6 +427,37 @@ class UbuntuIsoOverlayTests(unittest.TestCase):
             self.assertIn("ubuntu-desktop-bootstrap", patched_module.read_text(encoding="utf-8"))
             installed_module = Path(temporary.name) / "rootfs/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py"
             self.assertNotIn("ubuntu-desktop-bootstrap", installed_module.read_text(encoding="utf-8"))
+            self.assertFalse((Path(temporary.name) / "out.iso").exists())
+        finally:
+            temporary.cleanup()
+
+    def test_assembler_rejects_an_installer_root_in_the_default_mode(self):
+        for requested_mode in (None, "autoinstall-test"):
+            with self.subTest(requested_mode=requested_mode):
+                temporary, result = self.run_assembler_with_mocked_base("", requested_mode=requested_mode)
+                try:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("installer mode does not match", result.stderr)
+                    self.assertFalse((Path(temporary.name) / "out.iso").exists())
+                finally:
+                    temporary.cleanup()
+
+    def test_assembler_test_mode_requires_disposable_build_acknowledgement(self):
+        temporary, result = self.run_assembler_with_mocked_base("", disposable=False)
+        try:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("require explicit disposable", result.stderr)
+            self.assertFalse((Path(temporary.name) / "out.iso").exists())
+        finally:
+            temporary.cleanup()
+
+    def test_assembler_preview_rechecks_prepared_root_for_accidental_packaging(self):
+        temporary, result = self.run_assembler_with_mocked_base(
+            "", root_mode="none", requested_mode=None, preview_privilege_residue=True,
+        )
+        try:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("artifact forbidden in Live preview", result.stderr)
             self.assertFalse((Path(temporary.name) / "out.iso").exists())
         finally:
             temporary.cleanup()

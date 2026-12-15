@@ -12,7 +12,20 @@ root="$(realpath -e -- "$1")"
 out="$(realpath -m -- "$2")"
 base=""
 live_root="$root"
+installer_mode="${LOCALZET_LIVE_INSTALLER_MODE:-none}"
+case "$installer_mode" in
+    none) ;;
+    interactive-test|autoinstall-test)
+        [[ $# == 3 && "${LOCALZET_DISPOSABLE_VM:-}" == 1 ]] || {
+            echo "Installer test modes require explicit disposable Ubuntu media assembly" >&2; exit 2;
+        }
+        ;;
+    *) echo "Unknown Live installer mode" >&2; exit 2 ;;
+esac
 if [[ $# == 3 ]]; then
+    [[ "${LOCALZET_INSTALL_TEST:-0}" == 0 ]] || {
+        echo "The legacy VM disk writer requires the two-input synthetic image" >&2; exit 2;
+    }
     [[ -f "$3" && ! -L "$3" ]] || { echo "Base ISO must be an existing regular, non-symlink file" >&2; exit 2; }
     base="$(realpath -e -- "$3")"
     [[ -n "${LOCALZET_LIVE_ROOTFS:-}" && -d "$LOCALZET_LIVE_ROOTFS" && ! -L "$LOCALZET_LIVE_ROOTFS" ]] || { echo "A separate prepared Live rootfs is required" >&2; exit 2; }
@@ -23,9 +36,20 @@ if [[ $# == 3 ]]; then
         marker="$image_root/usr/lib/localzet/rootfs-profile"
         [[ -f "$marker" && ! -L "$marker" && "$(cat "$marker")" == "$expected_profile" ]] || { echo "Invalid rootfs profile: $image_root" >&2; exit 2; }
     done
-    for path in usr/lib/localzet/localzet-visual-test-mode usr/lib/localzet/gnome-visual-test-agent.py usr/lib/localzet/interactive-evidence.py usr/lib/systemd/system/localzet-interactive-evidence.service; do
+    marker="$live_root/usr/lib/localzet/live-installer-mode"
+    [[ -f "$marker" && ! -L "$marker" && "$(cat "$marker")" == "$installer_mode" ]] || {
+        echo "Live root installer mode does not match explicit assembly mode: $installer_mode" >&2; exit 2;
+    }
+    for path in usr/lib/localzet/live-installer-mode usr/lib/localzet/localzet-visual-test-mode usr/lib/localzet/gnome-visual-test-agent.py usr/lib/localzet/interactive-evidence.py usr/lib/systemd/system/localzet-interactive-evidence.service; do
         [[ ! -e "$root/$path" && ! -L "$root/$path" ]] || { echo "Live test instrumentation in installed source: $path" >&2; exit 2; }
     done
+    if [[ "$installer_mode" == none ]]; then
+        python3 "$repo/scripts/snap_seed.py" "$live_root" --verify-preview
+    elif [[ -e "$live_root/etc/cloud/cloud-init.disabled" || -L "$live_root/etc/cloud/cloud-init.disabled" ]]; then
+        echo "Installer test root unexpectedly disables cloud-init" >&2; exit 2
+    fi
+elif [[ "${LOCALZET_DISPOSABLE_VM:-}" != 1 ]]; then
+    echo "The two-input synthetic image is for disposable VM tests only" >&2; exit 2
 fi
 [[ "$root" != / && -d "$root" && "$2" == *.iso && ! -e "$2" && ! -L "$2" \
     && "$out" != "$root" && "$out" == *.iso && "$out" != "$root/"* && ! -e "$out" ]] || {
@@ -106,8 +130,8 @@ if [[ -n "$base" ]]; then
 else
     source_name=filesystem
 fi
-if [[ -n "$base" ]]; then
-    # Only the booted Live root runs the installer; leave installed cloud-init untouched.
+if [[ -n "$base" && "$installer_mode" != none ]]; then
+    # Only the opt-in disposable booted Live root runs the installer.
     helper="$repo/scripts/ubuntu_iso_layers.py"
     shopt -s nullglob
     live_cloud_init_modules=("$live_root"/usr/lib/python*/site-packages/cloudinit/config/cc_ubuntu_autoinstall.py "$live_root"/usr/lib/python3/dist-packages/cloudinit/config/cc_ubuntu_autoinstall.py)
@@ -115,12 +139,14 @@ if [[ -n "$base" ]]; then
     [[ ${#live_cloud_init_modules[@]} == 1 && -f "${live_cloud_init_modules[0]}" ]] || { echo "Expected one Live cloud-init handler" >&2; exit 2; }
     python3 "$helper" enable-desktop-bootstrap-autoinstall "${live_cloud_init_modules[0]}"
 fi
-dpkg-query --admindir="$root/var/lib/dpkg" -W -f='${Package} ${Version}\n' > "$stage/tree/casper/$source_name.manifest"
-mksquashfs "$root" "$stage/tree/casper/$source_name.squashfs" -noappend -comp zstd -one-file-system
-du -sb "$root" | cut -f1 > "$stage/tree/casper/$source_name.size"
+if [[ -z "$base" || "$installer_mode" != none ]]; then
+    dpkg-query --admindir="$root/var/lib/dpkg" -W -f='${Package} ${Version}\n' > "$stage/tree/casper/$source_name.manifest"
+    mksquashfs "$root" "$stage/tree/casper/$source_name.squashfs" -noappend -comp zstd -one-file-system
+    du -sb "$root" | cut -f1 > "$stage/tree/casper/$source_name.size"
+fi
 
 if [[ -n "$base" ]]; then
-    # Keep Ubuntu's installer and BIOS/UEFI boot layout; replace only source metadata.
+    # Preserve the signed Ubuntu kernel, Casper initrd and BIOS/UEFI boot layout.
     xorriso -indev "$base" -find / -type f > "$stage/base-files.txt" 2> "$stage/base-list.log" || {
         cat "$stage/base-list.log" >&2; echo "Cannot inspect base ISO" >&2; exit 2;
     }
@@ -129,8 +155,13 @@ if [[ -n "$base" ]]; then
             echo "Base ISO is missing required Ubuntu Desktop path: $path" >&2; exit 2;
         }
     done
-    xorriso -osirrox on -indev "$base" \
-        -extract /casper/install-sources.yaml "$stage/base-install-sources.yaml" \
+    install_source_extract=()
+    if [[ "$installer_mode" != none ]]; then
+        install_source_extract=(-extract /casper/install-sources.yaml "$stage/base-install-sources.yaml")
+    elif grep -Fqx "'/autoinstall.yaml'" "$stage/base-files.txt"; then
+        echo "Refusing preseeded autoinstall data in a Live preview base" >&2; exit 2
+    fi
+    xorriso -osirrox on -indev "$base" "${install_source_extract[@]}" \
         -extract /casper/vmlinuz "$stage/base-vmlinuz" \
         -extract /casper/initrd "$stage/base-initrd" -end \
         > "$stage/extract-metadata.log" 2>&1 || {
@@ -152,9 +183,22 @@ if [[ -n "$base" ]]; then
             }
     fi
     mksquashfs "$live_root" "$stage/tree/casper/$casper_layer" -noappend -comp zstd -one-file-system
-    image_size="$(cat "$stage/tree/casper/localzet.size")"
-    python3 "$helper" rewrite "$stage/base-install-sources.yaml" \
-        "$stage/tree/casper/install-sources.yaml" "$image_size"
+    install_source_map=()
+    if [[ "$installer_mode" != none ]]; then
+        image_size="$(cat "$stage/tree/casper/localzet.size")"
+        python3 "$helper" rewrite "$stage/base-install-sources.yaml" \
+            "$stage/tree/casper/install-sources.yaml" "$image_size"
+        install_source_map=(
+            -map "$stage/tree/casper/localzet.squashfs" /casper/localzet.squashfs
+            -map "$stage/tree/casper/localzet.manifest" /casper/localzet.manifest
+            -map "$stage/tree/casper/localzet.size" /casper/localzet.size
+            -map "$stage/tree/casper/install-sources.yaml" /casper/install-sources.yaml
+        )
+    else
+        python3 "$helper" append-kernel-parameter \
+            "$stage/tree/boot/grub/grub.cfg" "$stage/tree/boot/grub/grub.cfg" \
+            cloud-init=disabled
+    fi
     # Patch our Localzet boot entries; upstream installer GRUB has a different purpose.
     python3 "$helper" patch-grub "$stage/tree/boot/grub/grub.cfg" \
         "$stage/tree/boot/grub/grub.cfg" --layer "$casper_layer"
@@ -186,9 +230,11 @@ if [[ -n "$base" ]]; then
     awk '$2 !~ /^\.\/casper\/install-sources\.yaml$/ && $2 !~ /^casper\/install-sources\.yaml$/ && $2 !~ /^\.\/boot\/grub\/grub\.cfg$/ && $2 !~ /^boot\/grub\/grub\.cfg$/ && $2 !~ /^\.?\/?casper\/[^/]+\.squashfs$/ { print }' \
         "$stage/base-md5sum.txt" > "$stage/tree/md5sum.txt"
     : > "$stage/updated-checksums.txt"
-    checksum_paths=(casper/localzet.squashfs casper/localzet.manifest casper/localzet.size \
-                    casper/install-sources.yaml boot/grub/grub.cfg)
-    [[ "$casper_layer" == localzet.squashfs ]] || checksum_paths+=("casper/$casper_layer")
+    checksum_paths=(boot/grub/grub.cfg "casper/$casper_layer")
+    if [[ "$installer_mode" != none ]]; then
+        checksum_paths+=(casper/localzet.squashfs casper/localzet.manifest casper/localzet.size \
+                         casper/install-sources.yaml)
+    fi
     for path in "${checksum_paths[@]}"; do
         printf '%s  ./%s\n' "$(md5sum "$stage/tree/$path" | cut -d ' ' -f1)" "$path" >> "$stage/updated-checksums.txt"
     done
@@ -209,16 +255,15 @@ if [[ -n "$base" ]]; then
             printf -- "-rm '%s'\n" "$path" >> "$remove_commands"
         fi
     done < "$stage/base-files.txt"
+    if [[ "$installer_mode" == none ]]; then
+        printf -- "-rm '/casper/install-sources.yaml'\n" >> "$remove_commands"
+    fi
 
-    # Casper uses the Localzet live layer; Subiquity installs the Localzet root image.
+    # Casper boots only the Localzet Live layer; test modes also ship an install source.
     xorriso -indev "$base" -outdev "$stage/image.iso" -boot_image any replay \
         -boot_image any partition_cyl_align=all -overwrite on \
         -options_from_file "$remove_commands" \
-        -map "$stage/tree/casper/localzet.squashfs" /casper/localzet.squashfs \
-        -map "$stage/tree/casper/localzet.manifest" /casper/localzet.manifest \
-        -map "$stage/tree/casper/localzet.size" /casper/localzet.size \
-        -map "$stage/tree/casper/install-sources.yaml" /casper/install-sources.yaml \
-        "${casper_map_args[@]}" \
+        "${install_source_map[@]}" "${casper_map_args[@]}" \
         -map "$stage/tree/boot/grub/grub.cfg" /boot/grub/grub.cfg \
         -map "$stage/tree/md5sum.txt" /md5sum.txt -commit -end > "$stage/repack.log" 2>&1 || {
             cat "$stage/repack.log" >&2; echo "Failed to update Ubuntu ISO" >&2; exit 2;
@@ -226,22 +271,30 @@ if [[ -n "$base" ]]; then
     xorriso -indev "$stage/image.iso" -report_el_torito plain > "$stage/boot-catalog.txt" 2>&1
     python3 "$helper" compare-boot-catalogs \
         "$stage/base-boot-catalog.txt" "$stage/boot-catalog.txt"
-    xorriso -indev "$stage/image.iso" -find /casper -type f > "$stage/repacked-files.txt"
-    grep -Fxq "'/casper/localzet.squashfs'" "$stage/repacked-files.txt"
+    xorriso -indev "$stage/image.iso" -find / -type f > "$stage/repacked-files.txt"
     grep -Fxq "'/casper/localzet-live.squashfs'" "$stage/repacked-files.txt"
-    # Confirm the installer source and Casper boot configuration survived repacking.
-    xorriso -indev "$stage/image.iso" -osirrox on -extract /casper/install-sources.yaml \
-        "$stage/install-sources.yaml" > "$stage/metadata-check.log" 2>&1 || {
-        cat "$stage/metadata-check.log" >&2; echo "Repacked ISO lost installer metadata" >&2; exit 2;
-    }
-    cmp -s "$stage/tree/casper/install-sources.yaml" "$stage/install-sources.yaml" || {
-        echo "Repacked ISO installer source differs from the prepared Localzet source" >&2; exit 2;
-    }
+    if [[ "$installer_mode" == none ]]; then
+        if grep -Fqx -e "'/casper/install-sources.yaml'" -e "'/casper/localzet.manifest'" \
+            -e "'/casper/localzet.size'" -e "'/autoinstall.yaml'" "$stage/repacked-files.txt" \
+            || [[ "$(grep -Ec "^'/casper/.*\.squashfs'$" "$stage/repacked-files.txt")" != 1 ]]; then
+            echo "Installer source or extra Live root found in repacked preview ISO" >&2; exit 2
+        fi
+    else
+        grep -Fxq "'/casper/localzet.squashfs'" "$stage/repacked-files.txt"
+        xorriso -indev "$stage/image.iso" -osirrox on -extract /casper/install-sources.yaml \
+            "$stage/install-sources.yaml" > "$stage/metadata-check.log" 2>&1 || {
+            cat "$stage/metadata-check.log" >&2; echo "Repacked ISO lost installer metadata" >&2; exit 2;
+        }
+        cmp -s "$stage/tree/casper/install-sources.yaml" "$stage/install-sources.yaml" || {
+            echo "Repacked ISO installer source differs from the prepared Localzet source" >&2; exit 2;
+        }
+    fi
     xorriso -osirrox on -indev "$stage/image.iso" -extract /boot/grub/grub.cfg \
         "$stage/grub-check.cfg" > "$stage/grub-check.log" 2>&1 || {
             cat "$stage/grub-check.log" >&2; echo "Repacked ISO lost GRUB configuration" >&2; exit 2;
         }
-    grep -Fq "layerfs-path=$casper_layer" "$stage/grub-check.cfg" || {
+    cmp -s "$stage/tree/boot/grub/grub.cfg" "$stage/grub-check.cfg" \
+        && grep -Fq "layerfs-path=$casper_layer" "$stage/grub-check.cfg" || {
         echo "Repacked GRUB configuration does not select the Localzet live layer" >&2; exit 2;
     }
 else

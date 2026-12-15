@@ -86,6 +86,51 @@ class SnapSeedTests(unittest.TestCase):
                                         check=True, timeout=300)
         self.assertEqual(before, {p.relative_to(seed): p.read_bytes() for p in seed.rglob("*") if p.is_file()})
 
+    def preview_cloud_marker(self):
+        path = self.root / "etc/cloud/cloud-init.disabled"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+        return path
+
+    def test_preview_removes_seeded_installer_but_preserves_unrelated_snap(self):
+        self.preview_cloud_marker()
+        snap_seed.add_snap(self.root, self.snap, self.assertion, "ubuntu-desktop-bootstrap", classic=True)
+        core = Path(self.temporary.name) / "core22_1.snap"
+        assertion = core.with_suffix(".assert")
+        core.write_bytes(b"keep this system snap")
+        assertion.write_bytes(b"keep this assertion")
+        snap_seed.add_snap(self.root, core, assertion, "core22")
+        seed = self.root / "var/lib/snapd/seed"
+        with patch.object(snap_seed.subprocess, "run") as run:
+            snap_seed.prepare_preview_seed(self.root)
+        run.assert_called_once_with(["snap", "debug", "validate-seed", str(seed / "seed.yaml")],
+                                    check=True, timeout=300)
+        self.assertIsNone(snap_seed.existing_seed_payload(self.root, "ubuntu-desktop-bootstrap"))
+        self.assertFalse((seed / "snaps" / self.snap.name).exists())
+        self.assertEqual((seed / "snaps" / core.name).read_bytes(), core.read_bytes())
+        self.assertEqual((seed / "assertions" / assertion.name).read_bytes(), assertion.read_bytes())
+
+    def test_preview_rejects_orphan_and_installed_snap_payloads(self):
+        self.preview_cloud_marker()
+        for directory in ("var/lib/snapd/seed/snaps", "var/lib/snapd/snaps"):
+            with self.subTest(directory=directory):
+                orphan = self.root / directory / self.snap.name
+                orphan.parent.mkdir(parents=True, exist_ok=True)
+                orphan.write_bytes(b"unexpected installer")
+                with self.assertRaisesRegex(snap_seed.SeedError, "payload forbidden"):
+                    snap_seed.verify_preview_has_no_installer(self.root)
+                orphan.unlink()
+
+    def test_preview_requires_cloud_init_disabled_and_rejects_privilege_residue(self):
+        with self.assertRaisesRegex(snap_seed.SeedError, "disable cloud-init"):
+            snap_seed.verify_preview_has_no_installer(self.root)
+        self.preview_cloud_marker()
+        sudoers = self.root / "etc/sudoers.d/localzet-installer"
+        sudoers.parent.mkdir()
+        sudoers.symlink_to(sudoers.parent / "missing")
+        with self.assertRaisesRegex(snap_seed.SeedError, "artifact forbidden"):
+            snap_seed.verify_preview_has_no_installer(self.root)
+
     def test_existing_seed_absence_and_missing_live_installer_fail_closed(self):
         self.assertIsNone(snap_seed.existing_seed_payload(self.root, "ubuntu-desktop-bootstrap"))
         with patch.object(snap_seed.subprocess, "run") as run:

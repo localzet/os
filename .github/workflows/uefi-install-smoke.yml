@@ -144,8 +144,10 @@ jobs:
             bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/install-root" 2>&1 | tee dist/rootfs-build.log
           sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_BASE_ISO_VERIFIED=1 \
             LOCALZET_BASE_ISO="$LOCALZET_BASE_ISO" LOCALZET_ROOTFS_PROFILE=live LOCALZET_AUTOINSTALL_TEST=1 \
+            LOCALZET_LIVE_INSTALLER_MODE=autoinstall-test \
             bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/install-live-root" 2>&1 | tee dist/live-rootfs-build.log
-          sudo env LOCALZET_LIVE_ROOTFS="$RUNNER_TEMP/install-live-root" bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/install-root" \
+          sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_LIVE_INSTALLER_MODE=autoinstall-test \
+            LOCALZET_LIVE_ROOTFS="$RUNNER_TEMP/install-live-root" bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/install-root" \
             "$PWD/dist/localzet-subiquity-test.iso" "$LOCALZET_BASE_ISO" 2>&1 | tee dist/iso-assemble.log
           sudo rm -rf -- "$RUNNER_TEMP/install-root" "$RUNNER_TEMP/install-live-root"
           rm -f -- "$LOCALZET_BASE_ISO" "$RUNNER_TEMP/ubuntu-SHA256SUMS" \
@@ -312,6 +314,7 @@ jobs:
           set -o pipefail
           sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_BASE_ISO_VERIFIED=1 \
             LOCALZET_BASE_ISO="$LOCALZET_BASE_ISO" LOCALZET_ROOTFS_PROFILE=live LOCALZET_LIVE_VISUAL_TEST=1 \
+            LOCALZET_LIVE_INSTALLER_MODE=interactive-test \
             bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/interactive-root" 2>&1 | tee dist/interactive-build.log
           test ! -e "$RUNNER_TEMP/interactive-root/usr/lib/localzet/vm-installed-ready.sh"
           # Evidence collector exists only in this private disposable visual build.
@@ -323,7 +326,8 @@ jobs:
           sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_BASE_ISO_VERIFIED=1 \
             LOCALZET_BASE_ISO="$LOCALZET_BASE_ISO" LOCALZET_ROOTFS_PROFILE=install \
             bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/interactive-install-root" 2>&1 | tee dist/interactive-install-build.log
-          sudo env LOCALZET_LIVE_ROOTFS="$RUNNER_TEMP/interactive-root" bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/interactive-install-root" \
+          sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_LIVE_INSTALLER_MODE=interactive-test \
+            LOCALZET_LIVE_ROOTFS="$RUNNER_TEMP/interactive-root" bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/interactive-install-root" \
             "$RUNNER_TEMP/localzet-interactive-test.iso" "$LOCALZET_BASE_ISO" 2>&1 | tee dist/interactive-assemble.log
           sudo rm -rf -- "$RUNNER_TEMP/interactive-root" "$RUNNER_TEMP/interactive-install-root"
           rm -f -- "$LOCALZET_BASE_ISO"

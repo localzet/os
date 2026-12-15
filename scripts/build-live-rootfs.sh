@@ -14,7 +14,24 @@ root="$(realpath -m -- "$1")"
 base_iso="${LOCALZET_BASE_ISO:-}"
 profile="${LOCALZET_ROOTFS_PROFILE:-install}"
 [[ "$profile" == install || "$profile" == live ]] || { echo "Unknown rootfs profile" >&2; exit 2; }
+installer_mode="${LOCALZET_LIVE_INSTALLER_MODE:-none}"
+if [[ "$profile" == install ]]; then
+    [[ "$installer_mode" == none ]] || {
+        echo "Test installer mode belongs only to a bootable Live root" >&2; exit 2;
+    }
+else
+    case "$installer_mode:${LOCALZET_AUTOINSTALL_TEST:-0}" in
+        none:0|interactive-test:0|autoinstall-test:1) ;;
+        *) echo "Invalid Live installer mode or autoinstall test fixture mismatch" >&2; exit 2 ;;
+    esac
+    if [[ "$installer_mode" == interactive-test && "${LOCALZET_LIVE_VISUAL_TEST:-0}" != 1 ]]; then
+        echo "Interactive installer mode requires disposable visual instrumentation" >&2; exit 2
+    fi
+fi
 if [[ -n "$base_iso" ]]; then
+    [[ "${LOCALZET_INSTALL_TEST:-0}" == 0 ]] || {
+        echo "The legacy VM disk writer requires the two-input synthetic image" >&2; exit 2;
+    }
     [[ "${LOCALZET_BASE_ISO_VERIFIED:-}" == 1 ]] || {
         echo "LOCALZET_BASE_ISO must be checksum-verified by the caller" >&2; exit 2;
     }
@@ -175,12 +192,10 @@ EOF
     [[ -x "$root/usr/sbin/pvscan" || -x "$root/sbin/pvscan" ]] || {
         echo "Live installer is missing the LVM pvscan probe" >&2; exit 2;
     }
-    # The complete verified upstream Live layer already provides an asserted
-    # Desktop Bootstrap seed and its dependencies. Preserve its exact revision.
-    # Installed sources must not acquire the Live installer.
-    if [[ "$profile" == live ]]; then
+    # Only explicit disposable Live installer tests retain the signed seed.
+    if [[ "$profile" == live && "$installer_mode" != none ]]; then
         python3 "$repo/scripts/snap_seed.py" "$root" --name ubuntu-desktop-bootstrap --verify-existing
-    else
+    elif [[ "$profile" == install ]]; then
         python3 "$repo/scripts/snap_seed.py" "$root" --name ubuntu-desktop-bootstrap --verify-absent
     fi
     source_os_release="$root/usr/lib/os-release"
