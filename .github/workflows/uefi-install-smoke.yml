@@ -6,6 +6,10 @@ on:
         description: Run the no-network install and detached boot on generated VM files only
         type: boolean
         default: false
+      exercise_offline_password_login:
+        description: Also prove real disposable user password login after the isolated offline install and detached boot
+        type: boolean
+        default: false
       prove_paused_offline_refusal:
         description: Check fixed wrong disk and extra disk faults without ever resuming disposable VMs
         type: boolean
@@ -89,7 +93,7 @@ jobs:
       ${{ (
         github.repository == 'localzet/os' && (
           (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/installer-gtk-live-activation' &&
-            inputs.exercise_offline_installer) ||
+            (inputs.exercise_offline_installer || inputs.exercise_offline_password_login)) ||
           (github.event_name == 'pull_request' && github.event.action == 'synchronize' &&
             github.ref == 'refs/pull/235/merge' && github.event.pull_request.number == 235 &&
             github.event.pull_request.draft == true &&
@@ -97,7 +101,7 @@ jobs:
             github.event.pull_request.head.ref == 'fix/installer-gtk-live-activation' &&
             github.event.pull_request.base.repo.full_name == 'localzet/os' && github.event.pull_request.base.ref == 'main' &&
             github.event.after == github.event.pull_request.head.sha &&
-            github.event.before == '4b1b9738858e777eef782efaa89994ed2058b647')
+            github.event.before == 'a88052c256fcf71eab9c96f8404b285c8af8043e')
         )
       ) && 180 || 90 }}
     env:
@@ -106,7 +110,7 @@ jobs:
         ${{ (
           github.repository == 'localzet/os' && (
             (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/installer-gtk-live-activation' &&
-              inputs.exercise_offline_installer) ||
+              (inputs.exercise_offline_installer || inputs.exercise_offline_password_login)) ||
             (github.event_name == 'pull_request' && github.event.action == 'synchronize' &&
               github.ref == 'refs/pull/235/merge' && github.event.pull_request.number == 235 &&
               github.event.pull_request.draft == true &&
@@ -114,13 +118,38 @@ jobs:
               github.event.pull_request.head.ref == 'fix/installer-gtk-live-activation' &&
               github.event.pull_request.base.repo.full_name == 'localzet/os' && github.event.pull_request.base.ref == 'main' &&
               github.event.after == github.event.pull_request.head.sha &&
-              github.event.before == '4b1b9738858e777eef782efaa89994ed2058b647')
+              github.event.before == 'a88052c256fcf71eab9c96f8404b285c8af8043e')
+          )
+        ) && '1' || '0' }}
+      LOCALZET_DISPOSABLE_OFFLINE_TTY_LOGIN: >-
+        ${{ (
+          github.repository == 'localzet/os' && (
+            (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/installer-gtk-live-activation' &&
+              inputs.exercise_offline_password_login) ||
+            (github.event_name == 'pull_request' && github.event.action == 'synchronize' &&
+              github.ref == 'refs/pull/235/merge' && github.event.pull_request.number == 235 &&
+              github.event.pull_request.draft == true &&
+              github.event.pull_request.head.repo.full_name == 'localzet/os' &&
+              github.event.pull_request.head.ref == 'fix/installer-gtk-live-activation' &&
+              github.event.pull_request.base.repo.full_name == 'localzet/os' && github.event.pull_request.base.ref == 'main' &&
+              github.event.after == github.event.pull_request.head.sha &&
+              github.event.before == 'a88052c256fcf71eab9c96f8404b285c8af8043e')
           )
         ) && '1' || '0' }}
       LOCALZET_DISPOSABLE_PAUSED_FAULT_PROOF: >-
         ${{ (
-          github.repository == 'localzet/os' && github.event_name == 'workflow_dispatch' &&
-          github.ref == 'refs/heads/fix/installer-gtk-live-activation' && inputs.prove_paused_offline_refusal == true
+          github.repository == 'localzet/os' && (
+            (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/installer-gtk-live-activation' &&
+              inputs.prove_paused_offline_refusal) ||
+            (github.event_name == 'pull_request' && github.event.action == 'synchronize' &&
+              github.ref == 'refs/pull/235/merge' && github.event.pull_request.number == 235 &&
+              github.event.pull_request.draft == true &&
+              github.event.pull_request.head.repo.full_name == 'localzet/os' &&
+              github.event.pull_request.head.ref == 'fix/installer-gtk-live-activation' &&
+              github.event.pull_request.base.repo.full_name == 'localzet/os' && github.event.pull_request.base.ref == 'main' &&
+              github.event.after == github.event.pull_request.head.sha &&
+              github.event.before == 'a88052c256fcf71eab9c96f8404b285c8af8043e')
+          )
         ) && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
@@ -347,8 +376,12 @@ jobs:
         run: |
           iso=dist/localzet-subiquity-test.iso
           checksum="$(sha256sum -- "$iso")"
+          login_args=()
+          if [[ "$LOCALZET_DISPOSABLE_OFFLINE_TTY_LOGIN" == 1 ]]; then
+            login_args+=(--exercise-password-login)
+          fi
           python3 scripts/qemu_offline_installer.py "$iso" \
-            --iso-sha256 "${checksum%% *}" --disposable-ci --exercise-install \
+            --iso-sha256 "${checksum%% *}" --disposable-ci --exercise-install "${login_args[@]}" \
             --accel kvm --kvm-acl-user "$(id -un)" --firmware bios
       - name: Exercise one-target offline install and detached boot (UEFI)
         id: exercise_offline_uefi
@@ -357,8 +390,12 @@ jobs:
         run: |
           iso=dist/localzet-subiquity-test.iso
           checksum="$(sha256sum -- "$iso")"
+          login_args=()
+          if [[ "$LOCALZET_DISPOSABLE_OFFLINE_TTY_LOGIN" == 1 ]]; then
+            login_args+=(--exercise-password-login)
+          fi
           python3 scripts/qemu_offline_installer.py "$iso" \
-            --iso-sha256 "${checksum%% *}" --disposable-ci --exercise-install \
+            --iso-sha256 "${checksum%% *}" --disposable-ci --exercise-install "${login_args[@]}" \
             --accel kvm --kvm-acl-user "$(id -un)" --firmware uefi \
             --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd \
             --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd

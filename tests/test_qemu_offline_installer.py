@@ -98,6 +98,28 @@ def matches_workflow_predicate(predicate, github, inputs):
     return value(ast.parse(expression, mode="eval").body)
 
 
+def reviewed_draft_event():
+    return {
+        "repository": "localzet/os", "event_name": "pull_request", "ref": "refs/pull/235/merge",
+        "event": {"action": "synchronize", "before": "a88052c256fcf71eab9c96f8404b285c8af8043e",
+                  "after": "next-head",
+                  "pull_request": {
+                      "number": 235, "draft": True,
+                      "base": {"ref": "main", "repo": {"full_name": "localzet/os"}},
+                      "head": {"ref": "fix/installer-gtk-live-activation", "sha": "next-head",
+                               "repo": {"full_name": "localzet/os"}},
+                  }},
+    }
+
+
+def job_predicate(install, env_name):
+    gate = " ".join(install["env"][env_name].split())
+    prefix, suffix = "${{ ( ", " ) && '1' || '0' }}"
+    if not gate.startswith(prefix) or not gate.endswith(suffix):
+        raise AssertionError(f"Unexpected workflow selector: {env_name}")
+    return gate[len(prefix):-len(suffix)]
+
+
 class OfflineInstallerTests(unittest.TestCase):
     def fixture(self, root, firmware="bios", *, install=True):
         disks = probe.media_layout(root, firmware, install=install)
@@ -131,35 +153,31 @@ class OfflineInstallerTests(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / ".github/workflows/uefi-install-smoke.yml"
         workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
         triggers = workflow.get("on", workflow.get(True))
-        self.assertIs(triggers["workflow_dispatch"]["inputs"]["exercise_offline_installer"]["default"], False)
+        manual_inputs = triggers["workflow_dispatch"]["inputs"]
+        for name in ("exercise_offline_installer", "exercise_offline_password_login"):
+            self.assertIs(manual_inputs[name]["default"], False)
         install = workflow["jobs"]["install"]
-        gate = " ".join(install["env"]["LOCALZET_DISPOSABLE_OFFLINE_EXERCISE"].split())
-        prefix, suffix = "${{ ( ", " ) && '1' || '0' }}"
-        self.assertTrue(gate.startswith(prefix) and gate.endswith(suffix))
-        predicate = gate[len(prefix):-len(suffix)]
+        predicate = job_predicate(install, "LOCALZET_DISPOSABLE_OFFLINE_EXERCISE")
+        login = job_predicate(install, "LOCALZET_DISPOSABLE_OFFLINE_TTY_LOGIN")
+        faults = job_predicate(install, "LOCALZET_DISPOSABLE_PAUSED_FAULT_PROOF")
         self.assertEqual(
             " ".join(install["timeout-minutes"].split()),
-            prefix + predicate + " ) && 180 || 90 }}",
+            "${{ ( " + predicate + " ) && 180 || 90 }}",
         )
+        manual_positive = "(inputs.exercise_offline_installer || inputs.exercise_offline_password_login)"
+        self.assertEqual(login, predicate.replace(manual_positive, "inputs.exercise_offline_password_login"))
+        self.assertEqual(faults, predicate.replace(manual_positive, "inputs.prove_paused_offline_refusal"))
         expected_branch = "fix/installer-gtk-live-activation"
-        expected_base = "4b1b9738858e777eef782efaa89994ed2058b647"
-        approved = {
-            "repository": "localzet/os", "event_name": "pull_request", "ref": "refs/pull/235/merge",
-            "event": {"action": "synchronize", "before": expected_base, "after": "next-head",
-                      "pull_request": {
-                          "number": 235, "draft": True,
-                          "base": {"ref": "main", "repo": {"full_name": "localzet/os"}},
-                          "head": {"ref": expected_branch, "sha": "next-head",
-                                   "repo": {"full_name": "localzet/os"}},
-                      }},
-        }
-        self.assertTrue(matches_workflow_predicate(predicate, approved, {}))
+        approved = reviewed_draft_event()
+        for control in (predicate, login, faults):
+            self.assertTrue(matches_workflow_predicate(control, approved, {}))
         for keys, changed in (
             (("repository",), "someone/os"),
             (("event_name",), "push"),
             (("ref",), "refs/pull/236/merge"),
             (("event", "action"), "opened"),
             (("event", "before"), "subsequent-push"),
+            (("event", "before"), "4b1b9738858e777eef782efaa89994ed2058b647"),
             (("event", "after"), "not-current-pr-head"),
             (("event", "pull_request", "number"), 236),
             (("event", "pull_request", "draft"), False),
@@ -174,14 +192,26 @@ class OfflineInstallerTests(unittest.TestCase):
                 for key in keys[:-1]:
                     field = field[key]
                 field[keys[-1]] = changed
-                self.assertFalse(matches_workflow_predicate(predicate, event, {}))
+                for control in (predicate, login, faults):
+                    self.assertFalse(matches_workflow_predicate(control, event, {}))
         manual = {"repository": "localzet/os", "event_name": "workflow_dispatch",
                   "ref": "refs/heads/" + expected_branch}
-        opted_in = {"exercise_offline_installer": True}
-        self.assertTrue(matches_workflow_predicate(predicate, manual, opted_in))
-        self.assertFalse(matches_workflow_predicate(predicate, manual, {"exercise_offline_installer": False}))
-        self.assertFalse(matches_workflow_predicate(predicate, {**manual, "ref": "refs/heads/main"}, opted_in))
-        self.assertFalse(matches_workflow_predicate(predicate, {**manual, "repository": "someone/os"}, opted_in))
+        for inputs, expected in (
+            ({}, (False, False, False)),
+            (dict.fromkeys(manual_inputs, False), (False, False, False)),
+            ({"exercise_offline_installer": True}, (True, False, False)),
+            ({"exercise_offline_password_login": True}, (True, True, False)),
+            ({"prove_paused_offline_refusal": True}, (False, False, True)),
+            (dict.fromkeys(manual_inputs, True), (True, True, True)),
+        ):
+            with self.subTest(inputs=inputs):
+                self.assertEqual(tuple(matches_workflow_predicate(c, manual, inputs)
+                                       for c in (predicate, login, faults)), expected)
+        all_manual_options = dict.fromkeys(manual_inputs, True)
+        for key, changed in (("ref", "refs/heads/main"), ("repository", "someone/os"),
+                             ("event_name", "push")):
+            for control in (predicate, login, faults):
+                self.assertFalse(matches_workflow_predicate(control, {**manual, key: changed}, all_manual_options))
 
         steps = install["steps"]
         ids = {step["id"]: step for step in steps if "id" in step}
@@ -195,28 +225,21 @@ class OfflineInstallerTests(unittest.TestCase):
                                  "steps.disposable_iso.outcome == 'success' && "
                                  f"steps.paused_{firmware}.outcome == 'success' " "}}")
                 self.assertFalse(step.get("continue-on-error"))
-                self.assertIn(" --disposable-ci --exercise-install ", step["run"])
+                command = step["run"]
+                self.assertIn('if [[ "$LOCALZET_DISPOSABLE_OFFLINE_TTY_LOGIN" == 1 ]]; then', command)
+                self.assertEqual(command.count("login_args+=(--exercise-password-login)"), 1)
+                self.assertIn(' --disposable-ci --exercise-install "${login_args[@]}" ', command)
+                self.assertNotIn("--prove-paused-refusal", command)
+                self.assertNotIn("LOCALZET_DISPOSABLE_PAUSED_FAULT_PROOF", step["if"])
                 self.assertLess(steps.index(ids[f"paused_{firmware}"]), steps.index(step))
                 self.assertLess(steps.index(step), steps.index(upload))
 
-    def test_paused_fault_ci_is_manual_default_off_and_keeps_old_checks_independent(self):
+    def test_paused_fault_ci_is_default_off_and_keeps_firmware_checks_independent(self):
         path = Path(__file__).resolve().parents[1] / ".github/workflows/uefi-install-smoke.yml"
         workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
         triggers = workflow.get("on", workflow.get(True))
         self.assertIs(triggers["workflow_dispatch"]["inputs"]["prove_paused_offline_refusal"]["default"], False)
         install = workflow["jobs"]["install"]
-        gate = " ".join(install["env"]["LOCALZET_DISPOSABLE_PAUSED_FAULT_PROOF"].split())
-        prefix, suffix = "${{ ( ", " ) && '1' || '0' }}"
-        self.assertTrue(gate.startswith(prefix) and gate.endswith(suffix))
-        predicate = gate[len(prefix):-len(suffix)]
-        manual = {"repository": "localzet/os", "event_name": "workflow_dispatch",
-                  "ref": "refs/heads/fix/installer-gtk-live-activation"}
-        opted_in = {"prove_paused_offline_refusal": True}
-        self.assertTrue(matches_workflow_predicate(predicate, manual, opted_in))
-        self.assertFalse(matches_workflow_predicate(predicate, manual, {"prove_paused_offline_refusal": False}))
-        for key, value in (("repository", "someone/os"), ("ref", "refs/heads/main"),
-                           ("ref", "refs/pull/235/merge"), ("event_name", "pull_request")):
-            self.assertFalse(matches_workflow_predicate(predicate, {**manual, key: value}, opted_in))
         steps = install["steps"]
         ids = {step["id"]: step for step in steps if "id" in step}
         upload = next(step for step in steps if step.get("uses", "").startswith("actions/upload-artifact@"))
@@ -232,8 +255,10 @@ class OfflineInstallerTests(unittest.TestCase):
                 self.assertIn("--disposable-ci --accel tcg --firmware " + firmware, step["run"])
                 self.assertIn('--prove-paused-refusal "$fault"', step["run"])
                 self.assertNotIn("--exercise-install", step["run"])
+                self.assertNotIn("--exercise-password-login", step["run"])
                 self.assertFalse(step.get("continue-on-error"))
                 self.assertEqual(upload["if"], "always()")
+                self.assertLess(steps.index(ids[f"paused_{firmware}"]), steps.index(step))
                 self.assertLess(steps.index(step), steps.index(upload))
                 self.assertNotIn("paused_fault_", ids[f"exercise_offline_{firmware}"]["if"])
 
