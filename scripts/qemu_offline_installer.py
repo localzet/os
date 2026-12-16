@@ -21,16 +21,20 @@ import subprocess
 import tempfile
 import time
 
-from qemu_serial import (
-    has_serial_marker, installed_evidence_args, installed_failure, normalized_serial_lines,
-)
+from qemu_accel import ensure_kvm_access_for_user, validate_kvm_acl_user
+from qemu_serial import installed_evidence_args, installed_failure, normalized_serial_lines
 from subiquity_autoinstall import TARGET_SERIAL, prepare_autoinstall_iso
 
 
 TARGET_SIZE = 32 * 1024**3
 EARLY = b"LOCALZET_AUTOINSTALL_EARLY_COMMANDS_STARTED"
 LATE = b"LOCALZET_AUTOINSTALL_LATE_COMMANDS_DONE"
+CHECKS_STARTED = b"LOCALZET_INSTALLED_CHECKS_STARTED"
 READY = b"LOCALZET_INSTALLED_READY"
+FIRMWARE_MARKER = b"LOCALZET_INSTALLED_FIRMWARE="
+ROOT_MARKER = b"LOCALZET_INSTALLED_ROOT_ON_TARGET="
+ESP_MARKER = b"LOCALZET_INSTALLED_ESP_ON_TARGET="
+DETACHED_ATTESTATION_SWITCH = "org.localzet.offline-boot-attestation"
 TARGET_PCI_ID = "localzet-target"
 SEED_PCI_ID = "localzet-seed"
 QMP_REQUESTS = {
@@ -134,6 +138,11 @@ def vm_command(root: Path, firmware: str, accel: str, *, install: bool) -> list[
         ]
     else:
         command += installed_evidence_args(root / "installed.evidence")
+        # No host file or data transport: only request extra guest attestation.
+        command += [
+            "-chardev", "null,id=offline-attestation-switch",
+            "-device", f"virtserialport,chardev=offline-attestation-switch,name={DETACHED_ATTESTATION_SWITCH}",
+        ]
     return command
 
 
@@ -278,10 +287,12 @@ def connect_monitor(path: Path, process) -> socket.socket:
 
 def monitor_install(process, root: Path, timeout: int) -> None:
     starts = time.monotonic()
+    early = late = False
     while time.monotonic() - starts < timeout:
         serial = root / "guest.serial"
         data = serial.read_bytes() if serial.exists() else b""
-        markers = [line for line in normalized_serial_lines(data) if line in (EARLY, LATE)]
+        # Require a terminated line rather than a partially written marker.
+        markers = [line for line in normalized_serial_lines(data)[:-1] if line in (EARLY, LATE)]
         if markers and markers[0] == LATE:
             raise Refused("late-marker-before-early")
         early = EARLY in markers
@@ -294,17 +305,43 @@ def monitor_install(process, root: Path, timeout: int) -> None:
         if not early and time.monotonic() - starts >= 300:
             raise Refused("offline-install-early-marker-timeout")
         time.sleep(1)
-    raise Refused("offline-install-timeout")
+    if not early:
+        raise Refused("offline-install-early-marker-timeout")
+    if not late:
+        raise Refused("offline-install-late-marker-timeout")
+    raise Refused("offline-install-shutdown-timeout")
 
 
-def monitor_detached_boot(process, root: Path, timeout: int) -> None:
+def detached_ready(evidence: bytes, firmware: str) -> bool:
+    if installed_failure(evidence) is not None:
+        raise Refused("installed-readiness-failed")
+    lines = normalized_serial_lines(evidence)[:-1]
+    if READY not in lines:
+        return False
+    if firmware not in ("bios", "uefi"):
+        raise Refused("unknown-firmware")
+    actual = [
+        line for line in lines if line in (CHECKS_STARTED, READY)
+        or line.startswith((FIRMWARE_MARKER, ROOT_MARKER, ESP_MARKER))
+    ]
+    expected = [
+        CHECKS_STARTED,
+        FIRMWARE_MARKER + firmware.encode("ascii"),
+        ROOT_MARKER + b"ext4",
+        ESP_MARKER + (b"vfat" if firmware == "uefi" else b"absent"),
+        READY,
+    ]
+    if actual != expected:
+        raise Refused("detached-firmware-or-target-evidence-mismatch")
+    return True
+
+
+def monitor_detached_boot(process, root: Path, firmware: str, timeout: int) -> None:
     starts = time.monotonic()
     while time.monotonic() - starts < timeout:
         path = root / "installed.evidence"
         evidence = path.read_bytes() if path.exists() else b""
-        if installed_failure(evidence) is not None:
-            raise Refused("installed-readiness-failed")
-        if has_serial_marker(evidence, READY):
+        if detached_ready(evidence, firmware):
             return
         if process.poll() is not None:
             raise Refused("detached-guest-exited")
@@ -317,6 +354,11 @@ def run_guest(root: Path, args, *, install: bool, release: bool) -> None:
     before = private_inventory(root, disks)
     monitor_path = root / "qmp.sock"
     command = vm_command(root, args.firmware, args.accel, install=install)
+    if args.kvm_acl_user is not None:
+        try:
+            ensure_kvm_access_for_user(args.kvm_acl_user)
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            raise Refused("kvm-access-denied") from None
     with subprocess.Popen(command, cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
         try:
             with connect_monitor(monitor_path, process) as client, client.makefile("rwb") as stream:
@@ -325,7 +367,7 @@ def run_guest(root: Path, args, *, install: bool, release: bool) -> None:
                 if install:
                     monitor_install(process, root, args.install_timeout)
                 else:
-                    monitor_detached_boot(process, root, args.boot_timeout)
+                    monitor_detached_boot(process, root, args.firmware, args.boot_timeout)
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -379,12 +421,19 @@ def run(args) -> dict:
         finally:
             if regular_identity(canary) != canary_identity or file_digest(canary) != keep:
                 raise Refused("unattached-canary-changed")
-        return {
+        report = {
             "firmware": args.firmware,
             "result": "offline-install-and-detached-boot" if args.exercise_install else "paused-inventory",
             "canary_unchanged": True, "nic": "none", "writable_guest_disks": 1,
             "input_iso_sha256": args.iso_sha256, "canary_sha256": keep,
         }
+        if args.exercise_install:
+            report.update(
+                early=True, late=True, clean_shutdown=True, detached_ready=True,
+                detached_root="ext4-on-target",
+                detached_esp="vfat-on-target" if args.firmware == "uefi" else "absent",
+            )
+        return report
 
 
 def main() -> int:
@@ -395,6 +444,7 @@ def main() -> int:
     parser.add_argument("--ovmf-code", type=Path)
     parser.add_argument("--ovmf-vars", type=Path)
     parser.add_argument("--accel", choices=["kvm", "tcg"], default="kvm")
+    parser.add_argument("--kvm-acl-user")
     parser.add_argument("--disposable-ci", action="store_true", required=True)
     parser.add_argument("--exercise-install", action="store_true")
     parser.add_argument("--install-timeout", type=int, default=1800)
@@ -409,6 +459,13 @@ def main() -> int:
         parser.error("OVMF code and clean variables are required only together for UEFI")
     if args.install_timeout <= 0 or args.boot_timeout <= 0:
         parser.error("timeouts must be greater than zero")
+    if args.kvm_acl_user is not None:
+        if not args.exercise_install or args.accel != "kvm":
+            parser.error("temporary KVM access is supported only for the explicit exercise")
+        try:
+            args.kvm_acl_user = validate_kvm_acl_user(args.kvm_acl_user)
+        except ValueError:
+            parser.error("invalid runner user for temporary KVM access")
     try:
         report = run(args)
     except Refused as error:

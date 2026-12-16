@@ -1,4 +1,5 @@
 """Dry safety tests; no QEMU, networking, or real devices."""
+import ast
 from copy import deepcopy
 import json
 import os
@@ -60,6 +61,31 @@ class FakeQMP:
         return self.reports.get(name)
 
 
+def matches_workflow_predicate(predicate, github, inputs):
+    """Interpret only the Boolean and equality forms used by this workflow."""
+    expression = predicate.replace(" && ", " and ").replace(" || ", " or ").replace(" == true", " == True")
+    context = {"github": github, "inputs": inputs}
+
+    def value(node):
+        if isinstance(node, ast.Name):
+            return context[node.id]
+        if isinstance(node, ast.Attribute):
+            parent = value(node.value)
+            return parent.get(node.attr) if isinstance(parent, dict) else None
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], ast.Eq):
+            return value(node.left) == value(node.comparators[0])
+        if isinstance(node, ast.BoolOp):
+            if isinstance(node.op, ast.And):
+                return all(value(item) for item in node.values)
+            if isinstance(node.op, ast.Or):
+                return any(value(item) for item in node.values)
+        raise AssertionError(f"Unexpected workflow expression shape: {type(node).__name__}")
+
+    return value(ast.parse(expression, mode="eval").body)
+
+
 class OfflineInstallerTests(unittest.TestCase):
     def fixture(self, root, firmware="bios", *, install=True):
         disks = probe.media_layout(root, firmware, install=install)
@@ -88,6 +114,135 @@ class OfflineInstallerTests(unittest.TestCase):
         paths = upload["with"]["path"].splitlines()
         self.assertNotIn("dist/", paths)
         self.assertFalse(any(path.endswith(".iso") or "localzet-offline" in path for path in paths))
+
+    def test_offline_exercise_control_is_explicit_and_ref_scoped(self):
+        path = Path(__file__).resolve().parents[1] / ".github/workflows/uefi-install-smoke.yml"
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        triggers = workflow.get("on", workflow.get(True))
+        self.assertIs(triggers["workflow_dispatch"]["inputs"]["exercise_offline_installer"]["default"], False)
+        install = workflow["jobs"]["install"]
+        gate = " ".join(install["env"]["LOCALZET_DISPOSABLE_OFFLINE_EXERCISE"].split())
+        prefix, suffix = "${{ ( ", " ) && '1' || '0' }}"
+        self.assertTrue(gate.startswith(prefix) and gate.endswith(suffix))
+        predicate = gate[len(prefix):-len(suffix)]
+        self.assertEqual(
+            " ".join(install["timeout-minutes"].split()),
+            prefix + predicate + " ) && 180 || 90 }}",
+        )
+        expected_branch = "fix/installer-gtk-live-activation"
+        expected_base = "ceac1d7c08b314ed0cf357bf1c2f76b3bef0ea0e"
+        approved = {
+            "repository": "localzet/os", "event_name": "pull_request", "ref": "refs/pull/235/merge",
+            "event": {"action": "synchronize", "before": expected_base, "after": "next-head",
+                      "pull_request": {
+                          "number": 235, "draft": True,
+                          "base": {"ref": "main", "repo": {"full_name": "localzet/os"}},
+                          "head": {"ref": expected_branch, "sha": "next-head",
+                                   "repo": {"full_name": "localzet/os"}},
+                      }},
+        }
+        self.assertTrue(matches_workflow_predicate(predicate, approved, {}))
+        for keys, changed in (
+            (("repository",), "someone/os"),
+            (("event_name",), "push"),
+            (("ref",), "refs/pull/236/merge"),
+            (("event", "action"), "opened"),
+            (("event", "before"), "subsequent-push"),
+            (("event", "after"), "not-current-pr-head"),
+            (("event", "pull_request", "number"), 236),
+            (("event", "pull_request", "draft"), False),
+            (("event", "pull_request", "head", "repo", "full_name"), "someone/os"),
+            (("event", "pull_request", "head", "ref"), "other-branch"),
+            (("event", "pull_request", "base", "ref"), "other-base"),
+            (("event", "pull_request", "base", "repo", "full_name"), "someone/os"),
+        ):
+            with self.subTest(field=keys, changed=changed):
+                event = deepcopy(approved)
+                field = event
+                for key in keys[:-1]:
+                    field = field[key]
+                field[keys[-1]] = changed
+                self.assertFalse(matches_workflow_predicate(predicate, event, {}))
+        manual = {"repository": "localzet/os", "event_name": "workflow_dispatch",
+                  "ref": "refs/heads/" + expected_branch}
+        opted_in = {"exercise_offline_installer": True}
+        self.assertTrue(matches_workflow_predicate(predicate, manual, opted_in))
+        self.assertFalse(matches_workflow_predicate(predicate, manual, {"exercise_offline_installer": False}))
+        self.assertFalse(matches_workflow_predicate(predicate, {**manual, "ref": "refs/heads/main"}, opted_in))
+        self.assertFalse(matches_workflow_predicate(predicate, {**manual, "repository": "someone/os"}, opted_in))
+
+        steps = install["steps"]
+        ids = {step["id"]: step for step in steps if "id" in step}
+        upload = next(step for step in steps if step.get("uses", "").startswith("actions/upload-artifact@"))
+        self.assertEqual(upload["if"], "always()")
+        for firmware in ("bios", "uefi"):
+            with self.subTest(firmware=firmware):
+                step = ids[f"exercise_offline_{firmware}"]
+                self.assertEqual(step["if"],
+                                 "${{ !cancelled() && env.LOCALZET_DISPOSABLE_OFFLINE_EXERCISE == '1' && "
+                                 "steps.disposable_iso.outcome == 'success' && "
+                                 f"steps.paused_{firmware}.outcome == 'success' " "}}")
+                self.assertFalse(step.get("continue-on-error"))
+                self.assertIn(" --disposable-ci --exercise-install ", step["run"])
+                self.assertLess(steps.index(ids[f"paused_{firmware}"]), steps.index(step))
+                self.assertLess(steps.index(step), steps.index(upload))
+
+    def test_guest_attestation_is_only_requested_by_the_offline_detached_harness(self):
+        checkout = Path(__file__).resolve().parents[1]
+        guest = (checkout / "packaging/installer/vm-installed-ready.sh").read_text()
+        ordinary = (checkout / "scripts/qemu-subiquity-install-smoke.py").read_text()
+        ordinary_channel = (checkout / "scripts/qemu_serial.py").read_text()
+        boundary = 'if [[ -c /dev/virtio-ports/' + probe.DETACHED_ATTESTATION_SWITCH + ' ]]; then'
+        self.assertIn(boundary, guest)
+        self.assertNotIn(probe.DETACHED_ATTESTATION_SWITCH, ordinary + ordinary_channel)
+        self.assertLess(guest.index('lsblk -dn -o PKNAME'), guest.index(boundary))
+        self.assertLess(guest.index(boundary), guest.index("LOCALZET_INSTALLED_ROOT_ON_TARGET=ext4"))
+        self.assertLess(guest.index("LOCALZET_INSTALLED_ROOT_ON_TARGET=ext4"), guest.index("LOCALZET_INSTALLED_READY"))
+
+    def test_detached_boot_requires_ordered_firmware_root_and_esp_evidence(self):
+        for firmware, esp in (("bios", b"absent"), ("uefi", b"vfat")):
+            with self.subTest(firmware=firmware):
+                lines = [probe.CHECKS_STARTED, probe.FIRMWARE_MARKER + firmware.encode(),
+                         probe.ROOT_MARKER + b"ext4", probe.ESP_MARKER + esp, probe.READY]
+                evidence = b"\n".join(lines) + b"\n"
+                self.assertTrue(probe.detached_ready(evidence, firmware))
+                self.assertFalse(probe.detached_ready(evidence[:-1], firmware))
+                for wrong in (
+                    lines[:1] + lines[2:],
+                    lines[:2] + [probe.ROOT_MARKER + b"btrfs"] + lines[3:],
+                    lines[:3] + [probe.ESP_MARKER + b"other"] + lines[4:],
+                    lines[:1] + [probe.FIRMWARE_MARKER + b"unexpected"] + lines[2:],
+                    lines[:1] + [lines[2], lines[1]] + lines[3:],
+                    lines[:2] + [lines[1]] + lines[2:],
+                ):
+                    with self.assertRaisesRegex(probe.Refused, "firmware-or-target-evidence-mismatch"):
+                        probe.detached_ready(b"\n".join(wrong) + b"\n", firmware)
+                with self.assertRaisesRegex(probe.Refused, "^installed-readiness-failed$"):
+                    probe.detached_ready(evidence + b"LOCALZET_INSTALLED_FAILED do-not-export\n", firmware)
+
+    def test_detached_readiness_never_uses_the_installer_console(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            lines = [probe.CHECKS_STARTED, probe.FIRMWARE_MARKER + b"bios",
+                     probe.ROOT_MARKER + b"ext4", probe.ESP_MARKER + b"absent", probe.READY]
+            evidence = b"\n".join(lines) + b"\n"
+            proc = SimpleNamespace(poll=lambda: 0)
+            (root / "guest.serial").write_bytes(evidence)
+            with self.assertRaisesRegex(probe.Refused, "detached-guest-exited"):
+                probe.monitor_detached_boot(proc, root, "bios", 1)
+            (root / "installed.evidence").write_bytes(evidence)
+            probe.monitor_detached_boot(proc, root, "bios", 1)
+
+    def test_unavailable_kvm_refuses_before_launch_without_fallback(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            self.fixture(root)
+            args = SimpleNamespace(firmware="bios", accel="kvm", kvm_acl_user="runner")
+            with patch.object(probe, "ensure_kvm_access_for_user", side_effect=RuntimeError), \
+                    patch.object(probe.subprocess, "Popen") as launch:
+                with self.assertRaisesRegex(probe.Refused, "kvm-access-denied"):
+                    probe.run_guest(root, args, install=True, release=True)
+            launch.assert_not_called()
 
     def test_inventory_only_does_not_resume_guest(self):
         for firmware in ("bios", "uefi"):
@@ -192,6 +347,8 @@ class OfflineInstallerTests(unittest.TestCase):
                     )
                     seed = "virtio-blk-pci,id=localzet-seed,drive=seed,serial=LZ_NOCLOUD_SEED"
                     self.assertEqual(seed in command, install)
+                    self.assertEqual("null,id=offline-attestation-switch" in command, not install)
+                    self.assertEqual(any(probe.DETACHED_ATTESTATION_SWITCH in value for value in command), not install)
                     self.assertFalse(any("canary" in value or "/dev/fdset/" in value for value in command))
                     options = [json.loads(command[i + 1]) for i, opt in enumerate(command) if opt == "-blockdev"]
                     leaves = {node["node-name"]: node for node in options if node["driver"] == "file"}

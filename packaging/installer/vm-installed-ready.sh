@@ -61,6 +61,20 @@ for attempt in $(seq 1 90); do
         loginctl list-sessions --no-legend --no-pager || true
     fi
     if systemctl is-active --quiet display-manager.service && pgrep -x gnome-shell >/dev/null; then
+        # The offline exercise alone attaches this mode switch on detached boot.
+        if [[ -c /dev/virtio-ports/org.localzet.offline-boot-attestation ]]; then
+            [[ ! -e /dev/disk/by-id/virtio-LZ_NOCLOUD_SEED ]]
+            if [[ -d /sys/firmware/efi ]]; then
+                firmware=uefi
+                esp=vfat
+            else
+                firmware=bios
+                esp=absent
+            fi
+            printf 'LOCALZET_INSTALLED_FIRMWARE=%s\n' "$firmware"
+            printf 'LOCALZET_INSTALLED_ROOT_ON_TARGET=ext4\n'
+            printf 'LOCALZET_INSTALLED_ESP_ON_TARGET=%s\n' "$esp"
+        fi
         printf '\nLOCALZET_INSTALLED_READY\n'
         exit 0
     fi

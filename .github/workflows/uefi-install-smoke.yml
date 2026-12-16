@@ -1,6 +1,11 @@
 name: Installation smoke (BIOS and UEFI)
 on:
   workflow_dispatch:
+    inputs:
+      exercise_offline_installer:
+        description: Run the no-network install and detached boot on generated VM files only
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -72,7 +77,38 @@ concurrency:
 jobs:
   install:
     runs-on: ubuntu-26.04
-    timeout-minutes: 90
+    timeout-minutes: >-
+      ${{ (
+        github.repository == 'localzet/os' && (
+          (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/installer-gtk-live-activation' &&
+            inputs.exercise_offline_installer) ||
+          (github.event_name == 'pull_request' && github.event.action == 'synchronize' &&
+            github.ref == 'refs/pull/235/merge' && github.event.pull_request.number == 235 &&
+            github.event.pull_request.draft == true &&
+            github.event.pull_request.head.repo.full_name == 'localzet/os' &&
+            github.event.pull_request.head.ref == 'fix/installer-gtk-live-activation' &&
+            github.event.pull_request.base.repo.full_name == 'localzet/os' && github.event.pull_request.base.ref == 'main' &&
+            github.event.after == github.event.pull_request.head.sha &&
+            github.event.before == 'ceac1d7c08b314ed0cf357bf1c2f76b3bef0ea0e')
+        )
+      ) && 180 || 90 }}
+    env:
+      # One run on the next reviewed same-repo draft update. Later pushes do not opt in.
+      LOCALZET_DISPOSABLE_OFFLINE_EXERCISE: >-
+        ${{ (
+          github.repository == 'localzet/os' && (
+            (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/installer-gtk-live-activation' &&
+              inputs.exercise_offline_installer) ||
+            (github.event_name == 'pull_request' && github.event.action == 'synchronize' &&
+              github.ref == 'refs/pull/235/merge' && github.event.pull_request.number == 235 &&
+              github.event.pull_request.draft == true &&
+              github.event.pull_request.head.repo.full_name == 'localzet/os' &&
+              github.event.pull_request.head.ref == 'fix/installer-gtk-live-activation' &&
+              github.event.pull_request.base.repo.full_name == 'localzet/os' && github.event.pull_request.base.ref == 'main' &&
+              github.event.after == github.event.pull_request.head.sha &&
+              github.event.before == 'ceac1d7c08b314ed0cf357bf1c2f76b3bef0ea0e')
+          )
+        ) && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - name: Install visual test dependencies
@@ -247,6 +283,28 @@ jobs:
           checksum="$(sha256sum -- "$iso")"
           python3 scripts/qemu_offline_installer.py "$iso" \
             --iso-sha256 "${checksum%% *}" --disposable-ci --accel tcg --firmware uefi \
+            --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd \
+            --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd
+      - name: Exercise one-target offline install and detached boot (BIOS)
+        id: exercise_offline_bios
+        if: ${{ !cancelled() && env.LOCALZET_DISPOSABLE_OFFLINE_EXERCISE == '1' && steps.disposable_iso.outcome == 'success' && steps.paused_bios.outcome == 'success' }}
+        timeout-minutes: 45
+        run: |
+          iso=dist/localzet-subiquity-test.iso
+          checksum="$(sha256sum -- "$iso")"
+          python3 scripts/qemu_offline_installer.py "$iso" \
+            --iso-sha256 "${checksum%% *}" --disposable-ci --exercise-install \
+            --accel kvm --kvm-acl-user "$(id -un)" --firmware bios
+      - name: Exercise one-target offline install and detached boot (UEFI)
+        id: exercise_offline_uefi
+        if: ${{ !cancelled() && env.LOCALZET_DISPOSABLE_OFFLINE_EXERCISE == '1' && steps.disposable_iso.outcome == 'success' && steps.paused_uefi.outcome == 'success' }}
+        timeout-minutes: 45
+        run: |
+          iso=dist/localzet-subiquity-test.iso
+          checksum="$(sha256sum -- "$iso")"
+          python3 scripts/qemu_offline_installer.py "$iso" \
+            --iso-sha256 "${checksum%% *}" --disposable-ci --exercise-install \
+            --accel kvm --kvm-acl-user "$(id -un)" --firmware uefi \
             --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd \
             --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd
       - name: Upload install evidence (never test ISO or disks)
