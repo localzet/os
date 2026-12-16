@@ -14,7 +14,7 @@ observe_tty_phase() {
     [[ -c "$port" && -c "$offline_switch" && -c "$tty_switch" && -c /dev/ttyS1 ]] || return 2
     ! grep -qw 'boot=casper' /proc/cmdline || return 2
     [[ ! -e /dev/disk/by-id/virtio-LZ_NOCLOUD_SEED ]] || return 2
-    local attempt getty_state pid exe category fields line sample previous=
+    local attempt getty_state pid exe category fields line sample access_gate user_sessions previous=
     exec > "$port"
     for ((attempt=0; attempt<38; attempt++)); do
         fields="$(systemctl show serial-getty@ttyS1.service --property=ActiveState --property=MainPID)" || fields=
@@ -42,7 +42,22 @@ observe_tty_phase() {
                 *) category=other ;;
             esac
         fi
-        sample="LOCALZET_TTY_PHASE unit=$getty_state process=$category"
+        # The stock pam_nologin module looks at exactly these files. Only
+        # report their presence; never open either or claim PAM's decision.
+        access_gate=none
+        if [[ -e /var/run/nologin && -e /etc/nologin ]]; then
+            access_gate=both
+        elif [[ -e /var/run/nologin ]]; then
+            access_gate=runtime
+        elif [[ -e /etc/nologin ]]; then
+            access_gate=persistent
+        fi
+        user_sessions="$(systemctl show systemd-user-sessions.service --property=ActiveState --value)" || user_sessions=
+        case "$user_sessions" in
+            active|activating|deactivating|inactive|failed) ;;
+            *) user_sessions=unknown ;;
+        esac
+        sample="LOCALZET_TTY_PHASE unit=$getty_state process=$category nologin=$access_gate user_sessions=$user_sessions"
         if [[ "$sample" != "$previous" ]]; then
             printf '\n%s\n' "$sample"
             previous="$sample"

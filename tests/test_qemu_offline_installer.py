@@ -470,6 +470,7 @@ class OfflineInstallerTests(unittest.TestCase):
                     self.assertTrue(value == token)  # Do not log either input on assertion failure.
                     self.assertEqual(boot_deadline, 1481)
                     events.append("pam")
+                    return "ru" if firmware == "bios" else "en"
 
                 with (
                     patch.object(probe.subprocess, "Popen") as launch,
@@ -482,7 +483,8 @@ class OfflineInstallerTests(unittest.TestCase):
                 ):
                     process = launch.return_value.__enter__.return_value
                     process.poll.return_value = None
-                    probe.run_guest(root, args, install=False, release=True, tty_password=token)
+                    language = probe.run_guest(root, args, install=False, release=True, tty_password=token)
+                self.assertEqual(language, "ru" if firmware == "bios" else "en")
                 command = launch.call_args.args[0]
                 self.assertEqual(events, ["open", "ready", "pam"])
                 self.assertFalse(any(token in argument for argument in command))
@@ -494,20 +496,22 @@ class OfflineInstallerTests(unittest.TestCase):
                 process.terminate.assert_called_once()
 
     def test_getty_phase_reports_only_complete_post_ready_allowlisted_lines(self):
-        stale = b"LOCALZET_TTY_PHASE unit=inactive process=login"
-        bad = b"LOCALZET_TTY_PHASE unit=private-unit process=private-process"
-        agetty = b"LOCALZET_TTY_PHASE unit=active process=agetty"
-        login = b"LOCALZET_TTY_PHASE unit=active process=login"
+        stale = b"LOCALZET_TTY_PHASE unit=inactive process=login nologin=both user_sessions=inactive"
+        bad = b"LOCALZET_TTY_PHASE unit=private-unit process=private-process nologin=other user_sessions=other"
+        agetty = b"LOCALZET_TTY_PHASE unit=active process=agetty nologin=none user_sessions=active"
+        login = b"LOCALZET_TTY_PHASE unit=active process=login nologin=runtime user_sessions=activating"
         for lines in ([], [stale, probe.READY], [probe.READY, bad], [probe.READY, agetty, probe.READY]):
             with self.subTest(lines=lines):
                 self.assertEqual(probe.observe_tty_getty(lines), {"witness": "unavailable"})
         self.assertEqual(probe.observe_tty_getty([stale, probe.READY, agetty, bad]), {
             "witness": "observed", "last_unit": "active", "last_process": "agetty",
             "agetty_seen": True, "login_seen": False,
+            "nologin_last": "none", "nologin_seen": False, "user_sessions_last": "active",
         })
         self.assertEqual(probe.observe_tty_getty([probe.READY, agetty, login, agetty, None]), {
             "witness": "observed", "last_unit": "active", "last_process": "agetty",
             "agetty_seen": True, "login_seen": True,
+            "nologin_last": "none", "nologin_seen": True, "user_sessions_last": "active",
         })
 
     def test_tty_phase_observer_stays_on_private_detached_fixture(self):
@@ -521,6 +525,10 @@ class OfflineInstallerTests(unittest.TestCase):
         self.assertIn('readlink "/proc/$pid/exe"', observe)
         self.assertNotIn("journalctl", observe)
         self.assertNotIn("stty", observe)
+        self.assertIn("-e /var/run/nologin", observe)
+        self.assertIn("-e /etc/nologin", observe)
+        self.assertIn("systemd-user-sessions.service --property=ActiveState --value", observe)
+        self.assertNotIn("cat /etc/nologin", observe)
         self.assertIn("RuntimeMaxSec=82s", main_getty)
         self.assertIn("systemd-run --quiet --no-block --collect", main_getty)
         self.assertLess(main_getty.index("LOCALZET_INSTALLED_READY"), main_getty.index("systemd-run"))
@@ -545,9 +553,9 @@ class OfflineInstallerTests(unittest.TestCase):
                 self.assertTrue(tty_password == token)
                 (scratch / "installed.evidence").write_bytes(
                     probe.READY + b"\n"
-                    b"LOCALZET_TTY_PHASE unit=active process=agetty\n"
-                    b"LOCALZET_TTY_PHASE unit=active process=login\n"
-                    b"LOCALZET_TTY_PHASE unit=private-unit process=private-process\n"
+                    b"LOCALZET_TTY_PHASE unit=active process=agetty nologin=none user_sessions=active\n"
+                    b"LOCALZET_TTY_PHASE unit=active process=login nologin=persistent user_sessions=active\n"
+                    b"LOCALZET_TTY_PHASE unit=private-unit process=private-process nologin=bad user_sessions=bad\n"
                     b"arbitrary-private-log-line\n"
                 )
                 raise probe.TtyLoginRefused("tty-login-password-prompt-timeout", shape)
@@ -562,6 +570,7 @@ class OfflineInstallerTests(unittest.TestCase):
                 "tty_getty": {
                     "witness": "observed", "last_unit": "active", "last_process": "login",
                     "agetty_seen": True, "login_seen": True,
+                    "nologin_last": "persistent", "nologin_seen": True, "user_sessions_last": "active",
                 },
             })
             summary = json.dumps(observed)
@@ -603,9 +612,10 @@ class OfflineInstallerTests(unittest.TestCase):
                 self.assertEqual(guest.call_args.kwargs, {"install": False, "release": True})
                 self.assertNotIn("detached_tty_pam_login", report)
                 self.assertNotIn("wrong_password_rejected", report)
+                self.assertNotIn("tty_pam_prompt_language", report)
 
             with patch.object(probe, "prepare_autoinstall_iso", return_value=token) as prepare, \
-                    patch.object(probe, "run_guest") as guest:
+                    patch.object(probe, "run_guest", side_effect=(None, "ru")) as guest:
                 report = probe.run(args, exercise_password_login=True)
                 self.assertEqual(prepare.call_args.kwargs, {"retain_test_password": True})
                 self.assertEqual(len(guest.call_args_list), 2)
@@ -614,6 +624,7 @@ class OfflineInstallerTests(unittest.TestCase):
                 self.assertTrue(guest.call_args.kwargs["tty_password"] == token)
                 self.assertIs(report["detached_tty_pam_login"], True)
                 self.assertIs(report["wrong_password_rejected"], True)
+                self.assertEqual(report["tty_pam_prompt_language"], "ru")
                 self.assertTrue(token not in json.dumps(report))
 
             with patch.object(probe, "prepare_autoinstall_iso", return_value=token), \
@@ -626,6 +637,26 @@ class OfflineInstallerTests(unittest.TestCase):
                 with self.assertRaisesRegex(probe.Refused, "^tty-login-missing-fixture$"):
                     probe.run(args, exercise_password_login=True)
                 guest.assert_not_called()
+
+    def test_language_enum_is_not_success_when_the_actual_pam_proof_is_absent(self):
+        token = "z" * 43
+        with tempfile.TemporaryDirectory() as work:
+            iso = Path(work) / "verified-input.iso"
+            iso.write_bytes(b"synthetic ISO")
+            args = SimpleNamespace(iso=iso, iso_sha256=probe.file_digest(iso),
+                                   firmware="bios", exercise_install=True)
+            for value in (None, "unexpected"):
+                with self.subTest(value=value), \
+                        patch.object(probe, "prepare_autoinstall_iso", return_value=token), \
+                        patch.object(probe, "run_guest", side_effect=(None, value)):
+                    with self.assertRaisesRegex(probe.Refused, "^tty-login-missing-pam-evidence$"):
+                        probe.run(args, exercise_password_login=True)
+            failure = probe.TtyLoginRefused("tty-login-shell-proof-timeout", {"pam_prompt_language": "ru"})
+            with patch.object(probe, "prepare_autoinstall_iso", return_value=token), \
+                    patch.object(probe, "run_guest", side_effect=(None, failure)):
+                with self.assertRaisesRegex(probe.Refused, "^tty-login-shell-proof-timeout$") as caught:
+                    probe.run(args, exercise_password_login=True)
+            self.assertEqual(caught.exception.observations, {"tty_auth": {"pam_prompt_language": "ru"}})
 
     def test_cli_password_proof_does_not_inherit_paused_or_default_mode(self):
         argv = ["probe", "scratch.iso", "--iso-sha256", "d" * 64, "--firmware", "bios",

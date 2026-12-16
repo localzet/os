@@ -25,6 +25,20 @@ PLAIN_LOGIN_PROMPT = b"login: "  # util-linux LOGIN_PLAIN_PROMPT, on retry
 PASSWORD_PROMPT = b"Password: "
 DENIED = b"Login incorrect"
 PASSWORD_DENIED = b"Password incorrect"  # util-linux LOGIN_KEEP_USERNAME
+# Stock UTF-8 bytes from Ubuntu Resolute language-pack-ru-base
+# 1:26.04+20260818: Linux-PAM.mo password, util-linux.mo denial and retry.
+# v2.41.3 agetty still prints the untranslated GETTY_PROMPT initially.
+RU_PASSWORD_PROMPT = "Пароль: ".encode("utf-8")
+RU_DENIED = "Неверный логин".encode("utf-8")
+RU_PLAIN_LOGIN_PROMPT = "логин: ".encode("utf-8")
+PASSWORD_PROMPTS = {PASSWORD_PROMPT: "en", RU_PASSWORD_PROMPT: "ru"}
+USERNAME_RETRIES = {
+    DENIED: (GETTY_PROMPT, PLAIN_LOGIN_PROMPT),
+    RU_DENIED: (USER + b" " + RU_PLAIN_LOGIN_PROMPT, RU_PLAIN_LOGIN_PROMPT),
+}
+USERNAME_PROMPTS = frozenset(prompt for values in USERNAME_RETRIES.values() for prompt in values)
+DENIAL_LINES = frozenset((*USERNAME_RETRIES, PASSWORD_DENIED))
+STOCK_LOGIN_TIMEOUT = b"login: timed out after 60 seconds"
 SHELL_PROMPT = b"localzet-test@localzet-test:~$ "
 PROOF_MARKER = b"LOCALZET_TTY_LOGIN_OK"
 MAX_TRANSCRIPT_BYTES = 64 * 1024
@@ -62,30 +76,42 @@ def first_password_wait_facts(data: bytes) -> dict[str, str]:
         frozenset(): "absent", frozenset((b"\r",)): "cr",
         frozenset((b"\n",)): "lf", frozenset((b"\r\n",)): "crlf",
     }.get(frozenset(endings), "mixed")
+    # util-linux's alarm appends its untranslated notice without a newline;
+    # if PAM was waiting, the notice can be joined to the exact known prompt.
+    # This is diagnostic only and never authorizes a credential.
+    timeout_shapes = {STOCK_LOGIN_TIMEOUT, *(p + STOCK_LOGIN_TIMEOUT for p in PASSWORD_PROMPTS)}
+    timed_out = any(line in timeout_shapes for line in (*lines, tail))
     if not data:
         output = "none"
-    elif tail in (GETTY_PROMPT, PLAIN_LOGIN_PROMPT):
+    elif tail in USERNAME_PROMPTS:
         output = "login-prompt-reissued"
-    elif any(line in (DENIED, PASSWORD_DENIED) for line in lines):
+    elif any(line in DENIAL_LINES for line in lines):
         output = "unexpected-denial"
-    elif any(line in (PASSWORD_PROMPT, PASSWORD_PROMPT.rstrip()) for line in lines):
+    elif any(line in PASSWORD_PROMPTS or line + b" " in PASSWORD_PROMPTS for line in lines):
         output = "completed-password-line"
-    elif tail == PASSWORD_PROMPT.rstrip():
+    elif tail + b" " in PASSWORD_PROMPTS:
         output = "password-no-trailing-space"
-    elif tail != PASSWORD_PROMPT and tail.strip(b" \t") == PASSWORD_PROMPT.rstrip():
+    elif tail not in PASSWORD_PROMPTS and tail.strip(b" \t") + b" " in PASSWORD_PROMPTS:
         output = "password-horizontal-spacing"
-    elif tail == USER + PASSWORD_PROMPT:
+    elif tail.startswith(USER) and tail[len(USER):] in PASSWORD_PROMPTS:
         output = "password-joined-to-echo"
-    elif tail != PASSWORD_PROMPT and tail.translate(
+    elif tail not in PASSWORD_PROMPTS and tail.translate(
         None, b"\x00\x07\x08\x0b\x0c\x0e\x0f\x11\x13\x7f",
-    ) == PASSWORD_PROMPT:
+    ) in PASSWORD_PROMPTS:
         output = "password-with-control"
     elif len(nonempty) == 1 and echo in ("partial", "complete-line", "complete-no-eol"):
         output = "echo-only"
     else:
         output = "other"
 
-    return {"username_echo": echo, "terminal_eol": eol, "post_username_output": output}
+    facts = {"username_echo": echo, "terminal_eol": eol, "post_username_output": output}
+    if timed_out:
+        facts["stock_login_timeout"] = "seen"
+        languages = {language for prompt, language in PASSWORD_PROMPTS.items()
+                     if prompt + STOCK_LOGIN_TIMEOUT in nonempty}
+        if len(languages) == 1:
+            facts["timed_out_prompt_language"] = languages.pop()
+    return facts
 
 
 def tty_login_args(root: Path) -> list[str]:
@@ -153,7 +179,7 @@ class _Terminal:
         except OSError:
             raise TtyLoginRefused("tty-login-transport") from None
 
-    def read_until(self, stage: str, accept, *, preauth: bool = True):
+    def read_until(self, stage: str, accept, *, preauth: bool = True, plain_prompt: bool = False):
         # Each successful prompt is an unterminated exact tail. Reject stale
         # complete prompt lines, substrings, an echo, and oversized output.
         buffer = bytearray()
@@ -182,30 +208,43 @@ class _Terminal:
             if preauth and (tail == SHELL_PROMPT or SHELL_PROMPT in lines or
                             any(line.startswith(PROOF_MARKER) for line in (*lines, tail))):
                 raise TtyLoginRefused("tty-login-premature-session")
+            if plain_prompt:
+                # The stock agetty/login/PAM prompts and refusals write literal
+                # text. Only CR/LF boundaries, not ANSI stripping or Unicode
+                # normalization, can frame a credential-bearing prompt.
+                *lines, tail = re.split(rb"\r\n?|\n", buffer)
             match = accept(lines, tail)
             if match is not None:
                 return match
 
 
-def _retry_after_denial(lines: list[bytes], tail: bytes) -> bytes | None:
-    denials = [line for line in lines if line in (DENIED, PASSWORD_DENIED)]
-    if denials == [DENIED] and tail in (GETTY_PROMPT, PLAIN_LOGIN_PROMPT):
+def _password_prompt(lines: list[bytes], tail: bytes) -> bytes | None:
+    if tail not in PASSWORD_PROMPTS:
+        return None
+    if any(line in PASSWORD_PROMPTS or line in DENIAL_LINES or line in USERNAME_PROMPTS for line in lines):
+        raise TtyLoginRefused("tty-login-ambiguous-password-prompt")
+    return tail
+
+
+def _retry_after_denial(lines: list[bytes], tail: bytes, password_prompt: bytes) -> bytes | None:
+    denials = [line for line in lines if line in DENIAL_LINES]
+    if len(denials) != 1 or any(line in PASSWORD_PROMPTS or line in USERNAME_PROMPTS for line in lines):
+        return None
+    denial = denials[0]
+    if denial in USERNAME_RETRIES and tail in USERNAME_RETRIES[denial]:
         return tail
-    if denials == [PASSWORD_DENIED] and tail == PASSWORD_PROMPT:
+    # In the stock Russian gettext catalog Password incorrect has no
+    # translation. It remains English for LOGIN_KEEP_USERNAME in either locale.
+    if denial == PASSWORD_DENIED and tail == password_prompt:
         return tail
     return None
 
 
 def _shell_after_password(lines: list[bytes], tail: bytes) -> bytes | None:
-    if tail == SHELL_PROMPT and not any(
-        line in (DENIED, PASSWORD_DENIED, GETTY_PROMPT, PLAIN_LOGIN_PROMPT, PASSWORD_PROMPT)
-        for line in lines
-    ):
-        return tail
-    if tail in (PASSWORD_PROMPT, GETTY_PROMPT, PLAIN_LOGIN_PROMPT) or any(
-        line in (DENIED, PASSWORD_DENIED) for line in lines
-    ):
+    if tail in PASSWORD_PROMPTS or tail in USERNAME_PROMPTS or any(line in DENIAL_LINES for line in lines):
         raise TtyLoginRefused("tty-login-valid-password-refused")
+    if tail == SHELL_PROMPT and not any(line in PASSWORD_PROMPTS or line in USERNAME_PROMPTS for line in lines):
+        return tail
     return None
 
 
@@ -225,7 +264,7 @@ def _shell_challenge(nonce: bytes) -> bytes:
     )
 
 
-def prove_tty_password(connection, password: str, *, boot_deadline: float) -> None:
+def prove_tty_password(connection, password: str, *, boot_deadline: float) -> str:
     """One exact rejected wrong password, then a proven tty session."""
     if not isinstance(password, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", password):
         raise TtyLoginRefused("tty-login-invalid-fixture")
@@ -236,28 +275,35 @@ def prove_tty_password(connection, password: str, *, boot_deadline: float) -> No
     terminal = _Terminal(connection, min(boot_deadline, time.monotonic() + MAX_LOGIN_SECONDS),
                          (correct, wrong))
 
-    def prompt(expected):
-        return lambda _lines, tail: tail if tail == expected else None
-
-    terminal.read_until("username-prompt", prompt(GETTY_PROMPT))
+    terminal.read_until("username-prompt", lambda _lines, tail: tail if tail == GETTY_PROMPT else None)
     terminal.send(USER)
-    terminal.read_until("password-prompt", prompt(PASSWORD_PROMPT))
-    terminal.send(wrong)
-    retry = terminal.read_until("wrong-password-rejection", _retry_after_denial)
-    if retry != PASSWORD_PROMPT:
-        terminal.send(USER)
-        terminal.read_until("retry-password-prompt", prompt(PASSWORD_PROMPT))
-    terminal.send(correct)
-    terminal.read_until("authenticated-shell", _shell_after_password, preauth=False)
+    prompt = terminal.read_until("password-prompt", _password_prompt, plain_prompt=True)
+    language = PASSWORD_PROMPTS[prompt]
+    try:
+        terminal.send(wrong)
+        retry = terminal.read_until(
+            "wrong-password-rejection", lambda lines, tail: _retry_after_denial(lines, tail, prompt),
+            plain_prompt=True,
+        )
+        if retry != prompt:
+            terminal.send(USER)
+            next_prompt = terminal.read_until("retry-password-prompt", _password_prompt, plain_prompt=True)
+            if next_prompt != prompt:
+                raise TtyLoginRefused("tty-login-password-language-changed")
+        terminal.send(correct)
+        terminal.read_until("authenticated-shell", _shell_after_password, preauth=False)
 
-    nonce = secrets.token_hex(16).encode("ascii")
-    proof = PROOF_MARKER + b" " + nonce
+        nonce = secrets.token_hex(16).encode("ascii")
+        proof = PROOF_MARKER + b" " + nonce
 
-    def current_proof(lines, _tail):
-        matches = [line for line in lines if line.startswith(PROOF_MARKER)]
-        if matches and matches != [proof]:
-            raise TtyLoginRefused("tty-login-unexpected-shell-proof")
-        return True if matches else None
+        def current_proof(lines, _tail):
+            matches = [line for line in lines if line.startswith(PROOF_MARKER)]
+            if matches and matches != [proof]:
+                raise TtyLoginRefused("tty-login-unexpected-shell-proof")
+            return True if matches else None
 
-    terminal.send(_shell_challenge(nonce))
-    terminal.read_until("shell-proof", current_proof, preauth=False)
+        terminal.send(_shell_challenge(nonce))
+        terminal.read_until("shell-proof", current_proof, preauth=False)
+    except TtyLoginRefused as refusal:
+        raise TtyLoginRefused(str(refusal), {"pam_prompt_language": language}) from None
+    return language

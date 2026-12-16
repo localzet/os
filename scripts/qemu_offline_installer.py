@@ -778,16 +778,19 @@ def observe_tty_getty(lines: list[bytes | None]) -> dict:
             continue
         match = re.fullmatch(
             rb"LOCALZET_TTY_PHASE unit=(active|activating|deactivating|inactive|failed|unknown)"
-            rb" process=(agetty|login|other|unseen)",
+            rb" process=(agetty|login|other|unseen) nologin=(none|runtime|persistent|both)"
+            rb" user_sessions=(active|activating|deactivating|inactive|failed|unknown)",
             line,
         )
         if match is None:
             continue
-        unit, process = (field.decode("ascii") for field in match.groups())
+        unit, process, nologin, user_sessions = (field.decode("ascii") for field in match.groups())
         summary = {
             "witness": "observed", "last_unit": unit, "last_process": process,
             "agetty_seen": summary.get("agetty_seen", False) or process == "agetty",
             "login_seen": summary.get("login_seen", False) or process == "login",
+            "nologin_last": nologin, "nologin_seen": summary.get("nologin_seen", False) or nologin != "none",
+            "user_sessions_last": user_sessions,
         }
     return summary
 
@@ -800,7 +803,7 @@ def collect_tty_getty(root: Path) -> dict:
 
 
 def run_guest(root: Path, args, *, install: bool, release: bool, fault: str | None = None,
-              tty_password: str | None = None) -> None:
+              tty_password: str | None = None) -> str | None:
     if tty_password is not None and (install or not release or fault is not None or not args.exercise_install):
         raise Refused("invalid-tty-login-mode")
     if fault is not None and (fault not in PAUSED_FAULT_REFUSALS or not install or release
@@ -822,6 +825,7 @@ def run_guest(root: Path, args, *, install: bool, release: bool, fault: str | No
             ensure_kvm_access_for_user(args.kvm_acl_user)
         except (OSError, RuntimeError, subprocess.SubprocessError):
             raise Refused("kvm-access-denied") from None
+    pam_language = None
     with (
         subprocess.Popen(command, cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process,
         ExitStack() as tty_scope,
@@ -872,7 +876,7 @@ def run_guest(root: Path, args, *, install: bool, release: bool, fault: str | No
                     if tty_password is not None:
                         if tty is None:
                             raise Refused("tty-login-transport")
-                        prove_tty_password(tty, tty_password, boot_deadline=boot_deadline)
+                        pam_language = prove_tty_password(tty, tty_password, boot_deadline=boot_deadline)
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -886,6 +890,7 @@ def run_guest(root: Path, args, *, install: bool, release: bool, fault: str | No
         raise Refused("backing-identity-changed-after-guest")
     if fault is not None:
         require_empty_guest_serial(root)
+    return pam_language
 
 
 def file_digest(path: Path) -> str:
@@ -939,7 +944,7 @@ def run(args, *, fault: str | None = None, exercise_password_login: bool = False
                 shutil.copyfile(source, output)
             shutil.copyfile(root / "ovmf-template.fd", root / "ovmf-vars.fd")
         try:
-            tty_password = None
+            tty_password = pam_language = None
             if exercise_password_login:
                 tty_password = prepare_autoinstall_iso(
                     iso, root / "install.iso", root / "cidata.iso", root,
@@ -960,7 +965,9 @@ def run(args, *, fault: str | None = None, exercise_password_login: bool = False
                     (root / "ovmf-vars.fd").unlink()
                     shutil.copyfile(root / "ovmf-template.fd", root / "ovmf-vars.fd")
                 if exercise_password_login:
-                    run_guest(root, args, install=False, release=True, tty_password=tty_password)
+                    pam_language = run_guest(root, args, install=False, release=True, tty_password=tty_password)
+                    if pam_language not in ("en", "ru"):
+                        raise Refused("tty-login-missing-pam-evidence")
                 else:
                     run_guest(root, args, install=False, release=True)
         except TtyLoginRefused as refusal:
@@ -969,6 +976,8 @@ def run(args, *, fault: str | None = None, exercise_password_login: bool = False
                     "tty_password_wait": refusal.observations or {},
                     "tty_getty": collect_tty_getty(root),
                 }) from None
+            if refusal.observations:
+                raise Refused(str(refusal), {"tty_auth": refusal.observations}) from None
             raise Refused(str(refusal)) from None
         except Refused as failure:
             # run_guest has stopped QEMU; collect only allowlisted facts from its
@@ -1010,7 +1019,8 @@ def run(args, *, fault: str | None = None, exercise_password_login: bool = False
                 detached_esp="vfat-on-target" if args.firmware == "uefi" else "absent",
             )
         if exercise_password_login:
-            report.update(wrong_password_rejected=True, detached_tty_pam_login=True)
+            report.update(wrong_password_rejected=True, detached_tty_pam_login=True,
+                          tty_pam_prompt_language=pam_language)
         return report
 
 

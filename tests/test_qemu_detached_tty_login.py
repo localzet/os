@@ -76,7 +76,7 @@ class DetachedTtyPasswordTests(unittest.TestCase):
             b"\r\nLogin incorrect\r\n\r\nlocalzet-test login: ",
             b"localzet-test\r\nPassword: ",
         ] + after_correct() + [echo + b"\r\n", proof()[:8], proof()[8:] + b"\r\n"])
-        self.assertIsNone(probe(shell))
+        self.assertEqual(probe(shell), "en")
         self.assertEqual(shell.sent, [
             login.USER + b"\r", WRONG.encode() + b"\r",
             login.USER + b"\r", SECRET.encode() + b"\r", echo + b"\r",
@@ -95,6 +95,87 @@ class DetachedTtyPasswordTests(unittest.TestCase):
                 self.assertEqual(shell.sent.count(login.USER + b"\r"), 1 + username_repeated)
                 self.assertEqual(shell.sent.count(WRONG.encode() + b"\r"), 1)
                 self.assertEqual(shell.sent.count(SECRET.encode() + b"\r"), 1)
+
+    def test_ubuntu_russian_catalog_prompts_require_the_same_actual_proof(self):
+        names = (b"localzet-test " + login.RU_PLAIN_LOGIN_PROMPT, login.RU_PLAIN_LOGIN_PROMPT)
+        for retry, username_repeated in (
+            ([b"\r\n" + login.RU_DENIED + b"\r\n" + names[0],
+              login.USER + b"\r\n" + login.RU_PASSWORD_PROMPT], True),
+            ([b"\r\n" + login.RU_DENIED + b"\r\n" + names[1],
+              login.USER + b"\r\n" + login.RU_PASSWORD_PROMPT], True),
+            ([b"\r\nPassword incorrect\r\n" + login.RU_PASSWORD_PROMPT], False),
+        ):
+            with self.subTest(retry=retry):
+                # The UTF-8 lead byte can be split from the rest of the prompt.
+                first = [login.GETTY_PROMPT, login.USER + b"\r\r\n" + login.RU_PASSWORD_PROMPT[:1],
+                         login.RU_PASSWORD_PROMPT[1:]]
+                shell = ScriptedTerminal(first + retry + after_correct() + [proof() + b"\r\n"])
+                self.assertEqual(probe(shell), "ru")
+                self.assertEqual(shell.sent.count(login.USER + b"\r"), 1 + username_repeated)
+                self.assertEqual(shell.sent.count(WRONG.encode() + b"\r"), 1)
+                self.assertEqual(shell.sent.count(SECRET.encode() + b"\r"), 1)
+
+    def test_confusable_unanchored_or_decorated_prompt_never_sends_either_password(self):
+        for prompt in (
+            b"banner " + login.RU_PASSWORD_PROMPT,
+            "Парoль: ".encode(),  # Latin o, visually confusable
+            "Пароль:\u00a0".encode(),  # Non-ASCII space
+            login.RU_PASSWORD_PROMPT + b"\x13",
+            b"\x1b[31m" + login.RU_PASSWORD_PROMPT + b"\x1b[0m",
+            b"\x1b[31mPassword: \x1b[0m",
+            b"Password:  ",
+            b"Password:\t",
+        ):
+            with self.subTest(prompt=prompt):
+                shell = ScriptedTerminal([login.GETTY_PROMPT, login.USER + b"\r\n" + prompt])
+                with self.assertRaisesRegex(login.TtyLoginRefused, "^tty-login-password-prompt-timeout$"):
+                    probe(shell)
+                self.assertEqual(shell.sent, [login.USER + b"\r"])
+
+    def test_ambiguous_or_switching_password_prompt_never_reaches_real_token(self):
+        first = [login.GETTY_PROMPT, login.USER + b"\r\n" + login.RU_PASSWORD_PROMPT]
+        shell = ScriptedTerminal([
+            login.GETTY_PROMPT, b"\r\n" + login.PASSWORD_PROMPT + b"\n" + login.RU_PASSWORD_PROMPT,
+        ])
+        with self.assertRaisesRegex(login.TtyLoginRefused, "ambiguous-password-prompt"):
+            probe(shell)
+        self.assertEqual(shell.sent, [login.USER + b"\r"])
+
+        for bad in (
+            b"\r\n" + login.RU_DENIED + b"\r\n" + login.GETTY_PROMPT,
+            b"\r\nLogin incorrect\r\n" + login.RU_PLAIN_LOGIN_PROMPT,
+            b"\r\n" + login.RU_DENIED + b"\r\n" + login.RU_PASSWORD_PROMPT,
+            b"\r\nPassword incorrect\r\n" + login.PASSWORD_PROMPT,
+        ):
+            with self.subTest(bad=bad):
+                shell = ScriptedTerminal(first + [bad])
+                with self.assertRaisesRegex(login.TtyLoginRefused, "wrong-password-rejection-timeout") as caught:
+                    probe(shell)
+                self.assertEqual(shell.sent, [login.USER + b"\r", WRONG.encode() + b"\r"])
+                self.assertEqual(caught.exception.observations, {"pam_prompt_language": "ru"})
+
+        shell = ScriptedTerminal(first + [
+            b"\r\n" + login.RU_DENIED + b"\r\n" + login.RU_PLAIN_LOGIN_PROMPT,
+            login.USER + b"\r\n" + login.PASSWORD_PROMPT,
+        ])
+        with self.assertRaisesRegex(login.TtyLoginRefused, "password-language-changed") as caught:
+            probe(shell)
+        self.assertEqual(shell.sent, [login.USER + b"\r", WRONG.encode() + b"\r", login.USER + b"\r"])
+        self.assertEqual(caught.exception.observations, {"pam_prompt_language": "ru"})
+
+    def test_stock_timeout_diagnostic_certifies_neither_prompt_nor_password(self):
+        body = (login.USER + b"\r\r\n" + login.RU_PASSWORD_PROMPT + login.STOCK_LOGIN_TIMEOUT +
+                b"\r\n" + login.GETTY_PROMPT)
+        # One read can include the whole expired prompt and the new getty. It
+        # must not be interpreted as a live earlier password conversation.
+        shell = ScriptedTerminal([login.GETTY_PROMPT, body])
+        with self.assertRaisesRegex(login.TtyLoginRefused, "password-prompt-timeout") as caught:
+            probe(shell)
+        self.assertEqual(shell.sent, [login.USER + b"\r"])
+        self.assertEqual(caught.exception.observations, {
+            "username_echo": "complete-line", "terminal_eol": "mixed", "post_username_output": "login-prompt-reissued",
+            "stock_login_timeout": "seen", "timed_out_prompt_language": "ru",
+        })
 
     def test_wrong_password_accepted_precludes_real_token(self):
         shell = ScriptedTerminal(before_wrong() + after_correct())
