@@ -66,6 +66,104 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         self.assertIn("skip", interactive.NEXT)
         self.assertIn("пропустить", interactive.NEXT)
 
+    def test_qmp_fixture_io_uses_exact_backends_and_emits_only_fixed_fields(self):
+        def row(device):
+            return {"device": device, "stats": dict.fromkeys(interactive.QMP_MUTATION_FIELDS, 0),
+                    "parent": {"filename": "/private/source.raw", "stats": {"wr_bytes": 100}}}
+
+        rows = [row(device) for device in ["target", "control", "readonly", "luks", "cdrom"]]
+        qmp = Mock()
+        qmp.execute.return_value = rows
+        before = interactive.fixture_block_counters(qmp)
+        qmp.execute.assert_called_once_with("query-blockstats", {"query-nodes": False})
+        rows[1]["stats"]["wr_bytes"] = 8192
+        rows[1]["stats"]["wr_operations"] = 2
+        rows[2]["stats"]["failed_wr_operations"] = 1
+        rows[3]["stats"]["flush_operations"] = 1
+        after = interactive.fixture_block_counters(qmp)
+        evidence_record = interactive.fixture_block_window(before, after)
+        self.assertEqual(evidence_record["roles"]["keep"],
+                         {"increased": ["wr_operations", "wr_bytes"], "regressed": []})
+        self.assertEqual(evidence_record["roles"]["readonly"]["increased"], ["failed_wr_operations"])
+        self.assertEqual(evidence_record["roles"]["luks"]["increased"], ["flush_operations"])
+        self.assertEqual(interactive.fixture_block_window(after, before)["roles"]["keep"]["regressed"],
+                         ["wr_operations", "wr_bytes"])
+        self.assertNotIn("8192", json.dumps(evidence_record))
+        self.assertNotIn("/private/", json.dumps(evidence_record))
+
+    def test_qmp_fixture_io_missing_ambiguous_malformed_or_disconnected_is_unavailable(self):
+        valid = [{"device": device, "stats": dict.fromkeys(interactive.QMP_MUTATION_FIELDS, 0)}
+                 for device in interactive.QMP_FIXTURE_ROLES]
+        too_big = copy.deepcopy(valid)
+        too_big[0]["stats"]["wr_bytes"] = 2**64
+        boolean = copy.deepcopy(valid)
+        boolean[0]["stats"]["wr_operations"] = True
+        missing = copy.deepcopy(valid)
+        del missing[0]["stats"]["unmap_bytes"]
+        qmp = Mock()
+        for rows in ([], valid[:-1], valid + [valid[0]], too_big, boolean, missing):
+            with self.subTest(rows=len(rows)):
+                qmp.execute.return_value = rows
+                self.assertIsNone(interactive.fixture_block_counters(qmp))
+        qmp.execute.side_effect = OSError("private path")
+        record = interactive.fixture_block_window(None, interactive.fixture_block_counters(qmp))
+        self.assertEqual(record, {"status": "unavailable"})
+
+    @staticmethod
+    def _fixture_graph_stat_inputs():
+        def metadata(path, kind, major, minor):
+            return {path: {"DEVNAME": path, "DEVTYPE": kind, "MAJOR": major, "MINOR": minor,
+                           "attrs": {"stat": " ".join(["0"] * 17)}}}
+
+        inventory, actions = [], []
+        for i, (serial, role) in enumerate(evidence.FIXTURE_ROLES.items()):
+            path = "/dev/sd" + chr(ord("a") + i)
+            node_type, number, idx = "disk", f"8:{i * 16}", f"disk-{i}"
+            disk = {"path": path, "maj:min": number, "serial": serial, "type": node_type}
+            inventory.append(disk)
+            actions.append({"path": path, "id": idx, "type": node_type,
+                            "info": metadata(path, node_type, "8", str(i * 16))})
+            if role == "keep":
+                part = path + "1"
+                disk["children"] = [{"path": part, "maj:min": f"8:{i * 16 + 1}", "type": "part"}]
+                actions.append({"path": part, "type": "partition", "id": "part-1", "device": idx,
+                                "info": metadata(part, "partition", "8", str(i * 16 + 1))})
+        return {"blockdevices": inventory}, actions
+
+    def test_guest_fixture_graph_stat_maps_exact_disk_and_partition_but_never_exports_binding(self):
+        devices, actions = self._fixture_graph_stat_inputs()
+        before = evidence.fixture_graph_stat(devices, actions)
+        keep, partition = [row for row in actions if row["path"] in ("/dev/sdb", "/dev/sdb1")]
+        for action, changes in ((keep, {4: 2, 6: 897654, 15: 1}), (partition, {4: 2, 6: 897654})):
+            values = [str(changes.get(i, 0)) for i in range(17)]
+            action["info"][action["path"]]["attrs"]["stat"] = " ".join(values)
+        after = evidence.fixture_graph_stat(devices, actions)
+        result = evidence.fixture_graph_stat_delta(before, after)
+        self.assertEqual(result["roles"]["keep"]["increased"],
+                         ["write-requests", "write-sectors", "flush-requests"])
+        self.assertEqual(result["roles"]["keep-partition"]["increased"],
+                         ["write-requests", "write-sectors"])
+        self.assertEqual(evidence.fixture_graph_stat_delta(after, before)["roles"]["keep-partition"]["regressed"],
+                         ["write-requests", "write-sectors"])
+        for secret in ("/dev/", "897654", "LZ_UI_KEEP", "8:17"):
+            self.assertNotIn(secret, json.dumps(result))
+
+    def test_guest_fixture_graph_stat_refuses_wrong_parent_or_device_binding_and_unexpected_fixtures(self):
+        for mutation in (
+            lambda devices, actions: actions[2].update(device="disk-0"),
+            lambda devices, actions: actions[2]["info"]["/dev/sdb1"].update(MINOR="1"),
+            lambda devices, actions: actions[2]["info"]["/dev/sdb1"]["attrs"].update(stat="0"),
+            lambda devices, actions: devices["blockdevices"][3].update(serial=evidence.TARGET_SERIAL),
+            lambda devices, actions: devices["blockdevices"][2].update(unknown=True, serial="outside-fixture"),
+            lambda devices, actions: actions.append(copy.deepcopy(actions[2])),
+        ):
+            devices, actions = self._fixture_graph_stat_inputs()
+            baseline = evidence.fixture_graph_stat(devices, actions)
+            mutation(devices, actions)
+            actual = evidence.fixture_graph_stat(devices, actions)
+            self.assertIsNone(actual)
+            self.assertEqual(evidence.fixture_graph_stat_delta(baseline, actual), {"status": "unavailable"})
+
     def test_review_target_refusal_wait_is_read_only_bounded_and_requires_detail(self):
         path = Path("unused")
         process = Mock()

@@ -274,7 +274,8 @@ class AutoinstallHandoffEvidenceTests(unittest.TestCase):
         records = [json.loads(line) for line in channel.getvalue().splitlines()]
         observed, = [x for x in records if x["type"] == "post-handoff-attestation-refused"]
         self.assertEqual(observed, {"type": "post-handoff-attestation-refused",
-                                    "code": "protected-action-drift"} | drift.diagnostic)
+                                    "code": "protected-action-drift",
+                                    "fixture_graph_stat": {"status": "unavailable"}} | drift.diagnostic)
         self.assertEqual([x.get("phase") for x in records if x["type"] == "storage"],
                          ["pre-handoff"])
         self.assertNotIn("private", channel.getvalue())

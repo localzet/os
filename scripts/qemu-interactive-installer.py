@@ -147,6 +147,58 @@ def disk_arguments(scratch, target, control, protected=None):
     return result
 
 
+
+# v10.2.1 matches the Actions VM. Query device backends, not anonymous
+# parent/raw-file nodes: the top-level device name is our fixed -drive id.
+# https://github.com/qemu/qemu/blob/v10.2.1/block/qapi.c#L732-L772
+QMP_FIXTURE_ROLES = {"target": "target", "control": "keep", "readonly": "readonly", "luks": "luks"}
+QMP_MUTATION_FIELDS = (
+    "wr_operations", "wr_bytes", "unmap_operations", "unmap_bytes", "flush_operations",
+    "failed_wr_operations", "invalid_wr_operations", "failed_unmap_operations",
+    "invalid_unmap_operations", "failed_flush_operations", "invalid_flush_operations",
+)
+
+
+def fixture_block_counters(qmp):
+    """Observe only scratch disk backends. Unknown data is never emitted."""
+    try:
+        rows = qmp.execute("query-blockstats", {"query-nodes": False})
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 64:
+        return None
+    result = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        name = row.get("device")
+        if not isinstance(name, str) or name not in QMP_FIXTURE_ROLES:
+            continue
+        role = QMP_FIXTURE_ROLES[name]
+        stats = row.get("stats")
+        if role in result or not isinstance(stats, dict):
+            return None
+        counters = tuple(stats.get(field) for field in QMP_MUTATION_FIELDS)
+        if any(type(value) is not int or not 0 <= value < 2**64 for value in counters):
+            return None
+        result[role] = counters
+    return result if set(result) == set(QMP_FIXTURE_ROLES.values()) else None
+
+
+def fixture_block_window(before, after):
+    """Keep only fixed role/field names, not values, filenames or QMP data."""
+    if before is None or after is None:
+        return {"status": "unavailable"}
+    result = {}
+    for role, counters in after.items():
+        row = dict(zip(QMP_MUTATION_FIELDS, zip(before[role], counters, strict=True), strict=True))
+        result[role] = {
+            "increased": [field for field, (previous, current) in row.items() if current > previous],
+            "regressed": [field for field, (previous, current) in row.items() if current < previous],
+        }
+    return {"status": "observed", "roles": result}
+
+
 def read_evidence(path):
     if not path.is_file():
         return []
@@ -706,6 +758,14 @@ def main():
             process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors)
             try:
                 qmp = visual.QMP(monitor, timeout=30)
+                # The earliest QMP sample is cumulative from backend creation.
+                # Guest boot is not paused, so earlier activity belongs to this
+                # first window rather than being assumed absent.
+                initial_block = fixture_block_counters(qmp)
+                empty_block = {role: (0,) * len(QMP_MUTATION_FIELDS)
+                               for role in QMP_FIXTURE_ROLES.values()}
+                io_windows = {"initial_qmp": fixture_block_window(empty_block, initial_block)}
+                report["fixture_block_io"] = io_windows
                 agent = visual.GuestControl(agent_socket, timeout=30)
                 report["graphical_vt"] = visual.wait_for_ready(serial, process, 480, stderr)
                 report["wayland_agent"] = agent.wait_ready(timeout=90)
@@ -726,9 +786,20 @@ def main():
                     raise RuntimeError("no untouched storage baseline for the expected Localzet source")
                 report["pre_handoff_source_id"] = baseline["source_id"]
                 capture_chooser_and_acknowledge(qmp, agent, args.out, records, report)
-                report["handoff_ui"] = prepare_handoff_and_preserve_refusal(
-                    agent, evidence_file, process, report,
-                )
+                pre_stage = fixture_block_counters(qmp)
+                io_windows["boot_to_pre_stage"] = fixture_block_window(initial_block, pre_stage)
+                try:
+                    report["handoff_ui"] = prepare_handoff_and_preserve_refusal(
+                        agent, evidence_file, process, report,
+                    )
+                finally:
+                    # On the expected typed refusal, the observation-only wait
+                    # has completed and the guest is still running untouched.
+                    # Sample before any review call, failure frame or VM exit.
+                    post_attempt = fixture_block_counters(qmp) if process.poll() is None else None
+                    io_windows["attempt_before_review_or_teardown"] = fixture_block_window(
+                        pre_stage, post_attempt,
+                    )
                 storage_record = wait_for_handoff_record(evidence_file, process)
                 storage_record["ui"] = agent.call(
                     "installer_review_state", timeout=INSTALLER_REVIEW_STATE_RPC_TIMEOUT,

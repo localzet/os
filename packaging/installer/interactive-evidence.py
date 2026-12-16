@@ -7,6 +7,7 @@ command, and no POST/PUT/DELETE. Never runs in an ordinary installed system.
 import http.client
 import json
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -20,12 +21,12 @@ else:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from localzet.installer.applied_plan import (
     ACTIONS_PATH, STATUS_PATH, STORAGE_PATH, AppliedPlanError, ProtectedActionDrift, attest_pending,
-    baseline_plan, running_firmware, stable_waiting,
+    _stat_counters, baseline_plan, running_firmware, stable_waiting,
 )
 from localzet.installer.live_handoff import (
     EXPECTED_BOOTSTRAP_REVISION, EXPECTED_BOOTSTRAP_VERSION, read_staged_configuration,
 )
-from localzet.installer.udev_serial import SerialBindingError, bind_serial, disk_serials
+from localzet.installer.udev_serial import NODE, SerialBindingError, bind_serial, disk_serials
 
 PORT = Path("/dev/virtio-ports/org.localzet.installer-evidence")
 SOCKET = "/run/subiquity/socket"
@@ -39,7 +40,18 @@ ENDPOINTS = {ACTIONS_PATH, STORAGE_PATH, STATUS_PATH, GUIDED_DISCOVERY, SOURCE_P
 READONLY_ENDPOINTS = {SOCKET: ENDPOINTS, SNAP_SOCKET: {SNAP_ENDPOINT}}
 MAX_RESPONSE = 1024 * 1024
 TARGET_SERIAL = "LZ_UI_TARGET"
-SERIALS = {TARGET_SERIAL, "LZ_UI_KEEP", "LZ_UI_READONLY", "LZ_UI_LUKS"}
+FIXTURE_ROLES = {
+    TARGET_SERIAL: "target", "LZ_UI_KEEP": "keep",
+    "LZ_UI_READONLY": "readonly", "LZ_UI_LUKS": "luks",
+}
+SERIALS = set(FIXTURE_ROLES)
+DEVICE_NUMBER = re.compile(r"[0-9]{1,7}:[0-9]{1,7}")
+# Zero-based Linux 17-field ABI. Fixed labels only; never export the values.
+STAT_OBSERVATION_FIELDS = {
+    4: "write-requests", 5: "write-merges", 6: "write-sectors", 7: "write-ticks",
+    8: "in-flight", 11: "discard-requests", 12: "discard-merges",
+    13: "discard-sectors", 14: "discard-ticks", 15: "flush-requests", 16: "flush-ticks",
+}
 AUTOINSTALL_PATH = Path("/autoinstall.yaml")
 AUTOINSTALL_MARKER = "# Localzet OS installer handoff v1"
 
@@ -109,6 +121,85 @@ def inventory():
     return json.loads(run("lsblk", "--json", "--bytes", "--output",
                           "NAME,PATH,MAJ:MIN,TYPE,SIZE,RO,RM,ROTA,MODEL,SERIAL,WWN,TRAN,"
                           "MOUNTPOINTS,FSTYPE,PTTYPE,PARTUUID,UUID,START"))
+
+
+def fixture_graph_stat(devices, actions):
+    """Match only the fixed VM fixtures before classifying serialized stat."""
+    rows = devices.get("blockdevices")
+    if (not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows)
+            or not isinstance(actions, list) or len(actions) > 512
+            or not all(isinstance(action, dict) for action in actions)):
+        return None
+    fixtures = {}
+    for row in rows:
+        if row.get("type") != "disk":
+            continue
+        serial = row.get("serial")
+        if not isinstance(serial, str) or serial not in FIXTURE_ROLES:
+            return None
+        role = FIXTURE_ROLES[serial]
+        if role in fixtures:
+            return None
+        fixtures[role] = row
+        children = row.get("children")
+        if role == "keep":
+            if (not isinstance(children, list) or len(children) != 1
+                    or not isinstance(children[0], dict) or children[0].get("type") != "part"
+                    or children[0].get("children") not in (None, [])):
+                return None
+            fixtures["keep-partition"] = children[0]
+        elif children not in (None, []):
+            return None
+    if set(fixtures) != set(FIXTURE_ROLES.values()) | {"keep-partition"}:
+        return None
+
+    result, paths, numbers = {}, set(), set()
+    for role, row in fixtures.items():
+        path, number = row.get("path"), row.get("maj:min")
+        if (not isinstance(path, str) or not NODE.fullmatch(path) or path in paths
+                or not isinstance(number, str) or not DEVICE_NUMBER.fullmatch(number)
+                or number in numbers):
+            return None
+        paths.add(path)
+        numbers.add(number)
+        kind = "partition" if role == "keep-partition" else "disk"
+        matches = [action for action in actions if action.get("path") == path]
+        if len(matches) != 1 or matches[0].get("type") != kind:
+            return None
+        action = matches[0]
+        if kind == "partition":
+            keep = [candidate for candidate in actions
+                    if candidate.get("path") == fixtures["keep"].get("path")]
+            if (len(keep) != 1 or not isinstance(keep[0].get("id"), str)
+                    or action.get("device") != keep[0]["id"]):
+                return None
+        info = action.get("info")
+        metadata = info.get(path) if isinstance(info, dict) and set(info) == {path} else None
+        major, minor = number.split(":")
+        if (not isinstance(metadata, dict) or metadata.get("DEVNAME") != path
+                or metadata.get("DEVTYPE") != kind or metadata.get("MAJOR") != major
+                or metadata.get("MINOR") != minor or not isinstance(metadata.get("attrs"), dict)):
+            return None
+        counters = _stat_counters(metadata["attrs"].get("stat"))
+        if counters is None:
+            return None
+        result[role] = ((path, number), counters)
+    return result
+
+
+def fixture_graph_stat_delta(before, after):
+    """Redacted diagnosis, not an alternative to the protected-action check."""
+    if (before is None or after is None or before.keys() != after.keys()
+            or any(binding != after[role][0] for role, (binding, _) in before.items())):
+        return {"status": "unavailable"}
+    result = {}
+    for role, (_, previous) in before.items():
+        current = after[role][1]
+        result[role] = {
+            "increased": [name for i, name in STAT_OBSERVATION_FIELDS.items() if current[i] > previous[i]],
+            "regressed": [name for i, name in STAT_OBSERVATION_FIELDS.items() if current[i] < previous[i]],
+        }
+    return {"status": "observed", "roles": result}
 
 
 def boot_state():
@@ -275,6 +366,7 @@ def main():
         last_error = "not ready"
         snap_reported = False
         baseline = None
+        fixture_baseline = None
         last_pre_handoff_check = None
         last_handoff_state = None
         last_protected_drift = None
@@ -307,6 +399,7 @@ def main():
                     graph, storage, guided = snapshot
                     binding = bind_serial(disk_serials(devices), TARGET_SERIAL)
                     baseline = baseline_plan(graph, devices, binding, running_firmware())
+                    fixture_baseline = fixture_graph_stat(devices, graph.get("config"))
                     emit(channel, {"type": "storage", "phase": "pre-handoff",
                                    "snap": snap, "inventory": devices,
                                    "live_source": media, "graph_attestation_ready": True,
@@ -327,20 +420,38 @@ def main():
                     if not stable_waiting(status, post=True):
                         raise RuntimeError("Subiquity has not reached final confirmation state")
 
+                    observed_inventory = None
+                    observed_graph = None
+
                     def read_verified_inventory():
+                        nonlocal observed_inventory
                         current = inventory()
                         binding = bind_serial(disk_serials(current), TARGET_SERIAL)
                         if binding != baseline.binding:
                             raise AppliedPlanError("The fixed disposable target identity changed")
+                        if observed_inventory is None:
+                            observed_inventory = current
                         return current
 
+                    def read_observed(endpoint):
+                        nonlocal observed_graph
+                        response = get_json(endpoint)
+                        if endpoint == ACTIONS_PATH and observed_graph is None:
+                            observed_graph = response
+                        return response
+
                     try:
-                        target = attest_pending(get_json, read_verified_inventory, baseline)
+                        target = attest_pending(read_observed, read_verified_inventory, baseline)
                     except ProtectedActionDrift as drift:
-                        if drift.diagnostic != last_protected_drift:
+                        fixture_current = (fixture_graph_stat(observed_inventory, observed_graph.get("config"))
+                                           if observed_inventory is not None and observed_graph is not None else None)
+                        diagnosis = drift.diagnostic | {
+                            "fixture_graph_stat": fixture_graph_stat_delta(fixture_baseline, fixture_current),
+                        }
+                        if diagnosis != last_protected_drift:
                             emit(channel, {"type": "post-handoff-attestation-refused",
-                                           "code": "protected-action-drift", **drift.diagnostic})
-                            last_protected_drift = drift.diagnostic
+                                           "code": "protected-action-drift", **diagnosis})
+                            last_protected_drift = diagnosis
                         raise
                     if staged != staged_configuration():
                         raise RuntimeError("Staged autoinstall configuration changed during review")
