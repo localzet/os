@@ -60,8 +60,23 @@ TARGET_PCI_ID = "localzet-target"
 SEED_PCI_ID = "localzet-seed"
 QMP_REQUESTS = {
     "qmp_capabilities", "query-status", "query-block", "query-named-block-nodes",
-    "query-pci", "cont",
+    "query-pci", "query-blockstats", "cont",
 }
+QMP_PROBE_SECONDS = 1.0
+QMP_MACHINE_STATES = {
+    "running", "prelaunch", "paused", "shutdown", "io-error", "internal-error",
+    "watchdog", "guest-panicked",
+}
+QMP_READ_FIELDS = ("rd_operations", "failed_rd_operations", "invalid_rd_operations")
+UEFI_BLOCK_ROLES = {"target", "install-media", "seed", "firmware-code", "firmware-vars"}
+OFFLINE_STAGE_PREFIX = b"LOCALZET_OFFLINE_INSTALL_STAGE"
+OFFLINE_STAGE_PHASES = {
+    b"unseen", b"apt-configure", b"curtin-initial", b"curtin-partitioning",
+    b"curtin-formatting", b"curtin-extract", b"curtin-swap", b"curtin-curthooks",
+    b"curtin-populate-recovery", b"curthooks-packages", b"curthooks-kernel",
+    b"curthooks-bootloader", b"postinstall", b"postinstall-apt-restore",
+}
+OFFLINE_STAGE_OUTCOMES = {b"unseen", b"started", b"completed", b"warned", b"failed"}
 
 
 class Refused(RuntimeError):
@@ -250,14 +265,17 @@ def verify_no_nic(buses) -> None:
 
 
 class QMP:
-    def __init__(self, stream):
+    def __init__(self, stream, *, deadline: float | None = None):
         self.stream = stream
         self.sequence = 0
+        self.deadline = deadline
         if not isinstance(self.read().get("QMP"), dict):
             raise Refused("missing-qmp-greeting")
         self.request("qmp_capabilities")
 
     def read(self) -> dict:
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            raise Refused("qmp-probe-deadline")
         line = self.stream.readline(256 * 1024 + 1)
         if not line.endswith(b"\n") or len(line) > 256 * 1024:
             raise Refused("incomplete-qmp-frame")
@@ -294,10 +312,10 @@ def check_and_release(qmp, root: Path, disks: tuple[Medium, ...], before: dict, 
         qmp.request("cont")
 
 
-def connect_monitor(path: Path, process) -> socket.socket:
-    deadline = time.monotonic() + 10
+def connect_monitor(path: Path, process, *, wait: float = 10) -> socket.socket:
+    deadline = time.monotonic() + wait
     client = socket.socket(socket.AF_UNIX)
-    client.settimeout(4)
+    client.settimeout(min(4, wait))
     while process.poll() is None and time.monotonic() < deadline:
         try:
             client.connect(str(path))
@@ -308,6 +326,66 @@ def connect_monitor(path: Path, process) -> socket.socket:
             break
     client.close()
     raise Refused("qmp-unavailable")
+
+
+def block_read_counts(disks: tuple[Medium, ...], report) -> dict[str, tuple[int, ...]]:
+    rows = index_inventory(report, "qdev")
+    if set(rows) != {disk.frontend for disk in disks}:
+        raise Refused("unrecognized-qmp-read-frontends")
+    counters = {}
+    for disk in disks:
+        row = rows[disk.frontend]
+        if row.get("node-name") != disk.name or not isinstance(row.get("stats"), dict):
+            raise Refused("unrecognized-qmp-read-backing")
+        stats = row["stats"]
+        fields = tuple(stats.get(key) for key in QMP_READ_FIELDS)
+        if any(type(value) is not int or value < 0 for value in fields):
+            raise Refused("unrecognized-qmp-read-stats")
+        counters[disk.name] = fields
+    return counters
+
+
+def sample_block_reads(path: Path, process, disks: tuple[Medium, ...], *,
+                       include_status: bool) -> tuple[dict[str, tuple[int, ...]] | None, str]:
+    counts = None
+    status = "unavailable"
+    try:
+        # A separate, read-only monitor session cannot affect the authoritative
+        # inventory/cont exchange if QMP times out or returns an unknown shape.
+        with connect_monitor(path, process, wait=QMP_PROBE_SECONDS) as client:
+            client.settimeout(QMP_PROBE_SECONDS / 2)
+            deadline = time.monotonic() + QMP_PROBE_SECONDS
+            with client.makefile("rwb") as stream:
+                qmp = QMP(stream, deadline=deadline)
+                if include_status:
+                    report = qmp.request("query-status")
+                    value = report.get("status") if isinstance(report, dict) else None
+                    if isinstance(value, str) and value in QMP_MACHINE_STATES:
+                        status = value
+                counts = block_read_counts(disks, qmp.request("query-blockstats"))
+    except (OSError, ValueError, Refused):
+        pass
+    return counts, status
+
+
+def classify_uefi_reads(before, after, status: str) -> dict:
+    observation = {"sample": "unavailable", "machine": "unavailable"}
+    if isinstance(status, str) and status in QMP_MACHINE_STATES:
+        observation["machine"] = status
+    if before is None or after is None or set(before) != UEFI_BLOCK_ROLES or set(after) != UEFI_BLOCK_ROLES:
+        return observation
+    deltas = {key: tuple(b - a for a, b in zip(before[key], after[key])) for key in UEFI_BLOCK_ROLES}
+    if any(n < 0 for counts in deltas.values() for n in counts):
+        return observation
+    observation["sample"] = "observed"
+    for role, counts in deltas.items():
+        reads, failed, invalid = counts
+        observation[role] = (
+            "read-error-observed" if failed or invalid
+            else "read-observed" if reads
+            else "no-reads-observed"
+        )
+    return observation
 
 
 def bounded_serial_lines(path: Path) -> list[bytes | None]:
@@ -321,6 +399,32 @@ def bounded_serial_lines(path: Path) -> list[bytes | None]:
         # Do not join windows or take a partial line from either cut.
         tail = normalized_serial_lines(stream.read(SERIAL_WINDOW))[1:-1]
         return head + [None] + tail
+
+
+def last_offline_stage(lines: list[bytes | None]) -> dict | None:
+    for line in reversed(lines):
+        if line is None or not line.startswith(OFFLINE_STAGE_PREFIX + b" "):
+            continue
+        match = re.fullmatch(
+            OFFLINE_STAGE_PREFIX + rb" uptime_s=(0|[1-9][0-9]{0,5}|unknown)"
+            rb" backend=([A-Z_]{1,30}) phase=([a-z-]{1,40}) outcome=([a-z]{1,12})",
+            line,
+        )
+        if not match:
+            continue
+        uptime, backend, phase, outcome = match.groups()
+        if (
+            backend in BACKEND_STATES | {b"UNKNOWN"}
+            and phase in OFFLINE_STAGE_PHASES
+            and outcome in OFFLINE_STAGE_OUTCOMES
+            and (phase != b"unseen" or outcome == b"unseen")
+        ):
+            return {
+                "sample_uptime_s": int(uptime) if uptime != b"unknown" else None,
+                "backend": backend.decode("ascii"), "phase": phase.decode("ascii"),
+                "outcome": outcome.decode("ascii"),
+            }
+    return None
 
 
 def observed_install_progress(lines: list[bytes | None]) -> dict:
@@ -401,6 +505,9 @@ def collect_install_progress(root: Path) -> dict:
     except OSError:
         lines = []
     summary = observed_install_progress(lines)
+    stage = last_offline_stage(lines)
+    if stage is not None:
+        summary["last_stage"] = stage
     try:
         disk = root / "target.raw"
         if regular_identity(disk)[2] != TARGET_SIZE:
@@ -489,11 +596,25 @@ def run_guest(root: Path, args, *, install: bool, release: bool) -> None:
             raise Refused("kvm-access-denied") from None
     with subprocess.Popen(command, cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
         try:
+            track_uefi = install and release and args.firmware == "uefi"
+            before_reads = None
+            if track_uefi:
+                before_reads, _ = sample_block_reads(monitor_path, process, disks, include_status=False)
             with connect_monitor(monitor_path, process) as client, client.makefile("rwb") as stream:
                 check_and_release(QMP(stream), root, disks, before, release=release)
             if release:
                 if install:
-                    monitor_install(process, root, args.install_timeout)
+                    try:
+                        monitor_install(process, root, args.install_timeout)
+                    except Refused as failure:
+                        if track_uefi and str(failure) in INSTALL_MONITOR_REFUSALS:
+                            after_reads, status = sample_block_reads(
+                                monitor_path, process, disks, include_status=True,
+                            )
+                            failure.observations = {
+                                "uefi_block_reads": classify_uefi_reads(before_reads, after_reads, status),
+                            }
+                        raise
                 else:
                     monitor_detached_boot(process, root, args.firmware, args.boot_timeout)
         finally:
@@ -550,7 +671,9 @@ def run(args) -> dict:
             # run_guest has stopped QEMU; collect only allowlisted facts from its
             # private serial and the generated scratch file before they vanish.
             if args.exercise_install and str(failure) in INSTALL_MONITOR_REFUSALS:
-                raise Refused(str(failure), collect_install_progress(root)) from None
+                progress = collect_install_progress(root)
+                progress.update(failure.observations or {})
+                raise Refused(str(failure), progress) from None
             raise
         finally:
             if regular_identity(canary) != canary_identity or file_digest(canary) != keep:

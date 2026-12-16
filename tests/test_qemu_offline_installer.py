@@ -9,7 +9,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import yaml
 
@@ -59,6 +59,15 @@ class FakeQMP:
     def request(self, name):
         self.commands.append(name)
         return self.reports.get(name)
+
+
+def fake_block_reads(disks):
+    return [
+        {"qdev": FRONTENDS[disk.name], "node-name": disk.name,
+         "stats": {field: 10 for field in probe.QMP_READ_FIELDS},
+         "unused-private-fields": "do-not-export"}
+        for disk in disks
+    ]
 
 
 def matches_workflow_predicate(predicate, github, inputs):
@@ -364,6 +373,84 @@ class OfflineInstallerTests(unittest.TestCase):
                     )
                     self.assertTrue(all(Path(node["filename"]).parent == root for node in leaves.values()))
 
+    def test_uefi_delta_observes_reads_only_for_exact_known_media(self):
+        disks = probe.media_layout(Path("/synthetic"), "uefi", install=True)
+        baseline = fake_block_reads(disks)
+        after = deepcopy(baseline)
+        after[1]["stats"]["rd_operations"] += 1
+        after[2]["stats"]["invalid_rd_operations"] += 1
+        readings = probe.classify_uefi_reads(
+            probe.block_read_counts(disks, baseline), probe.block_read_counts(disks, after), "running",
+        )
+        self.assertEqual(readings, {
+            "sample": "observed", "machine": "running",
+            "install-media": "read-observed", "seed": "read-error-observed",
+            "target": "no-reads-observed", "firmware-code": "no-reads-observed",
+            "firmware-vars": "no-reads-observed",
+        })
+        decreasing = deepcopy(after)
+        decreasing[0]["stats"]["rd_operations"] -= 1
+        self.assertEqual(probe.classify_uefi_reads(
+            probe.block_read_counts(disks, baseline), probe.block_read_counts(disks, decreasing),
+            "do-not-export",
+        ), {"sample": "unavailable", "machine": "unavailable"})
+        for change in (
+            lambda rows: rows[1].update(qdev="unrecognized"),
+            lambda rows: rows[0].update(**{"node-name": "seed"}),
+            lambda rows: rows[1]["stats"].update(rd_operations=True),
+            lambda rows: rows.append(deepcopy(rows[0])),
+            lambda rows: rows[1]["stats"].pop("failed_rd_operations"),
+        ):
+            with self.subTest(change=change):
+                wrong = deepcopy(baseline)
+                change(wrong)
+                with self.assertRaises(probe.Refused):
+                    probe.block_read_counts(disks, wrong)
+
+    def test_probe_monitor_only_queries_block_counters_and_optional_fixed_status(self):
+        disks = probe.media_layout(Path("/synthetic"), "uefi", install=True)
+        for include_status in (True, False):
+            with self.subTest(include_status=include_status):
+                qmp = FakeQMP({
+                    "query-blockstats": fake_block_reads(disks),
+                    "query-status": {"status": "io-error", "private": "do-not-export"},
+                })
+                with patch.object(probe, "connect_monitor", return_value=MagicMock()), \
+                        patch.object(probe, "QMP", return_value=qmp):
+                    counters, machine = probe.sample_block_reads(
+                        Path("/opaque"), object(), disks, include_status=include_status,
+                    )
+                self.assertEqual(qmp.commands, (
+                    ["query-status", "query-blockstats"] if include_status else ["query-blockstats"]
+                ))
+                self.assertEqual(set(counters), probe.UEFI_BLOCK_ROLES)
+                self.assertEqual(machine, "io-error" if include_status else "unavailable")
+        malformed = FakeQMP({"query-status": {"status": "private-value"}, "query-blockstats": []})
+        with patch.object(probe, "connect_monitor", return_value=MagicMock()), \
+                patch.object(probe, "QMP", return_value=malformed):
+            self.assertEqual(probe.sample_block_reads(
+                Path("/opaque"), object(), disks, include_status=True,
+            ), (None, "unavailable"))
+
+    def test_fixed_periodic_stage_selects_latest_complete_allowlisted_record(self):
+        nonce = b"private=do-not-export"
+        lines = [
+            b"LOCALZET_OFFLINE_INSTALL_STAGE uptime_s=80 backend=RUNNING phase=curtin-initial outcome=started",
+            None,
+            b"LOCALZET_OFFLINE_INSTALL_STAGE uptime_s=120 backend=RUNNING phase=curthooks-packages outcome=started",
+            b"LOCALZET_OFFLINE_INSTALL_STAGE uptime_s=121 backend=RUNNING phase=unseen outcome=failed",
+            b"LOCALZET_OFFLINE_INSTALL_STAGE uptime_s=123 backend=RUNNING phase=curthooks-kernel outcome=started "
+            + nonce,
+            b"LOCALZET_OFFLINE_INSTALL_STAGE uptime_s=0124 backend=RUNNING phase=curthooks-kernel outcome=started",
+        ]
+        self.assertEqual(probe.last_offline_stage(lines), {
+            "sample_uptime_s": 120, "backend": "RUNNING",
+            "phase": "curthooks-packages", "outcome": "started",
+        })
+        self.assertEqual(probe.last_offline_stage([
+            b"LOCALZET_OFFLINE_INSTALL_STAGE uptime_s=unknown backend=UNKNOWN phase=unseen outcome=unseen",
+        ])["sample_uptime_s"], None)
+
     def test_failure_serial_reports_only_allowlisted_observations(self):
         lines = [
             b"[    0.000000] Linux version 6.0 private-build-field",
@@ -412,7 +499,11 @@ class OfflineInstallerTests(unittest.TestCase):
 
             def refused_guest(root, args, *, install, release):
                 self.assertTrue(install and release)
-                (root / "guest.serial").write_bytes(probe.EARLY + b"\nprivate=do-not-export\n")
+                (root / "guest.serial").write_bytes(
+                    probe.EARLY + b"\nprivate=do-not-export\n"
+                    b"LOCALZET_OFFLINE_INSTALL_STAGE uptime_s=180 backend=RUNNING "
+                    b"phase=curtin-curthooks outcome=started\n"
+                )
                 with (root / "target.raw").open("r+b") as output:
                     output.seek(512)
                     output.write(b"EFI PART")
@@ -427,6 +518,10 @@ class OfflineInstallerTests(unittest.TestCase):
             self.assertTrue(observations["early_marker"])
             self.assertFalse(observations["late_marker"])
             self.assertEqual(observations["boot_snapshot"], "unseen")
+            self.assertEqual(observations["last_stage"], {
+                "sample_uptime_s": 180, "backend": "RUNNING",
+                "phase": "curtin-curthooks", "outcome": "started",
+            })
             self.assertNotIn("do-not-export", json.dumps(observations))
 
     def test_offline_installer_requires_both_markers_and_clean_exit(self):
