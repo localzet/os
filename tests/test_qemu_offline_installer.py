@@ -139,7 +139,7 @@ class OfflineInstallerTests(unittest.TestCase):
             prefix + predicate + " ) && 180 || 90 }}",
         )
         expected_branch = "fix/installer-gtk-live-activation"
-        expected_base = "41650626ef3799fb38a51db5be6b6a7f1ab193b2"
+        expected_base = "4b1b9738858e777eef782efaa89994ed2058b647"
         approved = {
             "repository": "localzet/os", "event_name": "pull_request", "ref": "refs/pull/235/merge",
             "event": {"action": "synchronize", "before": expected_base, "after": "next-head",
