@@ -3,12 +3,13 @@
 
 Use the existing authenticated CI ISO build and pass its assembled SHA-256.
 That hash binds the input, but is not a replacement for upstream verification.
-The default only checks paused QMP inventory; --exercise-install is separate.
+The default only checks paused QMP inventory. Install and negative proof are
+separate explicit, mutually exclusive CI modes.
 """
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import os
@@ -58,6 +59,13 @@ INSTALL_MONITOR_REFUSALS = {
 }
 TARGET_PCI_ID = "localzet-target"
 SEED_PCI_ID = "localzet-seed"
+FAULT_NODE = "paused-fault"
+FAULT_PCI_ID = "localzet-paused-fault"
+PAUSED_FAULT_REFUSALS = {
+    "extra-writable": "unexpected-qmp-frontends",
+    "wrong-backing": "unexpected-qmp-backing-or-access",
+}
+PAUSED_FAULT_QUERIES = {"query-status", "query-block", "query-named-block-nodes", "query-pci"}
 QMP_REQUESTS = {
     "qmp_capabilities", "query-status", "query-block", "query-named-block-nodes",
     "query-pci", "query-blockstats", "cont",
@@ -147,6 +155,20 @@ def private_inventory(root: Path, disks: tuple[Medium, ...]) -> dict[str, tuple[
     return identities
 
 
+def blockdev_options(disk: Medium) -> list[str]:
+    leaf = f"{disk.name}-file"
+    return [
+        "-blockdev", json.dumps({
+            "driver": "file", "node-name": leaf, "filename": str(disk.path),
+            "read-only": disk.read_only,
+        }),
+        "-blockdev", json.dumps({
+            "driver": "raw", "node-name": disk.name, "file": leaf,
+            "read-only": disk.read_only,
+        }),
+    ]
+
+
 def vm_command(root: Path, firmware: str, accel: str, *, install: bool) -> list[str]:
     media = media_layout(root, firmware, install=install)
     machine = "q35"
@@ -161,17 +183,7 @@ def vm_command(root: Path, firmware: str, accel: str, *, install: bool) -> list[
         "-serial", f"file:{root / 'guest.serial'}",
     ]
     for disk in media:
-        leaf = f"{disk.name}-file"
-        command += [
-            "-blockdev", json.dumps({
-                "driver": "file", "node-name": leaf, "filename": str(disk.path),
-                "read-only": disk.read_only,
-            }),
-            "-blockdev", json.dumps({
-                "driver": "raw", "node-name": disk.name, "file": leaf,
-                "read-only": disk.read_only,
-            }),
-        ]
+        command += blockdev_options(disk)
     bootindex = 2 if install else 1
     command += [
         "-device", f"virtio-blk-pci,id={TARGET_PCI_ID},drive=target,serial={TARGET_SERIAL},bootindex={bootindex}",
@@ -189,6 +201,36 @@ def vm_command(root: Path, firmware: str, accel: str, *, install: bool) -> list[
             "-device", f"virtserialport,chardev=offline-attestation-switch,name={DETACHED_ATTESTATION_SWITCH}",
         ]
     return command
+
+
+def fault_medium(root: Path) -> Medium:
+    return Medium(FAULT_NODE, root / "fault.raw", False, virtio_frontend(FAULT_PCI_ID))
+
+
+def inject_paused_fault(command: list[str], root: Path, fault: str) -> list[str]:
+    if (command.count("-S") != 1 or "-nodefaults" not in command or "-no-user-config" not in command
+            or command.count("-nic") != 1 or command[command.index("-nic") + 1:][:1] != ["none"]
+            or any(option in command for option in ("-netdev", "-net", "-incoming"))):
+        raise Refused("negative-test-missing-paused-isolation-flags")
+    injected = fault_medium(root)
+    if fault == "extra-writable":
+        return [
+            *command, *blockdev_options(injected),
+            "-device", f"virtio-blk-pci,id={FAULT_PCI_ID},drive={FAULT_NODE},serial=LZ_PAUSED_FAULT",
+        ]
+    if fault != "wrong-backing":
+        raise Refused("unknown-paused-test-fault")
+    target_leaf = json.dumps({
+        "driver": "file", "node-name": "target-file", "filename": str(root / "target.raw"),
+        "read-only": False,
+    })
+    slots = [i + 1 for i, opt in enumerate(command[:-1])
+             if opt == "-blockdev" and command[i + 1] == target_leaf]
+    if len(slots) != 1:
+        raise Refused("negative-test-missing-intended-target")
+    result = command.copy()
+    result[slots[0]] = json.dumps({**json.loads(target_leaf), "filename": str(injected.path)})
+    return result
 
 
 def index_inventory(rows, key: str) -> dict:
@@ -216,6 +258,20 @@ def plain_node(row: dict, driver: str, read_only: bool, children: list[dict]) ->
     )
 
 
+def verify_attachment(disk: Medium, file_node: dict, raw_node: dict, attachment) -> None:
+    leaf = f"{disk.name}-file"
+    children = [{"child": "file", "node-name": leaf}]
+    if (
+        not plain_node(file_node, "file", disk.read_only, [])
+        or file_node.get("file") != str(disk.path)
+        or not plain_node(raw_node, "raw", disk.read_only, children)
+        or not isinstance(attachment, dict)
+        or attachment.get("node-name") != disk.name
+        or not plain_node(attachment, "raw", disk.read_only, children)
+    ):
+        raise Refused("unexpected-qmp-backing-or-access")
+
+
 def verify_block_graph(disks: tuple[Medium, ...], inserted, named) -> None:
     writable = {disk.name for disk in disks if not disk.read_only}
     if writable not in ({"target"}, {"target", "firmware-vars"}):
@@ -227,20 +283,10 @@ def verify_block_graph(disks: tuple[Medium, ...], inserted, named) -> None:
     if set(nodes) != {name for disk in disks for name in (disk.name, f"{disk.name}-file")}:
         raise Refused("unexpected-qmp-block-nodes")
     for disk in disks:
-        leaf = f"{disk.name}-file"
-        children = [{"child": "file", "node-name": leaf}]
-        file_node = nodes[leaf]
-        raw_node = nodes[disk.name]
-        attachment = frontends[disk.frontend].get("inserted")
-        if (
-            not plain_node(file_node, "file", disk.read_only, [])
-            or file_node.get("file") != str(disk.path)
-            or not plain_node(raw_node, "raw", disk.read_only, children)
-            or not isinstance(attachment, dict)
-            or attachment.get("node-name") != disk.name
-            or not plain_node(attachment, "raw", disk.read_only, children)
-        ):
-            raise Refused("unexpected-qmp-backing-or-access")
+        verify_attachment(
+            disk, nodes[f"{disk.name}-file"], nodes[disk.name],
+            frontends[disk.frontend].get("inserted"),
+        )
 
 
 def verify_no_nic(buses) -> None:
@@ -305,16 +351,87 @@ class QMP:
         raise Refused("too-many-qmp-events")
 
 
-def check_and_release(qmp, root: Path, disks: tuple[Medium, ...], before: dict, *, release: bool) -> None:
+def require_prelaunch(qmp) -> None:
     status = qmp.request("query-status")
     if not isinstance(status, dict) or status.get("running") is not False or status.get("status") != "prelaunch":
         raise Refused("guest-not-paused-before-boot")
+
+
+def check_and_release(qmp, root: Path, disks: tuple[Medium, ...], before: dict, *, release: bool) -> None:
+    require_prelaunch(qmp)
     verify_block_graph(disks, qmp.request("query-block"), qmp.request("query-named-block-nodes"))
     verify_no_nic(qmp.request("query-pci"))
     if private_inventory(root, disks) != before:
         raise Refused("backing-identity-changed")
     if release:
         qmp.request("cont")
+
+
+class PausedFaultMonitor:
+    """The negative trial can query, but cannot physically transmit a resume."""
+
+    def __init__(self, qmp):
+        self._qmp = qmp
+        self.resume_attempted = False
+
+    def request(self, name: str):
+        if name == "cont":
+            self.resume_attempted = True
+            raise Refused("negative-guard-attempted-resume")
+        if name not in PAUSED_FAULT_QUERIES:
+            raise Refused("unexpected-paused-fault-command")
+        return self._qmp.request(name)
+
+
+def verify_fault_observed(qmp, root: Path, disks: tuple[Medium, ...], fault: str) -> None:
+    """Accept an exact observed injection, never a generic QEMU startup error."""
+    require_prelaunch(qmp)
+    inserted = qmp.request("query-block")
+    named = qmp.request("query-named-block-nodes")
+    verify_no_nic(qmp.request("query-pci"))
+    medium = fault_medium(root)
+    try:
+        if fault == "wrong-backing":
+            altered = tuple(replace(disk, path=medium.path) if disk.name == "target" else disk
+                            for disk in disks)
+            verify_block_graph(altered, inserted, named)
+        elif fault == "extra-writable":
+            frontends = index_inventory(inserted, "qdev")
+            nodes = index_inventory(named, "node-name")
+            frontend = frontends.pop(medium.frontend)
+            verify_attachment(medium, nodes.pop(f"{medium.name}-file"), nodes.pop(medium.name),
+                              frontend.get("inserted"))
+            # The remainder must be exactly the ordinary verified graph.
+            verify_block_graph(disks, list(frontends.values()), list(nodes.values()))
+        else:
+            raise Refused("unknown-paused-test-fault")
+    except (KeyError, Refused):
+        raise Refused("negative-test-fault-not-observed") from None
+
+
+def prove_paused_refusal(qmp, root: Path, disks: tuple[Medium, ...], before: dict, fault: str) -> None:
+    monitor = PausedFaultMonitor(qmp)
+    verify_fault_observed(monitor, root, disks, fault)
+    reason = None
+    try:
+        # Exercise the actual resume boundary, not the inventory-only branch.
+        check_and_release(monitor, root, disks, before, release=True)
+    except Refused as failure:
+        reason = str(failure)
+    if monitor.resume_attempted:
+        raise Refused("negative-guard-attempted-resume")
+    if reason != PAUSED_FAULT_REFUSALS[fault]:
+        raise Refused("negative-guard-did-not-refuse-expected")
+    require_prelaunch(monitor)
+
+
+def require_empty_guest_serial(root: Path) -> None:
+    try:
+        serial = (root / "guest.serial").lstat()
+    except FileNotFoundError:
+        raise Refused("negative-test-missing-serial") from None
+    if not stat.S_ISREG(serial.st_mode) or serial.st_nlink != 1 or serial.st_size != 0:
+        raise Refused("negative-test-serial-not-empty-regular-file")
 
 
 def connect_monitor(path: Path, process, *, wait: float = 10) -> socket.socket:
@@ -648,11 +765,19 @@ def monitor_detached_boot(process, root: Path, firmware: str, timeout: int) -> N
     raise Refused("detached-boot-timeout")
 
 
-def run_guest(root: Path, args, *, install: bool, release: bool) -> None:
+def run_guest(root: Path, args, *, install: bool, release: bool, fault: str | None = None) -> None:
+    if fault is not None and (fault not in PAUSED_FAULT_REFUSALS or not install or release
+                              or args.accel != "tcg" or args.kvm_acl_user is not None):
+        raise Refused("invalid-paused-fault-mode")
     disks = media_layout(root, args.firmware, install=install)
     before = private_inventory(root, disks)
     monitor_path = root / "qmp.sock"
     command = vm_command(root, args.firmware, args.accel, install=install)
+    if fault is not None:
+        identity = regular_identity(fault_medium(root).path)
+        if any(identity[:2] == other[:2] for other in before.values()):
+            raise Refused("aliased-fault-backing")
+        command = inject_paused_fault(command, root, fault)
     if args.kvm_acl_user is not None:
         try:
             ensure_kvm_access_for_user(args.kvm_acl_user)
@@ -673,7 +798,13 @@ def run_guest(root: Path, args, *, install: bool, release: bool) -> None:
                     last_running = (counts, status)
 
             with connect_monitor(monitor_path, process) as client, client.makefile("rwb") as stream:
-                check_and_release(QMP(stream), root, disks, before, release=release)
+                qmp = QMP(stream)
+                if fault is None:
+                    check_and_release(qmp, root, disks, before, release=release)
+                else:
+                    prove_paused_refusal(qmp, root, disks, before, fault)
+                    if process.poll() is not None:
+                        raise Refused("negative-test-qemu-exited-before-cleanup")
             if release:
                 if install:
                     try:
@@ -704,6 +835,8 @@ def run_guest(root: Path, args, *, install: bool, release: bool) -> None:
             monitor_path.unlink(missing_ok=True)
     if private_inventory(root, disks) != before:
         raise Refused("backing-identity-changed-after-guest")
+    if fault is not None:
+        require_empty_guest_serial(root)
 
 
 def file_digest(path: Path) -> str:
@@ -711,7 +844,18 @@ def file_digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def run(args) -> dict:
+def whole_backing(path: Path) -> tuple[tuple[int, int, int], str]:
+    identity = regular_identity(path)
+    digest = file_digest(path)
+    if regular_identity(path) != identity:
+        raise Refused("negative-test-backing-changed-while-hashing")
+    return identity, digest
+
+
+def run(args, *, fault: str | None = None) -> dict:
+    if fault is not None and (fault not in PAUSED_FAULT_REFUSALS or args.exercise_install
+                              or args.accel != "tcg" or args.kvm_acl_user is not None):
+        raise Refused("invalid-paused-fault-mode")
     iso = args.iso.resolve(strict=True)
     regular_identity(iso)
     if file_digest(iso) != args.iso_sha256:
@@ -723,8 +867,18 @@ def run(args) -> dict:
             stream.write(os.urandom(2 * 1024**2))
         canary_identity = regular_identity(canary)
         keep = file_digest(canary)
-        with (root / "target.raw").open("xb") as stream:
+        target = root / "target.raw"
+        with target.open("xb") as stream:
             stream.truncate(TARGET_SIZE)
+        if fault is not None:
+            injected = fault_medium(root).path
+            with injected.open("xb") as stream:
+                stream.write(os.urandom(2 * 1024**2))
+            scratch_paths = {"target": target, "synthetic_fault": injected, "unattached_canary": canary}
+            scratch_before = {
+                "target": whole_backing(target), "synthetic_fault": whole_backing(injected),
+                "unattached_canary": (canary_identity, keep),
+            }
         if args.firmware == "uefi":
             for source, output in (
                 (args.ovmf_code, root / "ovmf-code.fd"), (args.ovmf_vars, root / "ovmf-template.fd"),
@@ -737,7 +891,10 @@ def run(args) -> dict:
             prepare_autoinstall_iso(iso, root / "install.iso", root / "cidata.iso", root)
             if file_digest(iso) != args.iso_sha256:
                 raise Refused("input-iso-changed-during-staging")
-            run_guest(root, args, install=True, release=args.exercise_install)
+            if fault is None:
+                run_guest(root, args, install=True, release=args.exercise_install)
+            else:
+                run_guest(root, args, install=True, release=False, fault=fault)
             if args.exercise_install:
                 if args.firmware == "uefi":
                     (root / "ovmf-vars.fd").unlink()
@@ -752,8 +909,24 @@ def run(args) -> dict:
                 raise Refused(str(failure), progress) from None
             raise
         finally:
-            if regular_identity(canary) != canary_identity or file_digest(canary) != keep:
-                raise Refused("unattached-canary-changed")
+            if fault is None:
+                if regular_identity(canary) != canary_identity or file_digest(canary) != keep:
+                    raise Refused("unattached-canary-changed")
+            else:
+                scratch_after = {key: whole_backing(path) for key, path in scratch_paths.items()}
+                if scratch_after["unattached_canary"] != scratch_before["unattached_canary"]:
+                    raise Refused("unattached-canary-changed")
+                if scratch_after != scratch_before:
+                    raise Refused("negative-test-whole-backing-changed")
+        if fault is not None:
+            return {
+                "firmware": args.firmware, "result": "paused-fault-refused-before-resume",
+                "fault": fault, "expected_guard_refusal": PAUSED_FAULT_REFUSALS[fault],
+                "prelaunch_after_refusal": True, "resume_attempted": False, "guest_serial_empty": True,
+                "nic": "none", "canary_unchanged": True, "whole_backings_unchanged": True,
+                "input_iso_sha256": args.iso_sha256,
+                "whole_file_sha256": {key: digest for key, (_, digest) in scratch_after.items()},
+            }
         report = {
             "firmware": args.firmware,
             "result": "offline-install-and-detached-boot" if args.exercise_install else "paused-inventory",
@@ -779,7 +952,10 @@ def main() -> int:
     parser.add_argument("--accel", choices=["kvm", "tcg"], default="kvm")
     parser.add_argument("--kvm-acl-user")
     parser.add_argument("--disposable-ci", action="store_true", required=True)
-    parser.add_argument("--exercise-install", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--exercise-install", action="store_true")
+    mode.add_argument("--prove-paused-refusal", choices=PAUSED_FAULT_REFUSALS,
+                      help="Prove a fixed synthetic fault is refused while the guest remains paused")
     parser.add_argument("--install-timeout", type=int, default=1800)
     parser.add_argument("--boot-timeout", type=int, default=480)
     args = parser.parse_args()
@@ -792,6 +968,8 @@ def main() -> int:
         parser.error("OVMF code and clean variables are required only together for UEFI")
     if args.install_timeout <= 0 or args.boot_timeout <= 0:
         parser.error("timeouts must be greater than zero")
+    if args.prove_paused_refusal is not None and args.accel != "tcg":
+        parser.error("paused refusal trials require TCG and do not boot")
     if args.kvm_acl_user is not None:
         if not args.exercise_install or args.accel != "kvm":
             parser.error("temporary KVM access is supported only for the explicit exercise")
@@ -800,9 +978,11 @@ def main() -> int:
         except ValueError:
             parser.error("invalid runner user for temporary KVM access")
     try:
-        report = run(args)
+        report = run(args, fault=args.prove_paused_refusal)
     except Refused as error:
         refusal = {"firmware": args.firmware, "result": "refused", "reason": str(error)}
+        if args.prove_paused_refusal is not None:
+            refusal["fault"] = args.prove_paused_refusal
         if error.observations is not None:
             refusal["observations"] = error.observations
         print(json.dumps(refusal, sort_keys=True))

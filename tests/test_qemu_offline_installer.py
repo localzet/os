@@ -25,6 +25,7 @@ FRONTENDS = {
     "seed": "/machine/peripheral/localzet-seed/virtio-backend",
     "firmware-code": "/machine/system.flash0",
     "firmware-vars": "/machine/system.flash1",
+    "paused-fault": "/machine/peripheral/localzet-paused-fault/virtio-backend",
 }
 
 
@@ -195,6 +196,44 @@ class OfflineInstallerTests(unittest.TestCase):
                 self.assertIn(" --disposable-ci --exercise-install ", step["run"])
                 self.assertLess(steps.index(ids[f"paused_{firmware}"]), steps.index(step))
                 self.assertLess(steps.index(step), steps.index(upload))
+
+    def test_paused_fault_ci_is_manual_default_off_and_keeps_old_checks_independent(self):
+        path = Path(__file__).resolve().parents[1] / ".github/workflows/uefi-install-smoke.yml"
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        triggers = workflow.get("on", workflow.get(True))
+        self.assertIs(triggers["workflow_dispatch"]["inputs"]["prove_paused_offline_refusal"]["default"], False)
+        install = workflow["jobs"]["install"]
+        gate = " ".join(install["env"]["LOCALZET_DISPOSABLE_PAUSED_FAULT_PROOF"].split())
+        prefix, suffix = "${{ ( ", " ) && '1' || '0' }}"
+        self.assertTrue(gate.startswith(prefix) and gate.endswith(suffix))
+        predicate = gate[len(prefix):-len(suffix)]
+        manual = {"repository": "localzet/os", "event_name": "workflow_dispatch",
+                  "ref": "refs/heads/fix/installer-gtk-live-activation"}
+        opted_in = {"prove_paused_offline_refusal": True}
+        self.assertTrue(matches_workflow_predicate(predicate, manual, opted_in))
+        self.assertFalse(matches_workflow_predicate(predicate, manual, {"prove_paused_offline_refusal": False}))
+        for key, value in (("repository", "someone/os"), ("ref", "refs/heads/main"),
+                           ("ref", "refs/pull/235/merge"), ("event_name", "pull_request")):
+            self.assertFalse(matches_workflow_predicate(predicate, {**manual, key: value}, opted_in))
+        steps = install["steps"]
+        ids = {step["id"]: step for step in steps if "id" in step}
+        upload = next(step for step in steps if step.get("uses", "").startswith("actions/upload-artifact@"))
+        for firmware in ("bios", "uefi"):
+            with self.subTest(firmware=firmware):
+                step = ids[f"paused_fault_{firmware}"]
+                self.assertEqual(step["if"],
+                                 "${{ !cancelled() && env.LOCALZET_DISPOSABLE_PAUSED_FAULT_PROOF == '1' && "
+                                 "steps.disposable_iso.outcome == 'success' && "
+                                 f"steps.paused_{firmware}.outcome == 'success' " "}}")
+                self.assertIn("for fault in extra-writable wrong-backing; do", step["run"])
+                self.assertIn("--iso-sha256", step["run"])
+                self.assertIn("--disposable-ci --accel tcg --firmware " + firmware, step["run"])
+                self.assertIn('--prove-paused-refusal "$fault"', step["run"])
+                self.assertNotIn("--exercise-install", step["run"])
+                self.assertFalse(step.get("continue-on-error"))
+                self.assertEqual(upload["if"], "always()")
+                self.assertLess(steps.index(step), steps.index(upload))
+                self.assertNotIn("paused_fault_", ids[f"exercise_offline_{firmware}"]["if"])
 
     def test_guest_attestation_is_only_requested_by_the_offline_detached_harness(self):
         checkout = Path(__file__).resolve().parents[1]
@@ -372,6 +411,190 @@ class OfflineInstallerTests(unittest.TestCase):
                         {"target-file", "firmware-vars-file"} if firmware == "uefi" else {"target-file"},
                     )
                     self.assertTrue(all(Path(node["filename"]).parent == root for node in leaves.values()))
+
+    def fault_graph(self, root, disks, fault):
+        if fault == "extra-writable":
+            extra = probe.Medium("paused-fault", root / "fault.raw", False, FRONTENDS["paused-fault"])
+            return fake_graph((*disks, extra))
+        self.assertEqual(fault, "wrong-backing")
+        return fake_graph(tuple(
+            probe.Medium(disk.name, root / "fault.raw", disk.read_only, disk.frontend)
+            if disk.name == "target" else disk for disk in disks
+        ))
+
+    def test_paused_fault_command_changes_only_one_synthetic_attachment(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            command = probe.vm_command(root, "uefi", "tcg", install=True)
+            extra = probe.inject_paused_fault(command, root, "extra-writable")
+            self.assertEqual(extra[:len(command)], command)
+            self.assertEqual(extra[-2:], ["-device",
+                             "virtio-blk-pci,id=localzet-paused-fault,drive=paused-fault,serial=LZ_PAUSED_FAULT"])
+            self.assertEqual(json.loads(extra[-5]), {
+                "driver": "file", "node-name": "paused-fault-file",
+                "filename": str(root / "fault.raw"), "read-only": False,
+            })
+            self.assertEqual(json.loads(extra[-3]), {
+                "driver": "raw", "node-name": "paused-fault", "file": "paused-fault-file", "read-only": False,
+            })
+            wrong = probe.inject_paused_fault(command, root, "wrong-backing")
+            self.assertEqual(len(command), len(wrong))
+            changes = [(old, new) for old, new in zip(command, wrong) if old != new]
+            self.assertEqual(len(changes), 1)
+            old, new = map(json.loads, changes[0])
+            self.assertEqual(old["node-name"], "target-file")
+            self.assertEqual(old["filename"], str(root / "target.raw"))
+            self.assertEqual(new, {**old, "filename": str(root / "fault.raw")})
+            for altered in (extra, wrong):
+                self.assertIn("-S", altered)
+                self.assertEqual(altered[altered.index("-nic") + 1], "none")
+                self.assertNotIn("-netdev", altered)
+                self.assertFalse(any("canary" in value or "/dev/fdset/" in value for value in altered))
+            for unsafe in ([part for part in command if part != "-S"],
+                           [*command, "-netdev", "user,id=unexpected"]):
+                with self.assertRaisesRegex(probe.Refused, "^negative-test-missing-paused-isolation-flags$"):
+                    probe.inject_paused_fault(unsafe, root, "extra-writable")
+
+    def test_paused_fault_checks_exact_injected_graph_then_real_refusal(self):
+        for firmware in ("bios", "uefi"):
+            for fault, expected in (("extra-writable", "unexpected-qmp-frontends"),
+                                    ("wrong-backing", "unexpected-qmp-backing-or-access")):
+                with self.subTest(firmware=firmware, fault=fault), tempfile.TemporaryDirectory() as work:
+                    root = Path(work)
+                    disks, before = self.fixture(root, firmware)
+                    (root / "fault.raw").write_bytes(b"synthetic fault")
+                    qmp = FakeQMP(self.fault_graph(root, disks, fault))
+                    self.assertEqual(probe.PAUSED_FAULT_REFUSALS[fault], expected)
+                    probe.prove_paused_refusal(qmp, root, disks, before, fault)
+                    self.assertEqual(qmp.commands.count("query-status"), 3)
+                    self.assertEqual(qmp.commands[-1], "query-status")
+                    self.assertNotIn("cont", qmp.commands)
+                    unchanged = FakeQMP(fake_graph(disks))
+                    with self.assertRaisesRegex(probe.Refused, "^negative-test-fault-not-observed$"):
+                        probe.prove_paused_refusal(unchanged, root, disks, before, fault)
+                    self.assertNotIn("cont", unchanged.commands)
+
+    def test_paused_fault_rejects_spurious_refusal_and_any_attempt_to_resume(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            disks, before = self.fixture(root)
+            (root / "fault.raw").write_bytes(b"synthetic fault")
+            fault = "extra-writable"
+            qmp = FakeQMP(self.fault_graph(root, disks, fault))
+            with patch.object(probe, "check_and_release", side_effect=probe.Refused("other-failure")):
+                with self.assertRaisesRegex(probe.Refused, "^negative-guard-did-not-refuse-expected$"):
+                    probe.prove_paused_refusal(qmp, root, disks, before, fault)
+            with patch.object(probe, "check_and_release", return_value=None):
+                with self.assertRaisesRegex(probe.Refused, "^negative-guard-did-not-refuse-expected$"):
+                    probe.prove_paused_refusal(qmp, root, disks, before, fault)
+
+            def tries_resume(monitor, *args, release):
+                self.assertTrue(release)
+                with self.assertRaisesRegex(probe.Refused, "^negative-guard-attempted-resume$"):
+                    monitor.request("cont")
+                # Even code that catches the transport denial can't pass.
+                raise probe.Refused(probe.PAUSED_FAULT_REFUSALS[fault])
+
+            with patch.object(probe, "check_and_release", side_effect=tries_resume):
+                with self.assertRaisesRegex(probe.Refused, "^negative-guard-attempted-resume$"):
+                    probe.prove_paused_refusal(qmp, root, disks, before, fault)
+            self.assertNotIn("cont", qmp.commands)
+
+    def test_paused_fault_requires_second_live_prelaunch_check(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            disks, before = self.fixture(root)
+            (root / "fault.raw").write_bytes(b"synthetic fault")
+            qmp = FakeQMP(self.fault_graph(root, disks, "wrong-backing"))
+            original = qmp.request
+
+            def changed_status(name):
+                response = original(name)
+                return ({"running": True, "status": "running"}
+                        if name == "query-status" and qmp.commands.count(name) == 3 else response)
+
+            with patch.object(qmp, "request", side_effect=changed_status):
+                with self.assertRaisesRegex(probe.Refused, "^guest-not-paused-before-boot$"):
+                    probe.prove_paused_refusal(qmp, root, disks, before, "wrong-backing")
+            self.assertNotIn("cont", qmp.commands)
+
+    def test_paused_fault_guest_path_stops_before_boot_and_requires_empty_serial(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            disks, _ = self.fixture(root)
+            (root / "fault.raw").write_bytes(b"synthetic fault")
+            serial = root / "guest.serial"
+            serial.touch()
+            args = SimpleNamespace(firmware="bios", accel="tcg", kvm_acl_user=None)
+            fault = "wrong-backing"
+            qmp = FakeQMP(self.fault_graph(root, disks, fault))
+            with (
+                patch.object(probe.subprocess, "Popen") as launch,
+                patch.object(probe, "connect_monitor"),
+                patch.object(probe, "QMP", return_value=qmp),
+                patch.object(probe, "monitor_install") as watch,
+            ):
+                process = launch.return_value.__enter__.return_value
+                process.poll.return_value = None
+                probe.run_guest(root, args, install=True, release=False, fault=fault)
+                command = launch.call_args.args[0]
+                self.assertIn("-S", command)
+                self.assertTrue(any(str(root / "fault.raw") in part for part in command))
+                process.terminate.assert_called_once()
+                self.assertNotIn("cont", qmp.commands)
+                watch.assert_not_called()
+                serial.write_bytes(b"unexpected guest output")
+                with self.assertRaisesRegex(probe.Refused, "^negative-test-serial-not-empty-regular-file$"):
+                    probe.run_guest(root, args, install=True, release=False, fault=fault)
+            with patch.object(probe.subprocess, "Popen") as launch:
+                for install, release in ((True, True), (False, False)):
+                    with self.assertRaisesRegex(probe.Refused, "^invalid-paused-fault-mode$"):
+                        probe.run_guest(root, args, install=install, release=release, fault=fault)
+                launch.assert_not_called()
+
+    def test_paused_fault_compares_whole_target_fault_and_unattached_canary(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            iso = root / "verified-input.iso"
+            iso.write_bytes(b"synthetic ISO")
+            args = SimpleNamespace(iso=iso, iso_sha256=probe.file_digest(iso), firmware="bios",
+                                   exercise_install=False, accel="tcg", kvm_acl_user=None)
+            for changed in (None, "target.raw", "fault.raw", "canary.raw"):
+                with self.subTest(changed=changed):
+                    def mock_guest(scratch, args, *, install, release, fault):
+                        self.assertTrue(install)
+                        self.assertFalse(release)
+                        self.assertEqual(fault, "wrong-backing")
+                        if changed is not None:
+                            with (scratch / changed).open("r+b") as output:
+                                output.seek(1024)
+                                old = output.read(1)
+                                output.seek(1024)
+                                output.write(bytes([old[0] ^ 255]))
+
+                    with (
+                        patch.object(probe, "TARGET_SIZE", 4096),
+                        patch.object(probe, "prepare_autoinstall_iso"),
+                        patch.object(probe, "file_digest", wraps=probe.file_digest) as digest,
+                        patch.object(probe, "run_guest", side_effect=mock_guest),
+                    ):
+                        if changed is None:
+                            report = probe.run(args, fault="wrong-backing")
+                            self.assertEqual(report["result"], "paused-fault-refused-before-resume")
+                            self.assertTrue(report["whole_backings_unchanged"])
+                            self.assertTrue(report["guest_serial_empty"])
+                            self.assertFalse(report["resume_attempted"])
+                            self.assertEqual(set(report["whole_file_sha256"]), {
+                                "target", "synthetic_fault", "unattached_canary",
+                            })
+                            for name in ("target.raw", "fault.raw", "canary.raw"):
+                                self.assertEqual(sum(call.args[0].name == name for call in digest.call_args_list), 2)
+                        else:
+                            error = "unattached-canary-changed" if changed == "canary.raw" else (
+                                "negative-test-whole-backing-changed"
+                            )
+                            with self.assertRaisesRegex(probe.Refused, f"^{error}$"):
+                                probe.run(args, fault="wrong-backing")
 
     def test_uefi_delta_observes_reads_only_for_exact_known_media(self):
         disks = probe.media_layout(Path("/synthetic"), "uefi", install=True)

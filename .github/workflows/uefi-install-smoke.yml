@@ -6,6 +6,10 @@ on:
         description: Run the no-network install and detached boot on generated VM files only
         type: boolean
         default: false
+      prove_paused_offline_refusal:
+        description: Check fixed wrong disk and extra disk faults without ever resuming disposable VMs
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -112,6 +116,11 @@ jobs:
               github.event.after == github.event.pull_request.head.sha &&
               github.event.before == '4b1b9738858e777eef782efaa89994ed2058b647')
           )
+        ) && '1' || '0' }}
+      LOCALZET_DISPOSABLE_PAUSED_FAULT_PROOF: >-
+        ${{ (
+          github.repository == 'localzet/os' && github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/fix/installer-gtk-live-activation' && inputs.prove_paused_offline_refusal == true
         ) && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
@@ -297,6 +306,40 @@ jobs:
             --iso-sha256 "${checksum%% *}" --disposable-ci --accel tcg --firmware uefi \
             --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd \
             --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd
+      - name: Prove wrong and extra scratch disks are refused before resume (BIOS)
+        id: paused_fault_bios
+        if: ${{ !cancelled() && env.LOCALZET_DISPOSABLE_PAUSED_FAULT_PROOF == '1' && steps.disposable_iso.outcome == 'success' && steps.paused_bios.outcome == 'success' }}
+        timeout-minutes: 12
+        run: |
+          iso=dist/localzet-subiquity-test.iso
+          checksum="$(sha256sum -- "$iso")"
+          result=0
+          for fault in extra-writable wrong-backing; do
+            if ! python3 scripts/qemu_offline_installer.py "$iso" \
+                --iso-sha256 "${checksum%% *}" --disposable-ci --accel tcg --firmware bios \
+                --prove-paused-refusal "$fault"; then
+              result=1
+            fi
+          done
+          exit "$result"
+      - name: Prove wrong and extra scratch disks are refused before resume (UEFI)
+        id: paused_fault_uefi
+        if: ${{ !cancelled() && env.LOCALZET_DISPOSABLE_PAUSED_FAULT_PROOF == '1' && steps.disposable_iso.outcome == 'success' && steps.paused_uefi.outcome == 'success' }}
+        timeout-minutes: 12
+        run: |
+          iso=dist/localzet-subiquity-test.iso
+          checksum="$(sha256sum -- "$iso")"
+          result=0
+          for fault in extra-writable wrong-backing; do
+            if ! python3 scripts/qemu_offline_installer.py "$iso" \
+                --iso-sha256 "${checksum%% *}" --disposable-ci --accel tcg --firmware uefi \
+                --prove-paused-refusal "$fault" \
+                --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd \
+                --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd; then
+              result=1
+            fi
+          done
+          exit "$result"
       - name: Exercise one-target offline install and detached boot (BIOS)
         id: exercise_offline_bios
         if: ${{ !cancelled() && env.LOCALZET_DISPOSABLE_OFFLINE_EXERCISE == '1' && steps.disposable_iso.outcome == 'success' && steps.paused_bios.outcome == 'success' }}
