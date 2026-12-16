@@ -16,6 +16,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import qemu_offline_installer as probe
 
 
+# QEMU 10.2.1's query-block reports child QOM paths for virtio-blk
+# drives, but the explicit IDE CD ID and direct machine pflash paths.
+FRONTENDS = {
+    "target": "/machine/peripheral/localzet-target/virtio-backend",
+    "install-media": "localzet-cd",
+    "seed": "/machine/peripheral/localzet-seed/virtio-backend",
+    "firmware-code": "/machine/system.flash0",
+    "firmware-vars": "/machine/system.flash1",
+}
+
+
 def fake_graph(disks):
     nodes, frontends = [], []
     for disk in disks:
@@ -30,7 +41,7 @@ def fake_graph(disks):
             "children": [{"child": "file", "node-name": leaf}],
         }
         nodes.append(raw)
-        frontends.append({"qdev": disk.frontend, "inserted": deepcopy(raw)})
+        frontends.append({"qdev": FRONTENDS[disk.name], "inserted": deepcopy(raw)})
     return {"query-status": {"running": False, "status": "prelaunch"},
             "query-block": frontends, "query-named-block-nodes": nodes,
             "query-pci": [{"devices": [
@@ -105,6 +116,13 @@ class OfflineInstallerTests(unittest.TestCase):
                 "already running": lambda sample: sample["query-status"].update(running=True),
                 "extra frontend": lambda sample: sample["query-block"].append({"qdev": "another"}),
                 "no expected frontend": lambda sample: sample["query-block"].pop(),
+                "bare PCI ID is not a backend": lambda sample: sample["query-block"][0].update(qdev="localzet-target"),
+                "unrecognized virtio child": lambda sample: sample["query-block"][0].update(
+                    qdev="/machine/peripheral/unexpected/virtio-backend",
+                ),
+                "seed backend presented as target": lambda sample: sample["query-block"][0].update(
+                    inserted=deepcopy(sample["query-block"][2]["inserted"]),
+                ),
                 "hidden backend": lambda sample: sample["query-named-block-nodes"].append({"node-name": "keep"}),
                 "wrong file": lambda sample: sample["query-named-block-nodes"][0].update(file=str(root / "canary.raw")),
                 "second data leaf": lambda sample: sample["query-named-block-nodes"][1]["children"].append(
@@ -168,6 +186,12 @@ class OfflineInstallerTests(unittest.TestCase):
                     self.assertIn("-nodefaults", command)
                     self.assertEqual(command[command.index("-nic") + 1], "none")
                     self.assertNotIn("-netdev", command)
+                    self.assertIn(
+                        f"virtio-blk-pci,id=localzet-target,drive=target,serial={probe.TARGET_SERIAL},"
+                        f"bootindex={2 if install else 1}", command,
+                    )
+                    seed = "virtio-blk-pci,id=localzet-seed,drive=seed,serial=LZ_NOCLOUD_SEED"
+                    self.assertEqual(seed in command, install)
                     self.assertFalse(any("canary" in value or "/dev/fdset/" in value for value in command))
                     options = [json.loads(command[i + 1]) for i, opt in enumerate(command) if opt == "-blockdev"]
                     leaves = {node["node-name"]: node for node in options if node["driver"] == "file"}

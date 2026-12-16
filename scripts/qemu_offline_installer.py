@@ -31,6 +31,8 @@ TARGET_SIZE = 32 * 1024**3
 EARLY = b"LOCALZET_AUTOINSTALL_EARLY_COMMANDS_STARTED"
 LATE = b"LOCALZET_AUTOINSTALL_LATE_COMMANDS_DONE"
 READY = b"LOCALZET_INSTALLED_READY"
+TARGET_PCI_ID = "localzet-target"
+SEED_PCI_ID = "localzet-seed"
 QMP_REQUESTS = {
     "qmp_capabilities", "query-status", "query-block", "query-named-block-nodes",
     "query-pci", "cont",
@@ -49,12 +51,18 @@ class Medium:
     frontend: str
 
 
+def virtio_frontend(pci_id: str) -> str:
+    # The drive property belongs to the unnamed child, so query-block returns
+    # its QOM path rather than the enclosing virtio-blk-pci device ID.
+    return f"/machine/peripheral/{pci_id}/virtio-backend"
+
+
 def media_layout(root: Path, firmware: str, *, install: bool) -> tuple[Medium, ...]:
-    media = [Medium("target", root / "target.raw", False, "localzet-target")]
+    media = [Medium("target", root / "target.raw", False, virtio_frontend(TARGET_PCI_ID))]
     if install:
         media += [
             Medium("install-media", root / "install.iso", True, "localzet-cd"),
-            Medium("seed", root / "cidata.iso", True, "localzet-seed"),
+            Medium("seed", root / "cidata.iso", True, virtio_frontend(SEED_PCI_ID)),
         ]
     if firmware == "uefi":
         media += [
@@ -117,12 +125,12 @@ def vm_command(root: Path, firmware: str, accel: str, *, install: bool) -> list[
         ]
     bootindex = 2 if install else 1
     command += [
-        "-device", f"virtio-blk-pci,id=localzet-target,drive=target,serial={TARGET_SERIAL},bootindex={bootindex}",
+        "-device", f"virtio-blk-pci,id={TARGET_PCI_ID},drive=target,serial={TARGET_SERIAL},bootindex={bootindex}",
     ]
     if install:
         command += [
             "-device", "ide-cd,id=localzet-cd,drive=install-media,bootindex=1",
-            "-device", "virtio-blk-pci,id=localzet-seed,drive=seed,serial=LZ_NOCLOUD_SEED",
+            "-device", f"virtio-blk-pci,id={SEED_PCI_ID},drive=seed,serial=LZ_NOCLOUD_SEED",
         ]
     else:
         command += installed_evidence_args(root / "installed.evidence")
