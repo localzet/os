@@ -55,6 +55,11 @@ LOADING = ("preparing ubuntu", "preparing localzet", "подготовка ubunt
 OVERVIEW = ("type to search", "введите для поиска")
 OCR_TIMEOUT = 90
 HANDOFF_TIMEOUT = 240
+REVIEW_REFUSAL_EVIDENCE_WAIT = 20
+REVIEW_TARGET_REFUSAL = (
+    "guest operation installer_prepare_test failed: "
+    "Localzet chooser reported a handoff refusal: review-target"
+)
 INSTALLER_GUEST_FLOW_TIMEOUT = 370
 # The independent guest review check is bounded at 120 s.
 INSTALLER_REVIEW_STATE_RPC_TIMEOUT = 130
@@ -169,6 +174,46 @@ def wait_for_handoff_record(path, process, timeout=HANDOFF_TIMEOUT, *, phase="po
             raise RuntimeError(f"QEMU exited before {phase} storage evidence arrived")
         time.sleep(1)
     raise TimeoutError(f"Subiquity {phase} storage evidence was not observed")
+
+
+
+def wait_for_review_refusal_evidence(path, process, timeout=REVIEW_REFUSAL_EVIDENCE_WAIT):
+    """Leave a refused scratch guest alive briefly for read-only independent evidence."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for record in read_evidence(path):
+            if (record.get("type") == "post-handoff-attestation-refused"
+                    and record.get("code") == "protected-action-drift"
+                    and type(record.get("changed_action_count")) is int
+                    and record["changed_action_count"] > 0
+                    and isinstance(record.get("groups"), list) and record["groups"]):
+                return "protected-drift-observed"
+            target = record.get("target")
+            if (record.get("type") == "storage" and record.get("phase") == "post-handoff"
+                    and record.get("installer_state") == "NEEDS_CONFIRMATION"
+                    and isinstance(target, dict) and target.get("attestation") == APPLIED_PLAN_ATTESTATION):
+                return "independent-attestation-observed"
+        if process.poll() is not None:
+            return "unavailable-guest-exit"
+        time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
+    return "unavailable-timeout"
+
+
+def prepare_handoff_and_preserve_refusal(agent, evidence_file, process, report):
+    try:
+        return agent.call("installer_prepare_test", timeout=INSTALLER_GUEST_FLOW_TIMEOUT)
+    except RuntimeError as error:
+        if str(error) == REVIEW_TARGET_REFUSAL:
+            # The privileged helper can refuse before the separate observer's
+            # next poll. Record only whether independent evidence arrived; the
+            # original refusal must remain terminal, whatever it reports.
+            try:
+                report["review_refusal_observation"] = wait_for_review_refusal_evidence(
+                    evidence_file, process,
+                )
+            except OSError:
+                report["review_refusal_observation"] = "unavailable-read"
+        raise
 
 
 def assess_backend(record):
@@ -681,8 +726,8 @@ def main():
                     raise RuntimeError("no untouched storage baseline for the expected Localzet source")
                 report["pre_handoff_source_id"] = baseline["source_id"]
                 capture_chooser_and_acknowledge(qmp, agent, args.out, records, report)
-                report["handoff_ui"] = agent.call(
-                    "installer_prepare_test", timeout=INSTALLER_GUEST_FLOW_TIMEOUT,
+                report["handoff_ui"] = prepare_handoff_and_preserve_refusal(
+                    agent, evidence_file, process, report,
                 )
                 storage_record = wait_for_handoff_record(evidence_file, process)
                 storage_record["ui"] = agent.call(

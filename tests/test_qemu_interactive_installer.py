@@ -66,6 +66,80 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         self.assertIn("skip", interactive.NEXT)
         self.assertIn("пропустить", interactive.NEXT)
 
+    def test_review_target_refusal_wait_is_read_only_bounded_and_requires_detail(self):
+        path = Path("unused")
+        process = Mock()
+        process.poll.return_value = None
+        clock = [0.0]
+
+        def advance(seconds):
+            clock[0] += seconds
+
+        pending = {"type": "handoff-state", "installer_state": "WAITING"}
+        incomplete = {"type": "post-handoff-attestation-refused",
+                      "code": "protected-action-drift", "groups": []}
+        detail = incomplete | {"changed_action_count": 1, "groups": [{"action_kind": "disk"}]}
+        with patch.object(interactive, "read_evidence", side_effect=[
+            [pending], [pending, incomplete], [pending, detail],
+        ]) as read, patch.object(interactive.time, "monotonic", side_effect=lambda: clock[0]), \
+             patch.object(interactive.time, "sleep", side_effect=advance):
+            self.assertEqual(interactive.wait_for_review_refusal_evidence(path, process, timeout=2),
+                             "protected-drift-observed")
+        self.assertEqual(read.call_count, 3)
+        self.assertEqual(clock[0], 1.0)
+
+        clock[0] = 0.0
+        with patch.object(interactive, "read_evidence", return_value=[pending]), \
+             patch.object(interactive.time, "monotonic", side_effect=lambda: clock[0]), \
+             patch.object(interactive.time, "sleep", side_effect=advance):
+            self.assertEqual(interactive.wait_for_review_refusal_evidence(path, process, timeout=2),
+                             "unavailable-timeout")
+        self.assertEqual(clock[0], 2.0)
+        process.poll.return_value = 1
+        with patch.object(interactive, "read_evidence", return_value=[pending]), \
+             patch.object(interactive.time, "sleep") as sleep:
+            self.assertEqual(interactive.wait_for_review_refusal_evidence(path, process),
+                             "unavailable-guest-exit")
+        sleep.assert_not_called()
+
+    def test_review_target_refusal_remains_the_original_failure_even_after_observation(self):
+        for observation in ("protected-drift-observed", "independent-attestation-observed",
+                            "unavailable-timeout", OSError("read failure")):
+            with self.subTest(observation=observation):
+                control, process, report = Mock(), Mock(), {}
+                path = Path("unused")
+                original = RuntimeError(interactive.REVIEW_TARGET_REFUSAL)
+                control.call.side_effect = original
+                with patch.object(interactive, "wait_for_review_refusal_evidence") as wait:
+                    if isinstance(observation, OSError):
+                        wait.side_effect = observation
+                    else:
+                        wait.return_value = observation
+                    with self.assertRaises(RuntimeError) as refused:
+                        interactive.prepare_handoff_and_preserve_refusal(control, path, process, report)
+                    self.assertIs(refused.exception, original)
+                    wait.assert_called_once_with(path, process)
+                self.assertEqual(report["review_refusal_observation"],
+                                 "unavailable-read" if isinstance(observation, OSError) else observation)
+                control.call.assert_called_once_with(
+                    "installer_prepare_test", timeout=interactive.INSTALLER_GUEST_FLOW_TIMEOUT,
+                )
+
+        for other in (RuntimeError("an unrelated guest refusal"), {"status": "reported"}):
+            control, process, report = Mock(), Mock(), {}
+            with patch.object(interactive, "wait_for_review_refusal_evidence") as wait:
+                if isinstance(other, RuntimeError):
+                    control.call.side_effect = other
+                    with self.assertRaises(RuntimeError) as refused:
+                        interactive.prepare_handoff_and_preserve_refusal(control, Path("unused"), process, report)
+                    self.assertIs(refused.exception, other)
+                else:
+                    control.call.return_value = other
+                    self.assertIs(interactive.prepare_handoff_and_preserve_refusal(
+                        control, Path("unused"), process, report), other)
+                wait.assert_not_called()
+            self.assertNotIn("review_refusal_observation", report)
+
     def test_source_onboarding_replays_proven_route_and_stops_before_storage_action(self):
         route = ("language", "accessibility", "keyboard", "network", "installer-update",
                  "try-install", "installation-mode", "applications", "software", "storage")
