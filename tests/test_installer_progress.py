@@ -13,6 +13,11 @@ SPEC.loader.exec_module(progress)
 
 CTX = b"subiquity/Install/install/"
 PREFIX = b"2026-12-16 06:12:34,012 INFO root:38 "
+# Fixture constructed from pinned Curtin's child command env, independently
+# of the production parser's prefix constant.
+HOOK = b"curtin_install/run_curtin_step/cmd-install/stage-curthooks/builtin/cmd-curthooks"
+CURT_START = PREFIX + b"start: " + CTX + b"curtin_install/run_curtin_step: executing curtin install curthooks step\n"
+CURT_FAIL = PREFIX + b"finish: " + CTX + b"curtin_install/run_curtin_step: FAIL: private exception\n"
 
 
 def event(kind, path, detail):
@@ -30,8 +35,8 @@ class InstallerProgressTests(unittest.TestCase):
         self.assertEqual(observed(monitor, apt), ("apt-configure", "started"))
         installed = apt + event(b"finish", b"configure_apt", b"SUCCESS: configuring apt")
         self.assertEqual(observed(monitor, installed), ("apt-configure", "completed"))
-        packages = installed + event(
-            b"start", progress.CURT_HOOK + b"installing-missing-packages",
+        packages = installed + CURT_START + event(
+            b"start", HOOK + b"/installing-missing-packages",
             b"installing missing packages",
         )
         self.assertEqual(observed(monitor, packages), ("curthooks-packages", "started"))
@@ -77,6 +82,77 @@ class InstallerProgressTests(unittest.TestCase):
         data = start + b"n" * (progress.LOG_WINDOW + 400) + b"\n" + end
         self.assertEqual(observed(monitor, data), ("curtin-partitioning", "started"))
         self.assertIsNone(monitor.outer_step)
+
+    def test_explicit_child_failure_survives_parent_unwinding(self):
+        monitor = progress.StageMonitor()
+        stage = HOOK + b"/installing-missing-packages"
+        log = (
+            CURT_START + event(b"start", HOOK, b"curtin command curthooks")
+            + event(b"start", stage, b"installing missing packages")
+            + event(b"finish", stage, b"FAIL: private package/credential text")
+            + event(b"finish", HOOK, b"FAIL: private inner exception")
+            + CURT_FAIL
+        )
+        self.assertEqual(observed(monitor, log), ("curthooks-packages", "failed"))
+        self.assertEqual(observed(monitor, log), ("curthooks-packages", "failed"))
+        with patch.object(monitor, "poll", return_value=monitor.last), \
+             patch.object(progress, "scalar", side_effect=[b"1774.01 0.00", b"ERROR"]):
+            self.assertEqual(
+                progress.status_line(monitor),
+                "LOCALZET_OFFLINE_INSTALL_STAGE uptime_s=1774 backend=ERROR phase=curthooks-packages outcome=failed",
+            )
+
+    def test_failed_phase_can_be_distinguished_without_any_error_text(self):
+        fixtures = {
+            b"writing-apt-config": "curthooks-apt-config",
+            b"installing-kernel": "curthooks-kernel",
+            b"final-kernel-configuration": "curthooks-kernel-final",
+            b"setting-up-swap": "curthooks-swap",
+            b"configuring-mdadm-service": "curthooks-storage-config",
+            b"configuring-kernel-crash-dumps": "curthooks-target-config",
+            b"system-upgrade": "curthooks-system-upgrade",
+            b"configuring-bootloader": "curthooks-bootloader",
+            b"install-grub": "curthooks-bootloader",
+            b"copy-cdrom-metadata": "curthooks-media-metadata",
+        }
+        for child, phase in fixtures.items():
+            with self.subTest(phase=phase):
+                stage = HOOK + b"/" + child
+                log = CURT_START + event(b"start", stage, b"child") + event(b"finish", stage, b"FAIL: private") + CURT_FAIL
+                self.assertEqual(observed(progress.StageMonitor(), log), (phase, "failed"))
+
+    def test_no_child_attribution_from_partial_unmatched_or_continued_attempt(self):
+        child = HOOK + b"/installing-missing-packages"
+        started = event(b"start", child, b"child")
+        failed = event(b"finish", child, b"FAIL: private")
+        complete = event(b"finish", child, b"SUCCESS: private")
+        unknown = event(b"start", HOOK + b"/unknown-task", b"later sibling")
+        erroneous_scope = HOOK.removesuffix(b"/cmd-curthooks") + b"/installing-missing-packages"
+        for events in (
+            failed,
+            started,
+            started + complete,
+            started + failed + unknown,
+            started + failed + event(b"finish", HOOK, b"SUCCESS: child continued"),
+            event(b"start", erroneous_scope, b"legacy wrong prefix")
+            + event(b"finish", erroneous_scope, b"FAIL: misleading name"),
+            started + failed + CURT_START,
+        ):
+            with self.subTest(events=events):
+                self.assertEqual(observed(progress.StageMonitor(), CURT_START + events + CURT_FAIL),
+                                 ("curtin-curthooks", "failed"))
+        self.assertEqual(observed(progress.StageMonitor(), started + failed), progress.UNSEEN)
+
+    def test_log_loss_does_not_link_an_earlier_child_to_a_new_error(self):
+        monitor = progress.StageMonitor()
+        child = HOOK + b"/installing-missing-packages"
+        first = CURT_START + event(b"start", child, b"child") + event(b"finish", child, b"FAIL: private")
+        self.assertEqual(observed(monitor, first), ("curthooks-packages", "failed"))
+        missing_span = b"-" * (progress.LOG_WINDOW + 400) + b"\n"
+        self.assertEqual(observed(monitor, first + missing_span + CURT_FAIL),
+                         ("curtin-curthooks", "started"))
+        self.assertEqual(observed(monitor, CURT_START + CURT_FAIL, identity=(1, 3)),
+                         ("curtin-curthooks", "failed"))
 
     def test_heartbeat_does_not_depend_on_backend_startup(self):
         with patch.object(progress.StageMonitor, "poll", return_value=progress.UNSEEN), \

@@ -39,14 +39,31 @@ STEPS = {
     b"populate recovery": "curtin-populate-recovery",
 }
 STEP_DESCRIPTION = re.compile(rb"executing curtin install ([a-z ]{1,32}) step")
-# Curtin's cmd-install reports stage-curthooks/builtin. The latter is the
-# parent context passed to the curthooks package/kernel/bootloader events.
-CURT_HOOK = RUN_STEP + b"/cmd-install/stage-curthooks/builtin/"
+# Curtin ab0c9258 Stage.run exports cmd-install/stage-curthooks/builtin;
+# the separate "curtin curthooks" CLI appends cmd-curthooks before emitting
+# the child events. Match that complete pinned namespace, not bare suffixes.
+CURT_HOOK = RUN_STEP + b"/cmd-install/stage-curthooks/builtin/cmd-curthooks"
+CURT_PHASES = {
+    b"writing-apt-config": "curthooks-apt-config",
+    b"installing-missing-packages": "curthooks-packages",
+    b"configuring-iscsi-service": "curthooks-storage-config",
+    b"configuring-mdadm-service": "curthooks-storage-config",
+    b"configuring-nvme-over-tcp": "curthooks-storage-config",
+    b"writing-etc-fstab": "curthooks-storage-config",
+    b"configuring-multipath": "curthooks-storage-config",
+    b"installing-kernel": "curthooks-kernel",
+    b"final-kernel-configuration": "curthooks-kernel-final",
+    b"setting-up-swap": "curthooks-swap",
+    b"apply-networking-config": "curthooks-target-config",
+    b"pollinate-user-agent": "curthooks-target-config",
+    b"configuring-kernel-crash-dumps": "curthooks-target-config",
+    b"system-upgrade": "curthooks-system-upgrade",
+    b"configuring-bootloader": "curthooks-bootloader",
+    b"install-grub": "curthooks-bootloader",
+    b"copy-cdrom-metadata": "curthooks-media-metadata",
+}
 PHASES = {
     b"configure_apt": "apt-configure",
-    CURT_HOOK + b"installing-missing-packages": "curthooks-packages",
-    CURT_HOOK + b"installing-kernel": "curthooks-kernel",
-    CURT_HOOK + b"configuring-bootloader": "curthooks-bootloader",
     b"postinstall": "postinstall",
     b"postinstall/restore_apt_config": "postinstall-apt-restore",
 }
@@ -93,6 +110,42 @@ class StageMonitor:
         self.offset = 0
         self.outer_step = None
         self.last = UNSEEN
+        self.clear_curthooks()
+
+    def clear_curthooks(self):
+        self.started_hooks = set()
+        self.failed_hook = None
+
+    def observe_curthooks(self, context, outcome):
+        if self.outer_step != "curtin-curthooks":
+            return
+        if context == CURT_HOOK:
+            # A fresh child command, or one which reports success/warning,
+            # cannot certify the earlier failure as the failing outer phase.
+            if outcome != "failed":
+                self.clear_curthooks()
+                self.last = "curtin-curthooks", "started"
+            return
+        substage = context.removeprefix(CURT_HOOK + b"/")
+        if b"/" in substage:
+            return
+        phase = CURT_PHASES.get(substage)
+        if outcome == "started":
+            # Any subsequent direct sibling marks progress, even an unknown
+            # one. Do not retain an earlier child failure across that point.
+            self.failed_hook = None
+            if phase is not None:
+                self.started_hooks.add(substage)
+                self.last = phase, outcome
+            else:
+                self.last = "curtin-curthooks", "started"
+        elif substage in self.started_hooks:
+            self.started_hooks.remove(substage)
+            self.last = phase, outcome
+            if outcome == "failed":
+                self.failed_hook = phase
+            else:
+                self.failed_hook = None
 
     def observe_line(self, line):
         match = CONTEXT_EVENT.fullmatch(line)
@@ -106,6 +159,9 @@ class StageMonitor:
                 return
             outcome = OUTCOME[result]
 
+        if context == CURT_HOOK or context.startswith(CURT_HOOK + b"/"):
+            self.observe_curthooks(context, outcome)
+            return
         if context != RUN_STEP:
             if phase := PHASES.get(context):
                 self.last = phase, outcome
@@ -113,25 +169,38 @@ class StageMonitor:
         step = STEP_DESCRIPTION.fullmatch(description)
         phase = STEPS.get(step[1]) if step else None
         if outcome == "started":
+            self.clear_curthooks()
             self.outer_step = phase
         elif phase is None and outcome == "failed":
             # A failed context's description is the exception, not the phase
             # name. Attribute only to a witnessed start in this log generation.
             phase = self.outer_step
+        if (phase == self.outer_step == "curtin-curthooks"
+                and outcome == "failed" and self.failed_hook is not None):
+            # Preserve the explicit child failure across its unwinding parent,
+            # not a merely started/completed phase nor an inferred APT cause.
+            phase = self.failed_hook
         if phase is not None:
             self.last = phase, outcome
         if outcome != "started":
             self.outer_step = None
+            self.clear_curthooks()
 
     def advance(self, stream, identity, size):
         if identity != self.identity or size < self.offset:
             self.identity, self.offset = identity, 0
             self.outer_step, self.last = None, UNSEEN
+            self.clear_curthooks()
         position = max(self.offset, size - LOG_WINDOW)
         if position > self.offset:
             # Records may have been lost. Do not assign a generic failure to a
             # start which may have finished inside the unread span.
+            if self.outer_step == "curtin-curthooks" and self.failed_hook is not None:
+                # A child had failed, but the omitted records may contain
+                # later work. Retain the witnessed outer phase, not its cause.
+                self.last = "curtin-curthooks", "started"
             self.outer_step = None
+            self.clear_curthooks()
             stream.seek(position - 1)
             aligned = stream.read(1) == b"\n"
         else:
