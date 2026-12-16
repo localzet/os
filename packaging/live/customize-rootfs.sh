@@ -6,6 +6,17 @@ root="$(realpath -e -- "$1")"
 profile="${LOCALZET_ROOTFS_PROFILE:-install}"
 [[ "$profile" == install || "$profile" == live ]] || { echo "Unknown rootfs profile" >&2; exit 2; }
 installer_mode="${LOCALZET_LIVE_INSTALLER_MODE:-none}"
+secure_preview="${LOCALZET_SECURE_BOOT_PREVIEW_TEST:-0}"
+case "$secure_preview" in
+    0) ;;
+    1)
+        [[ "$profile" == live && "$installer_mode" == none && "${LOCALZET_DISPOSABLE_VM:-}" == 1 \
+            && "${LOCALZET_BASE_ISO_VERIFIED:-}" == 1 && "${LOCALZET_LIVE_VISUAL_TEST:-0}" == 1 ]] || {
+            echo "Secure Boot evidence is only for an explicitly disposable verified Live preview" >&2; exit 2;
+        }
+        ;;
+    *) echo "Invalid Secure Boot preview test mode" >&2; exit 2 ;;
+esac
 if [[ "$profile" == install ]]; then
     [[ "$installer_mode" == none ]] || { echo "Installer test mode is Live-only" >&2; exit 2; }
 else
@@ -123,6 +134,13 @@ if [[ "$profile" == live ]]; then
     fi
 fi
 systemctl --root="$root" enable localzet-live-ready.service NetworkManager.service
+if [[ "$secure_preview" == 1 ]]; then
+    install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-secure-boot-preview.py" \
+        "$root/usr/lib/localzet/localzet-secure-boot-preview.py"
+    install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-secure-boot-preview.service" \
+        "$root/usr/lib/systemd/system/localzet-secure-boot-preview.service"
+    systemctl --root="$root" enable localzet-secure-boot-preview.service
+fi
 systemctl --root="$root" set-default graphical.target
 # GDM package names/aliases may differ; require a real unit.
 for unit in gdm.service gdm3.service; do

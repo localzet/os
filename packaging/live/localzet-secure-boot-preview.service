@@ -1,0 +1,21 @@
+[Unit]
+Description=Read-only Secure Boot evidence for the disposable Live preview
+Requires=localzet-live-ready.service
+After=localzet-live-ready.service
+ConditionKernelCommandLine=boot=casper
+ConditionKernelCommandLine=localzet.visual-test=1
+ConditionPathExists=/dev/ttyS0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/lib/localzet/localzet-secure-boot-preview.py
+TimeoutStartSec=20
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=graphical.target

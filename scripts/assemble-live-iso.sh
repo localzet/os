@@ -22,6 +22,17 @@ case "$installer_mode" in
         ;;
     *) echo "Unknown Live installer mode" >&2; exit 2 ;;
 esac
+secure_preview="${LOCALZET_SECURE_BOOT_PREVIEW_TEST:-0}"
+case "$secure_preview" in
+    0) ;;
+    1)
+        [[ $# == 3 && "${LOCALZET_DISPOSABLE_VM:-}" == 1 && "$installer_mode" == none \
+            && "${out##*/}" == localzet-secure-boot-preview-test.iso ]] || {
+            echo "Secure Boot evidence is only for the disposable Live preview test ISO" >&2; exit 2;
+        }
+        ;;
+    *) echo "Invalid Secure Boot preview test mode" >&2; exit 2 ;;
+esac
 if [[ $# == 3 ]]; then
     [[ "${LOCALZET_INSTALL_TEST:-0}" == 0 ]] || {
         echo "The legacy VM disk writer requires the two-input synthetic image" >&2; exit 2;
@@ -50,6 +61,26 @@ if [[ $# == 3 ]]; then
     fi
 elif [[ "${LOCALZET_DISPOSABLE_VM:-}" != 1 ]]; then
     echo "The two-input synthetic image is for disposable VM tests only" >&2; exit 2
+fi
+secure_files=(usr/lib/localzet/localzet-secure-boot-preview.py usr/lib/systemd/system/localzet-secure-boot-preview.service)
+for path in "${secure_files[@]}"; do
+    [[ ! -e "$root/$path" && ! -L "$root/$path" ]] || {
+        echo "Secure Boot test instrumentation in installed source" >&2; exit 2;
+    }
+    if [[ "$secure_preview" == 1 ]]; then
+        [[ -f "$live_root/$path" && ! -L "$live_root/$path" ]] || {
+            echo "Secure Boot test instrumentation absent from opted-in Live preview" >&2; exit 2;
+        }
+    elif [[ -e "$live_root/$path" || -L "$live_root/$path" ]]; then
+        echo "Secure Boot test instrumentation in ordinary Live image" >&2; exit 2
+    fi
+done
+secure_unit=etc/systemd/system/graphical.target.wants/localzet-secure-boot-preview.service
+[[ ! -e "$root/$secure_unit" && ! -L "$root/$secure_unit" ]] || exit 2
+if [[ "$secure_preview" == 1 ]]; then
+    [[ -L "$live_root/$secure_unit" && -f "$live_root/usr/lib/localzet/localzet-visual-test-mode" ]] || exit 2
+else
+    [[ ! -e "$live_root/$secure_unit" && ! -L "$live_root/$secure_unit" ]] || exit 2
 fi
 [[ "$root" != / && -d "$root" && "$2" == *.iso && ! -e "$2" && ! -L "$2" \
     && "$out" != "$root" && "$out" == *.iso && "$out" != "$root/"* && ! -e "$out" ]] || {
