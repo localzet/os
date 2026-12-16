@@ -31,7 +31,7 @@ class SecureBootCiHookTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
 
-    def test_isolated_default_off_job_has_only_a_reviewed_manual_predicate(self):
+    def test_isolated_default_off_job_requires_manual_or_exact_reviewed_draft(self):
         path = REPO / ".github/workflows/secure-boot-preview.yml"
         workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
         triggers = workflow.get("on", workflow.get(True))
@@ -45,10 +45,35 @@ class SecureBootCiHookTests(unittest.TestCase):
         self.assertEqual(set(workflow["jobs"]), {"preview"})
         job = workflow["jobs"]["preview"]
         self.assertEqual(job["runs-on"], "ubuntu-26.04")
-        self.assertEqual(" ".join(job["if"].split()),
-                         "${{ github.repository == 'localzet/os' && github.event_name == 'workflow_dispatch' "
-                         "&& github.ref == 'refs/heads/fix/installer-gtk-live-activation' "
-                         "&& inputs.prove_secure_boot_preview == true }}")
+        selector = " ".join(job["if"].split())
+        manual = (
+            "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/installer-gtk-live-activation' "
+            "&& inputs.prove_secure_boot_preview == true)"
+        )
+        exact_draft = (
+            "(github.event_name == 'pull_request' && github.event.action == 'synchronize' && "
+            "github.ref == 'refs/pull/235/merge' && github.event.pull_request.number == 235 && "
+            "github.event.pull_request.draft == true && "
+            "github.event.pull_request.head.repo.full_name == 'localzet/os' && "
+            "github.event.pull_request.head.ref == 'fix/installer-gtk-live-activation' && "
+            "github.event.pull_request.base.repo.full_name == 'localzet/os' && "
+            "github.event.pull_request.base.ref == 'main' && "
+            "github.event.after == github.event.pull_request.head.sha && "
+            "github.event.before == '80a14e66328b14e71ed7209a413d7ff4e3f16fb1')"
+        )
+        self.assertEqual(selector, "${{ github.repository == 'localzet/os' && ( "
+                         + manual + " || " + exact_draft + " ) }}")
+        # Require the identical reviewed-advance clause in the existing positive,
+        # login, fault, and timeout selectors; only manual choices differ.
+        original = REPO / ".github/workflows/uefi-install-smoke.yml"
+        install = yaml.safe_load(original.read_text(encoding="utf-8"))["jobs"]["install"]
+        selectors = [install["timeout-minutes"], *(install["env"][key] for key in (
+            "LOCALZET_DISPOSABLE_OFFLINE_EXERCISE",
+            "LOCALZET_DISPOSABLE_OFFLINE_TTY_LOGIN",
+            "LOCALZET_DISPOSABLE_PAUSED_FAULT_PROOF",
+        ))]
+        self.assertTrue(all(exact_draft in " ".join(control.split()) for control in selectors))
+        self.assertEqual(job["steps"][0]["with"]["ref"], "${{ github.event.pull_request.head.sha || github.sha }}")
         self.assertFalse(job.get("continue-on-error"))
         self.assertFalse(job["steps"][0]["with"]["persist-credentials"])
 

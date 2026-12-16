@@ -28,12 +28,22 @@ concurrency:
 
 jobs:
   preview:
-    # Pull requests are deliberately unarmed. Any exact-draft exception is reviewed separately.
+    # Run only on an explicit canonical manual dispatch or the next reviewed same-repo draft update.
     if: >-
-      ${{ github.repository == 'localzet/os' &&
-          github.event_name == 'workflow_dispatch' &&
-          github.ref == 'refs/heads/fix/installer-gtk-live-activation' &&
-          inputs.prove_secure_boot_preview == true }}
+      ${{ github.repository == 'localzet/os' && (
+          (github.event_name == 'workflow_dispatch' &&
+           github.ref == 'refs/heads/fix/installer-gtk-live-activation' &&
+           inputs.prove_secure_boot_preview == true) ||
+          (github.event_name == 'pull_request' && github.event.action == 'synchronize' &&
+           github.ref == 'refs/pull/235/merge' && github.event.pull_request.number == 235 &&
+           github.event.pull_request.draft == true &&
+           github.event.pull_request.head.repo.full_name == 'localzet/os' &&
+           github.event.pull_request.head.ref == 'fix/installer-gtk-live-activation' &&
+           github.event.pull_request.base.repo.full_name == 'localzet/os' &&
+           github.event.pull_request.base.ref == 'main' &&
+           github.event.after == github.event.pull_request.head.sha &&
+           github.event.before == '80a14e66328b14e71ed7209a413d7ff4e3f16fb1')
+        ) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 75
     steps:
