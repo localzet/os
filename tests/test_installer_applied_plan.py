@@ -81,6 +81,35 @@ def example(firmware="UEFI", *, binding=BINDING, keep_path="/dev/sdb",
     return tuple(copy.deepcopy(value) for value in (devices, base, active, projection))
 
 
+STAT_BASELINE = (20, 1, 128, 45, 2, 3, 44, 55, 0, 100, 120, 0, 0, 0, 0, 1, 1)
+STAT_AFTER_READS = (23, 2, 152, 49, 2, 3, 44, 55, 0, 102, 125, 0, 0, 0, 0, 1, 1)
+
+
+def stat_text(counters):
+    return " ".join(str(count) for count in counters)
+
+
+def probed_example(firmware="UEFI"):
+    """Match the pinned Probert metadata shape on target, KEEP and its partition."""
+    devices, before, after, projection = example(firmware)
+    for index, path in enumerate(("/dev/sda", "/dev/sdb", "/dev/sdb1")):
+        old, new = before["config"][index], after["config"][index]
+        old["path"] = new["path"] = path
+        raw = {
+            "DEVNAME": path, "ID_SERIAL": f"canonical-wire-{index}", "MAJOR": "8",
+            "MINOR": str(index), "ID_FS_UUID": f"stable-uuid-{index}",
+            "DEVLINKS": f"/dev/disk/by-id/id-{index} /dev/disk/by-path/path-{index}",
+            "attrs": {"size": str(DISK_SIZE), "ro": "0", "inflight": "0 0",
+                      "stat": stat_text(STAT_BASELINE)},
+        }
+        old["info"] = {path: copy.deepcopy(raw)}
+        now = copy.deepcopy(raw)
+        now["DEVLINKS"] = " ".join(reversed(raw["DEVLINKS"].split(" ")))
+        now["attrs"]["stat"] = "  " + stat_text(STAT_AFTER_READS) + "\n"
+        new["info"] = {path: now}
+    return devices, before, after, projection
+
+
 class AppliedPlanTests(unittest.TestCase):
     def assert_rejection(self, mutate):
         devices, before, after, projection = example()
@@ -204,6 +233,135 @@ class AppliedPlanTests(unittest.TestCase):
                 self.assertEqual(group["action_fields"], fields)
                 self.assertEqual(group["info_fields"], info_fields)
                 self.assertNotIn("private", str(exc.exception.diagnostic))
+
+    def test_provider_link_order_and_monotone_read_counters_are_semantically_equivalent(self):
+        for firmware in ("BIOS", "UEFI"):
+            with self.subTest(firmware=firmware):
+                devices, before, after, projection = probed_example(firmware)
+                baseline = plan.baseline_plan(before, devices, BINDING, firmware)
+                result = plan.applied_plan(after, projection, devices, baseline)
+                self.assertEqual(result["target_serial"], BINDING.observed)
+                self.assertEqual(result["bootloader"], firmware)
+
+    def test_write_discard_flush_and_inflight_changes_never_match_read_activity(self):
+        for position in (4, 5, 6, 7, 8, 11, 12, 13, 14, 15, 16):
+            for row, path in ((0, "/dev/sda"), (1, "/dev/sdb"), (2, "/dev/sdb1")):
+                with self.subTest(position=position, path=path):
+                    devices, before, after, projection = probed_example()
+                    baseline = plan.baseline_plan(before, devices, BINDING, "UEFI")
+                    counters = list(STAT_AFTER_READS)
+                    counters[position] += 1
+                    after["config"][row]["info"][path]["attrs"]["stat"] = stat_text(counters)
+                    with self.assertRaises(plan.AppliedPlanError) as refusal:
+                        plan.applied_plan(after, projection, devices, baseline)
+                    expected = "stat-in-flight" if position == 8 else "stat-write-discard-flush"
+                    if isinstance(refusal.exception, plan.ProtectedActionDrift):
+                        group, = refusal.exception.diagnostic["groups"]
+                        self.assertEqual(group["equivalence_refusal"], expected)
+                    else:
+                        self.assertIn(expected, str(refusal.exception))
+
+        # The in-flight field may not drift or stay nonzero when accepting
+        # changed counters; it has no read/write attribution.
+        for post_inflight in (0, 1):
+            devices, before, after, projection = probed_example()
+            for view, inflight, counts in ((before, 1, STAT_BASELINE),
+                                            (after, post_inflight, STAT_AFTER_READS)):
+                counters = list(counts)
+                counters[8] = inflight
+                view["config"][1]["info"]["/dev/sdb"]["attrs"]["stat"] = stat_text(counters)
+            baseline = plan.baseline_plan(before, devices, BINDING, "UEFI")
+            with self.assertRaises(plan.AppliedPlanError):
+                plan.applied_plan(after, projection, devices, baseline)
+
+    def test_bad_counter_format_and_decreasing_read_activity_refuse(self):
+        reset = list(STAT_AFTER_READS)
+        reset[2] = 0
+        overwide = list(STAT_AFTER_READS)
+        overwide[0] = 2**64
+        for counters in ("", "0 " * 11, "0 " * 18, "-1 " + "0 " * 16,
+                         stat_text(reset), stat_text(overwide), None, list(STAT_AFTER_READS)):
+            with self.subTest(counters=counters):
+                devices, before, after, projection = probed_example()
+                baseline = plan.baseline_plan(before, devices, BINDING, "UEFI")
+                after["config"][1]["info"]["/dev/sdb"]["attrs"]["stat"] = counters
+                with self.assertRaises(plan.ProtectedActionDrift) as refusal:
+                    plan.applied_plan(after, projection, devices, baseline)
+                group, = refusal.exception.diagnostic["groups"]
+                expected = "stat-read-counter-regressed" if counters == stat_text(reset) else "stat-format"
+                self.assertEqual(group["equivalence_refusal"], expected)
+
+    def test_device_aliases_and_all_other_metadata_stay_exact(self):
+        alias_variants = (
+            "/dev/disk/by-id/id-1",
+            "/dev/disk/by-id/id-1 /dev/disk/by-path/path-1 /dev/disk/by-id/extra",
+            "/dev/disk/by-id/id-1 /dev/disk/by-path/path-1 /dev/disk/by-id/id-1",
+            "/dev/disk/by-id/id-1 /dev/other/path-1",
+            "/dev/disk/by-id/id-1 /not-dev/disk/path-1",
+            "/dev/disk/by-id/id-1 /dev/../disk/path-1",
+            "/dev/disk/by-id/id-1\t/dev/disk/by-path/path-1",
+            " /dev/disk/by-id/id-1 /dev/disk/by-path/path-1",
+        )
+        for aliases in alias_variants:
+            with self.subTest(aliases=aliases):
+                devices, before, after, projection = probed_example()
+                baseline = plan.baseline_plan(before, devices, BINDING, "UEFI")
+                after["config"][1]["info"]["/dev/sdb"]["DEVLINKS"] = aliases
+                with self.assertRaises(plan.ProtectedActionDrift) as refusal:
+                    plan.applied_plan(after, projection, devices, baseline)
+                group, = refusal.exception.diagnostic["groups"]
+                self.assertIn(group["equivalence_refusal"], {"devlinks-membership", "devlinks-format"})
+                self.assertNotIn(aliases, json.dumps(group))
+
+        for scope, key, value in (("info", "ID_SERIAL", "wrong-serial"),
+                                  ("info", "ID_FS_UUID", "wrong-fs-uuid"),
+                                  ("info", "DEVNAME", "/dev/elsewhere"),
+                                  ("info", "MINOR", "100"),
+                                  ("info", "unexpected", "unclassified"),
+                                  ("attrs", "size", "32768"),
+                                  ("attrs", "ro", "1"),
+                                  ("attrs", "inflight", "1 0"),
+                                  ("attrs", "unexpected", "unclassified")):
+            with self.subTest(scope=scope, key=key):
+                devices, before, after, projection = probed_example()
+                baseline = plan.baseline_plan(before, devices, BINDING, "UEFI")
+                metadata = after["config"][1]["info"]["/dev/sdb"]
+                (metadata if scope == "info" else metadata["attrs"])[key] = value
+                with self.assertRaises(plan.AppliedPlanError):
+                    plan.applied_plan(after, projection, devices, baseline)
+
+    def test_destructive_and_identity_mutations_refuse_despite_equivalent_read_metadata(self):
+        for mutate in (
+            lambda graph: graph["config"][0].update(serial="wrong-selected-device"),
+            lambda graph: graph["config"][1].update(path="/dev/sdc"),
+            lambda graph: graph["config"][1].update(preserve=False),
+            lambda graph: graph["config"][1].update(wipe="superblock"),
+            lambda graph: graph["config"][1].update(grub_device=True),
+            lambda graph: graph["config"][2].update(device="disk-selected"),
+            lambda graph: graph["config"][2].update(offset=MIB * 2),
+            lambda graph: graph["config"][2].update(size=MIB * 2),
+            lambda graph: graph["config"][2].update(resize=True),
+            lambda graph: graph["config"][3].update(fstype="xfs"),
+            lambda graph: graph["orig_config"][1].update(ptable="msdos"),
+        ):
+            with self.subTest(mutation=mutate):
+                devices, before, after, projection = probed_example()
+                baseline = plan.baseline_plan(before, devices, BINDING, "UEFI")
+                mutate(after)
+                with self.assertRaises(plan.AppliedPlanError):
+                    plan.applied_plan(after, projection, devices, baseline)
+
+    def test_repeated_post_probe_is_still_raw_exact_not_normalized(self):
+        devices, before, after, projection = probed_example()
+        baseline = plan.baseline_plan(before, devices, BINDING, "UEFI")
+        changed = copy.deepcopy(after)
+        metadata = changed["config"][1]["info"]["/dev/sdb"]
+        metadata["DEVLINKS"] = " ".join(reversed(metadata["DEVLINKS"].split(" ")))
+        read = Mock(side_effect=[
+            {"state": "NEEDS_CONFIRMATION", "interactive": False}, after, projection, changed,
+        ])
+        with self.assertRaisesRegex(plan.AppliedPlanError, "Applied model changed"):
+            plan.attest_pending(read, lambda: devices, baseline)
 
     def test_inventory_and_storage_projection_must_agree_with_the_applied_graph(self):
         mutations = (
