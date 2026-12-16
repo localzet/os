@@ -767,6 +767,38 @@ def monitor_detached_boot(process, root: Path, firmware: str, timeout: int) -> N
     raise Refused("detached-boot-timeout")
 
 
+def observe_tty_getty(lines: list[bytes | None]) -> dict:
+    """Summarize only the private, post-READY stock getty state witness."""
+    summary = {"witness": "unavailable"}
+    if lines.count(READY) != 1:
+        return summary
+    first = lines.index(READY) + 1
+    for line in lines[first:]:
+        if line is None:
+            continue
+        match = re.fullmatch(
+            rb"LOCALZET_TTY_PHASE unit=(active|activating|deactivating|inactive|failed|unknown)"
+            rb" process=(agetty|login|other|unseen)",
+            line,
+        )
+        if match is None:
+            continue
+        unit, process = (field.decode("ascii") for field in match.groups())
+        summary = {
+            "witness": "observed", "last_unit": unit, "last_process": process,
+            "agetty_seen": summary.get("agetty_seen", False) or process == "agetty",
+            "login_seen": summary.get("login_seen", False) or process == "login",
+        }
+    return summary
+
+
+def collect_tty_getty(root: Path) -> dict:
+    try:
+        return observe_tty_getty(bounded_serial_lines(root / "installed.evidence"))
+    except OSError:
+        return {"witness": "unavailable"}
+
+
 def run_guest(root: Path, args, *, install: bool, release: bool, fault: str | None = None,
               tty_password: str | None = None) -> None:
     if tty_password is not None and (install or not release or fault is not None or not args.exercise_install):
@@ -932,6 +964,11 @@ def run(args, *, fault: str | None = None, exercise_password_login: bool = False
                 else:
                     run_guest(root, args, install=False, release=True)
         except TtyLoginRefused as refusal:
+            if str(refusal) == "tty-login-password-prompt-timeout":
+                raise Refused(str(refusal), {
+                    "tty_password_wait": refusal.observations or {},
+                    "tty_getty": collect_tty_getty(root),
+                }) from None
             raise Refused(str(refusal)) from None
         except Refused as failure:
             # run_guest has stopped QEMU; collect only allowlisted facts from its

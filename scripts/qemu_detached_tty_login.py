@@ -32,7 +32,60 @@ MAX_LOGIN_SECONDS = 75
 
 
 class TtyLoginRefused(RuntimeError):
-    """Fixed refusal labels only; never includes input or remote output."""
+    """Fixed labels and classified observations; never includes raw I/O."""
+
+    def __init__(self, reason: str, observations: dict[str, str] | None = None):
+        super().__init__(reason)
+        self.observations = observations
+
+
+def first_password_wait_facts(data: bytes) -> dict[str, str]:
+    """Describe the pre-password handoff, never return any transcript bytes.
+
+    Only used after an exact first login prompt and username send timed out.
+    In particular, none of these classifications authorizes sending a secret.
+    """
+    *lines, tail = normalized_serial_lines(data)
+    nonempty = [line for line in (*lines, tail) if line]
+    first = nonempty[0] if nonempty else b""
+    if first == USER:
+        echo = "complete-line" if first in lines else "complete-no-eol"
+    elif first.startswith(USER):
+        echo = "complete-joined"
+    elif first and USER.startswith(first):
+        echo = "partial"
+    else:
+        echo = "absent"
+
+    endings = set(re.findall(rb"\r\n|\r|\n", data))
+    eol = {
+        frozenset(): "absent", frozenset((b"\r",)): "cr",
+        frozenset((b"\n",)): "lf", frozenset((b"\r\n",)): "crlf",
+    }.get(frozenset(endings), "mixed")
+    if not data:
+        output = "none"
+    elif tail in (GETTY_PROMPT, PLAIN_LOGIN_PROMPT):
+        output = "login-prompt-reissued"
+    elif any(line in (DENIED, PASSWORD_DENIED) for line in lines):
+        output = "unexpected-denial"
+    elif any(line in (PASSWORD_PROMPT, PASSWORD_PROMPT.rstrip()) for line in lines):
+        output = "completed-password-line"
+    elif tail == PASSWORD_PROMPT.rstrip():
+        output = "password-no-trailing-space"
+    elif tail != PASSWORD_PROMPT and tail.strip(b" \t") == PASSWORD_PROMPT.rstrip():
+        output = "password-horizontal-spacing"
+    elif tail == USER + PASSWORD_PROMPT:
+        output = "password-joined-to-echo"
+    elif tail != PASSWORD_PROMPT and tail.translate(
+        None, b"\x00\x07\x08\x0b\x0c\x0e\x0f\x11\x13\x7f",
+    ) == PASSWORD_PROMPT:
+        output = "password-with-control"
+    elif len(nonempty) == 1 and echo in ("partial", "complete-line", "complete-no-eol"):
+        output = "echo-only"
+    else:
+        output = "other"
+
+    return {"username_echo": echo, "terminal_eol": eol, "post_username_output": output}
 
 
 def tty_login_args(root: Path) -> list[str]:
@@ -104,12 +157,17 @@ class _Terminal:
         # Each successful prompt is an unterminated exact tail. Reject stale
         # complete prompt lines, substrings, an echo, and oversized output.
         buffer = bytearray()
+
+        def timeout():
+            facts = first_password_wait_facts(bytes(buffer)) if stage == "password-prompt" else None
+            return TtyLoginRefused(f"tty-login-{stage}-timeout", facts)
+
         while True:
             try:
                 self.connection.settimeout(self._time_left(stage))
                 part = self.connection.recv(4096)
-            except TimeoutError:
-                raise TtyLoginRefused(f"tty-login-{stage}-timeout") from None
+            except (TimeoutError, TtyLoginRefused):
+                raise timeout() from None
             except OSError:
                 raise TtyLoginRefused("tty-login-transport") from None
             if not part:

@@ -493,6 +493,80 @@ class OfflineInstallerTests(unittest.TestCase):
                 transport.__exit__.assert_called_once()
                 process.terminate.assert_called_once()
 
+    def test_getty_phase_reports_only_complete_post_ready_allowlisted_lines(self):
+        stale = b"LOCALZET_TTY_PHASE unit=inactive process=login"
+        bad = b"LOCALZET_TTY_PHASE unit=private-unit process=private-process"
+        agetty = b"LOCALZET_TTY_PHASE unit=active process=agetty"
+        login = b"LOCALZET_TTY_PHASE unit=active process=login"
+        for lines in ([], [stale, probe.READY], [probe.READY, bad], [probe.READY, agetty, probe.READY]):
+            with self.subTest(lines=lines):
+                self.assertEqual(probe.observe_tty_getty(lines), {"witness": "unavailable"})
+        self.assertEqual(probe.observe_tty_getty([stale, probe.READY, agetty, bad]), {
+            "witness": "observed", "last_unit": "active", "last_process": "agetty",
+            "agetty_seen": True, "login_seen": False,
+        })
+        self.assertEqual(probe.observe_tty_getty([probe.READY, agetty, login, agetty, None]), {
+            "witness": "observed", "last_unit": "active", "last_process": "agetty",
+            "agetty_seen": True, "login_seen": True,
+        })
+
+    def test_tty_phase_observer_stays_on_private_detached_fixture(self):
+        path = Path(__file__).resolve().parents[1] / "packaging/installer/vm-installed-ready.sh"
+        guest = path.read_text()
+        observe, _, main_getty = guest.partition("if (( $# != 0 )); then")
+        self.assertIn('exec > "$port"', observe)
+        self.assertIn('[[ -c "$port" && -c "$offline_switch" && -c "$tty_switch" && -c /dev/ttyS1 ]]',
+                      observe)
+        self.assertIn("systemd-detect-virt --vm --quiet", observe)
+        self.assertIn('readlink "/proc/$pid/exe"', observe)
+        self.assertNotIn("journalctl", observe)
+        self.assertNotIn("stty", observe)
+        self.assertIn("RuntimeMaxSec=82s", main_getty)
+        self.assertIn("systemd-run --quiet --no-block --collect", main_getty)
+        self.assertLess(main_getty.index("LOCALZET_INSTALLED_READY"), main_getty.index("systemd-run"))
+        self.assertIn("exec > /dev/null 2>&1\n            systemd-run", main_getty)
+
+    def test_password_timeout_attaches_only_serial_shapes_and_getty_phase(self):
+        token = "z" * 43
+        with tempfile.TemporaryDirectory() as work:
+            iso = Path(work) / "verified-input.iso"
+            iso.write_bytes(b"synthetic ISO")
+            args = SimpleNamespace(iso=iso, iso_sha256=probe.file_digest(iso),
+                                   firmware="bios", exercise_install=True)
+            shape = {
+                "username_echo": "complete-line", "terminal_eol": "mixed", "post_username_output": "echo-only",
+            }
+
+            def timeout(scratch, _args, *, install, release, tty_password=None):
+                self.assertTrue(release)
+                if install:
+                    self.assertIsNone(tty_password)
+                    return
+                self.assertTrue(tty_password == token)
+                (scratch / "installed.evidence").write_bytes(
+                    probe.READY + b"\n"
+                    b"LOCALZET_TTY_PHASE unit=active process=agetty\n"
+                    b"LOCALZET_TTY_PHASE unit=active process=login\n"
+                    b"LOCALZET_TTY_PHASE unit=private-unit process=private-process\n"
+                    b"arbitrary-private-log-line\n"
+                )
+                raise probe.TtyLoginRefused("tty-login-password-prompt-timeout", shape)
+
+            with patch.object(probe, "prepare_autoinstall_iso", return_value=token), \
+                    patch.object(probe, "run_guest", side_effect=timeout):
+                with self.assertRaisesRegex(probe.Refused, "^tty-login-password-prompt-timeout$") as caught:
+                    probe.run(args, exercise_password_login=True)
+            observed = caught.exception.observations
+            self.assertEqual(observed, {
+                "tty_password_wait": shape,
+                "tty_getty": {
+                    "witness": "observed", "last_unit": "active", "last_process": "login",
+                    "agetty_seen": True, "login_seen": True,
+                },
+            })
+            summary = json.dumps(observed)
+            self.assertFalse(any(value in summary for value in (token, "arbitrary-private", "private-unit")))
+
     def test_tty_probe_refuses_install_paused_and_fault_modes_before_launch(self):
         token = "z" * 43
         with patch.object(probe.subprocess, "Popen") as launch:

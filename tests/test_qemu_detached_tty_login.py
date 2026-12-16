@@ -1,4 +1,5 @@
 """Dry checks of the isolated UART/PAM probe, without an account or a VM."""
+import json
 import os
 from pathlib import Path
 import stat
@@ -123,6 +124,33 @@ class DetachedTtyPasswordTests(unittest.TestCase):
                 with self.assertRaisesRegex(login.TtyLoginRefused, "^tty-login-password-prompt-timeout$"):
                     probe(shell)
                 self.assertEqual(shell.sent, [login.USER + b"\r"])
+
+    def test_first_password_timeout_exports_only_fixed_transport_shapes(self):
+        for chunks, echo, eol, output in (
+            ([], "absent", "absent", "none"),
+            ([b"loc", b"alzet"], "partial", "absent", "echo-only"),
+            ([login.USER], "complete-no-eol", "absent", "echo-only"),
+            ([login.USER + b"\r", b"\r\n"], "complete-line", "mixed", "echo-only"),
+            ([login.USER + b"\nPassword:"], "complete-line", "lf", "password-no-trailing-space"),
+            ([login.USER + b"\r\n\tPassword: "], "complete-line", "crlf", "password-horizontal-spacing"),
+            ([login.USER + b"Password: "], "complete-joined", "absent", "password-joined-to-echo"),
+            ([login.USER + b"\r\nPassword: \x13"], "complete-line", "crlf", "password-with-control"),
+            ([login.USER + b"\r\nPassword: \r\n"], "complete-line", "crlf", "completed-password-line"),
+            ([login.USER + b"\r\n" + login.GETTY_PROMPT], "complete-line", "crlf", "login-prompt-reissued"),
+            ([login.USER + b"\r\nLogin incorrect\r\n"], "complete-line", "crlf", "unexpected-denial"),
+            ([b"private-unrelated-banner\r\n"], "absent", "crlf", "other"),
+        ):
+            with self.subTest(echo=echo, eol=eol, output=output):
+                shell = ScriptedTerminal([login.GETTY_PROMPT, *chunks])
+                with self.assertRaisesRegex(login.TtyLoginRefused, "^tty-login-password-prompt-timeout$") as caught:
+                    probe(shell)
+                self.assertEqual(shell.sent, [login.USER + b"\r"])
+                self.assertEqual(caught.exception.observations, {
+                    "username_echo": echo, "terminal_eol": eol, "post_username_output": output,
+                })
+                private_markers = ("private-unrelated-banner", login.USER.decode(), "Password:", WRONG, SECRET)
+                summary = json.dumps(caught.exception.observations)
+                self.assertFalse(any(value in summary for value in private_markers))
 
     def test_refused_real_password_does_not_send_shell_input(self):
         shell = ScriptedTerminal(before_wrong() + [
