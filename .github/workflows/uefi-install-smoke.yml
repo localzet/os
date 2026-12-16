@@ -14,6 +14,8 @@ on:
       - 'scripts/qemu-install-smoke.py'
       - 'scripts/qemu-subiquity-install-smoke.py'
       - 'scripts/qemu_offline_installer.py'
+      - 'scripts/offline-kernel-pool.py'
+      - 'tests/test_offline_kernel_pool.py'
       - 'tests/test_qemu_offline_installer.py'
       - 'scripts/qemu-interactive-installer.py'
       - 'scripts/gnome-visual-test-agent.py'
@@ -45,6 +47,8 @@ on:
       - 'scripts/qemu-install-smoke.py'
       - 'scripts/qemu-subiquity-install-smoke.py'
       - 'scripts/qemu_offline_installer.py'
+      - 'scripts/offline-kernel-pool.py'
+      - 'tests/test_offline_kernel_pool.py'
       - 'tests/test_qemu_offline_installer.py'
       - 'scripts/qemu-interactive-installer.py'
       - 'scripts/gnome-visual-test-agent.py'
@@ -190,6 +194,14 @@ jobs:
           sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_LIVE_INSTALLER_MODE=autoinstall-test \
             LOCALZET_LIVE_ROOTFS="$RUNNER_TEMP/install-live-root" bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/install-root" \
             "$PWD/dist/localzet-subiquity-test.iso" "$LOCALZET_BASE_ISO" 2>&1 | tee dist/iso-assemble.log
+          echo "::group::Observe signed offline kernel packages (read-only)"
+          if ! timeout 180s python3 scripts/offline-kernel-pool.py \
+              --rootfs "$RUNNER_TEMP/install-root" \
+              --iso "$PWD/dist/localzet-subiquity-test.iso" \
+              --upstream-catalog "$PWD/dist/upstream/install-sources.yaml" 2>/dev/null; then
+            echo "::warning title=Offline kernel observation::Read-only evidence unavailable; install gates unchanged."
+          fi
+          echo "::endgroup::"
           sudo rm -rf -- "$RUNNER_TEMP/install-root" "$RUNNER_TEMP/install-live-root"
           rm -f -- "$LOCALZET_BASE_ISO" "$RUNNER_TEMP/ubuntu-SHA256SUMS" \
             "$RUNNER_TEMP/ubuntu-SHA256SUMS.gpg" "$RUNNER_TEMP/ubuntu-signature.status"
