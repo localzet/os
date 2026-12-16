@@ -263,7 +263,7 @@ class SubiquityAutoinstallTests(unittest.TestCase):
 
             with patch("subiquity_autoinstall.subprocess.run", side_effect=command) as run, \
                     patch("subiquity_autoinstall.secrets.token_urlsafe", return_value="test-secret"):
-                prepare_autoinstall_iso(source, output, seed_iso, scratch)
+                self.assertIsNone(prepare_autoinstall_iso(source, output, seed_iso, scratch))
             command = calls[-1]
             run.assert_called()
             self.assertIn((str(scratch / "autoinstall.yaml"), "/autoinstall.yaml"),
@@ -278,6 +278,35 @@ class SubiquityAutoinstallTests(unittest.TestCase):
                              "instance-id: localzet-subiquity-test\n")
             seed_command = next(call for call in calls if "mkisofs" in call)
             self.assertIn("CIDATA", seed_command)
+
+    def test_opt_in_retains_only_the_random_password_in_memory(self):
+        token = "z" * 43  # Synthetic fixture, not a real credential.
+        with tempfile.TemporaryDirectory() as temporary:
+            scratch = Path(temporary)
+            (scratch / "source-grub.cfg").write_text("linux /casper/vmlinuz boot=casper\n")
+            (scratch / "md5sum.txt").write_text("abc  ./boot/grub/grub.cfg\n")
+
+            def command(argv, **kwargs):
+                self.assertFalse(any(token in value for value in argv))
+                if argv[0] == "openssl":
+                    self.assertEqual(kwargs["input"], token + "\n")
+                    return SimpleNamespace(stdout=HASH + "\n")
+                if "-find" in argv:
+                    return SimpleNamespace(stdout="/boot/grub/grub.cfg\n")
+                self.assertNotIn("input", kwargs)
+                return None
+
+            with patch("subiquity_autoinstall.subprocess.run", side_effect=command), \
+                    patch("subiquity_autoinstall.secrets.token_urlsafe", return_value=token):
+                actual = prepare_autoinstall_iso(
+                    scratch / "source.iso", scratch / "test.iso", scratch / "seed.iso", scratch,
+                    retain_test_password=True,
+                )
+            self.assertEqual(actual, token)
+            for path in (scratch / "autoinstall.yaml", scratch / "nocloud" / "user-data"):
+                written = path.read_text()
+                self.assertNotIn(token, written)
+                self.assertIn(HASH, written)
 
     def test_nocloud_seed_is_attached_read_only_only_during_install(self):
         with tempfile.TemporaryDirectory() as temporary:

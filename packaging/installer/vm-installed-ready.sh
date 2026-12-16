@@ -64,6 +64,15 @@ for attempt in $(seq 1 90); do
         # The offline exercise alone attaches this mode switch on detached boot.
         if [[ -c /dev/virtio-ports/org.localzet.offline-boot-attestation ]]; then
             [[ ! -e /dev/disk/by-id/virtio-LZ_NOCLOUD_SEED ]]
+            # Opt-in password probe: start the normal PAM-backed serial
+            # login for this boot only. Never enable it or touch PAM, accounts,
+            # or ordinary/staged images. The separate UART does not log input.
+            if [[ -c /dev/virtio-ports/org.localzet.offline-tty-login ]]; then
+                stage=detached-tty-login
+                [[ -c /dev/ttyS1 ]]
+                ! grep -Eq '(^|[[:space:]])console=ttyS1([,[:space:]]|$)' /proc/cmdline
+                systemctl --no-block start serial-getty@ttyS1.service
+            fi
             if [[ -d /sys/firmware/efi ]]; then
                 firmware=uefi
                 esp=vfat
