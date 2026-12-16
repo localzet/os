@@ -9,6 +9,7 @@ separate explicit, mutually exclusive CI modes.
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 import hashlib
 import json
@@ -23,6 +24,7 @@ import tempfile
 import time
 
 from qemu_accel import ensure_kvm_access_for_user, validate_kvm_acl_user
+from qemu_detached_tty_login import TtyLoginRefused, connect_tty_login, prove_tty_password, tty_login_args
 from qemu_serial import installed_evidence_args, installed_failure, normalized_serial_lines
 from subiquity_autoinstall import TARGET_SERIAL, prepare_autoinstall_iso
 
@@ -765,7 +767,10 @@ def monitor_detached_boot(process, root: Path, firmware: str, timeout: int) -> N
     raise Refused("detached-boot-timeout")
 
 
-def run_guest(root: Path, args, *, install: bool, release: bool, fault: str | None = None) -> None:
+def run_guest(root: Path, args, *, install: bool, release: bool, fault: str | None = None,
+              tty_password: str | None = None) -> None:
+    if tty_password is not None and (install or not release or fault is not None or not args.exercise_install):
+        raise Refused("invalid-tty-login-mode")
     if fault is not None and (fault not in PAUSED_FAULT_REFUSALS or not install or release
                               or args.accel != "tcg" or args.kvm_acl_user is not None):
         raise Refused("invalid-paused-fault-mode")
@@ -778,13 +783,20 @@ def run_guest(root: Path, args, *, install: bool, release: bool, fault: str | No
         if any(identity[:2] == other[:2] for other in before.values()):
             raise Refused("aliased-fault-backing")
         command = inject_paused_fault(command, root, fault)
+    if tty_password is not None:
+        command += tty_login_args(root)  # Only after the normal first UART.
     if args.kvm_acl_user is not None:
         try:
             ensure_kvm_access_for_user(args.kvm_acl_user)
         except (OSError, RuntimeError, subprocess.SubprocessError):
             raise Refused("kvm-access-denied") from None
-    with subprocess.Popen(command, cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
+    with (
+        subprocess.Popen(command, cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process,
+        ExitStack() as tty_scope,
+    ):
         try:
+            tty = (tty_scope.enter_context(connect_tty_login(root, process))
+                   if tty_password is not None else None)
             track_uefi = install and release and args.firmware == "uefi"
             before_reads = None
             last_running = None
@@ -823,7 +835,12 @@ def run_guest(root: Path, args, *, install: bool, release: bool, fault: str | No
                             }
                         raise
                 else:
+                    boot_deadline = time.monotonic() + args.boot_timeout
                     monitor_detached_boot(process, root, args.firmware, args.boot_timeout)
+                    if tty_password is not None:
+                        if tty is None:
+                            raise Refused("tty-login-transport")
+                        prove_tty_password(tty, tty_password, boot_deadline=boot_deadline)
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -852,7 +869,9 @@ def whole_backing(path: Path) -> tuple[tuple[int, int, int], str]:
     return identity, digest
 
 
-def run(args, *, fault: str | None = None) -> dict:
+def run(args, *, fault: str | None = None, exercise_password_login: bool = False) -> dict:
+    if exercise_password_login and (not args.exercise_install or fault is not None):
+        raise Refused("invalid-tty-login-mode")
     if fault is not None and (fault not in PAUSED_FAULT_REFUSALS or args.exercise_install
                               or args.accel != "tcg" or args.kvm_acl_user is not None):
         raise Refused("invalid-paused-fault-mode")
@@ -888,7 +907,16 @@ def run(args, *, fault: str | None = None) -> dict:
                 shutil.copyfile(source, output)
             shutil.copyfile(root / "ovmf-template.fd", root / "ovmf-vars.fd")
         try:
-            prepare_autoinstall_iso(iso, root / "install.iso", root / "cidata.iso", root)
+            tty_password = None
+            if exercise_password_login:
+                tty_password = prepare_autoinstall_iso(
+                    iso, root / "install.iso", root / "cidata.iso", root,
+                    retain_test_password=True,
+                )
+                if tty_password is None:
+                    raise Refused("tty-login-missing-fixture")
+            else:
+                prepare_autoinstall_iso(iso, root / "install.iso", root / "cidata.iso", root)
             if file_digest(iso) != args.iso_sha256:
                 raise Refused("input-iso-changed-during-staging")
             if fault is None:
@@ -899,7 +927,12 @@ def run(args, *, fault: str | None = None) -> dict:
                 if args.firmware == "uefi":
                     (root / "ovmf-vars.fd").unlink()
                     shutil.copyfile(root / "ovmf-template.fd", root / "ovmf-vars.fd")
-                run_guest(root, args, install=False, release=True)
+                if exercise_password_login:
+                    run_guest(root, args, install=False, release=True, tty_password=tty_password)
+                else:
+                    run_guest(root, args, install=False, release=True)
+        except TtyLoginRefused as refusal:
+            raise Refused(str(refusal)) from None
         except Refused as failure:
             # run_guest has stopped QEMU; collect only allowlisted facts from its
             # private serial and the generated scratch file before they vanish.
@@ -939,6 +972,8 @@ def run(args, *, fault: str | None = None) -> dict:
                 detached_root="ext4-on-target",
                 detached_esp="vfat-on-target" if args.firmware == "uefi" else "absent",
             )
+        if exercise_password_login:
+            report.update(wrong_password_rejected=True, detached_tty_pam_login=True)
         return report
 
 
@@ -956,6 +991,8 @@ def main() -> int:
     mode.add_argument("--exercise-install", action="store_true")
     mode.add_argument("--prove-paused-refusal", choices=PAUSED_FAULT_REFUSALS,
                       help="Prove a fixed synthetic fault is refused while the guest remains paused")
+    parser.add_argument("--exercise-password-login", action="store_true",
+                        help="Also verify a real TTY/PAM login on the detached scratch target")
     parser.add_argument("--install-timeout", type=int, default=1800)
     parser.add_argument("--boot-timeout", type=int, default=480)
     args = parser.parse_args()
@@ -968,6 +1005,8 @@ def main() -> int:
         parser.error("OVMF code and clean variables are required only together for UEFI")
     if args.install_timeout <= 0 or args.boot_timeout <= 0:
         parser.error("timeouts must be greater than zero")
+    if args.exercise_password_login and not args.exercise_install:
+        parser.error("--exercise-password-login requires --exercise-install")
     if args.prove_paused_refusal is not None and args.accel != "tcg":
         parser.error("paused refusal trials require TCG and do not boot")
     if args.kvm_acl_user is not None:
@@ -978,7 +1017,7 @@ def main() -> int:
         except ValueError:
             parser.error("invalid runner user for temporary KVM access")
     try:
-        report = run(args, fault=args.prove_paused_refusal)
+        report = run(args, fault=args.prove_paused_refusal, exercise_password_login=args.exercise_password_login)
     except Refused as error:
         refusal = {"firmware": args.firmware, "result": "refused", "reason": str(error)}
         if args.prove_paused_refusal is not None:

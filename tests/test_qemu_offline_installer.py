@@ -1,6 +1,8 @@
 """Dry safety tests; no QEMU, networking, or real devices."""
 import ast
+from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -411,6 +413,139 @@ class OfflineInstallerTests(unittest.TestCase):
                         {"target-file", "firmware-vars-file"} if firmware == "uefi" else {"target-file"},
                     )
                     self.assertTrue(all(Path(node["filename"]).parent == root for node in leaves.values()))
+
+    def test_password_uart_bound_to_detached_boot_checks_only(self):
+        token = "z" * 43  # Synthetic placeholder, kept off the launch arguments.
+        for firmware in ("bios", "uefi"):
+            with self.subTest(firmware=firmware), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                disks, _ = self.fixture(root, firmware, install=False)
+                qmp = FakeQMP(fake_graph(disks))
+                args = SimpleNamespace(
+                    firmware=firmware, accel="tcg", kvm_acl_user=None, exercise_install=True, boot_timeout=481,
+                )
+                events = []
+                transport = MagicMock()
+                channel = transport.__enter__.return_value
+
+                def connect(*_args):
+                    self.assertNotIn("cont", qmp.commands)
+                    events.append("open")
+                    return transport
+
+                def ready(_process, actual_root, actual_firmware, timeout):
+                    self.assertEqual(qmp.commands, [
+                        "query-status", "query-block", "query-named-block-nodes", "query-pci", "cont",
+                    ])
+                    self.assertEqual((actual_root, actual_firmware, timeout), (root, firmware, 481))
+                    events.append("ready")
+
+                def prove(actual_channel, value, *, boot_deadline):
+                    self.assertIs(actual_channel, channel)
+                    self.assertTrue(value == token)  # Do not log either input on assertion failure.
+                    self.assertEqual(boot_deadline, 1481)
+                    events.append("pam")
+
+                with (
+                    patch.object(probe.subprocess, "Popen") as launch,
+                    patch.object(probe, "connect_monitor"),
+                    patch.object(probe, "QMP", return_value=qmp),
+                    patch.object(probe, "connect_tty_login", side_effect=connect),
+                    patch.object(probe, "monitor_detached_boot", side_effect=ready),
+                    patch.object(probe, "prove_tty_password", side_effect=prove),
+                    patch.object(probe.time, "monotonic", return_value=1000),
+                ):
+                    process = launch.return_value.__enter__.return_value
+                    process.poll.return_value = None
+                    probe.run_guest(root, args, install=False, release=True, tty_password=token)
+                command = launch.call_args.args[0]
+                self.assertEqual(events, ["open", "ready", "pam"])
+                self.assertFalse(any(token in argument for argument in command))
+                self.assertEqual([command[i+1] for i, option in enumerate(command) if option == "-serial"],
+                                 [f"file:{root / 'guest.serial'}", "chardev:offline-tty-login"])
+                self.assertFalse(any("install-media" in option or "seed" in option for option in command))
+                self.assertEqual(command[command.index("-nic") + 1], "none")
+                transport.__exit__.assert_called_once()
+                process.terminate.assert_called_once()
+
+    def test_tty_probe_refuses_install_paused_and_fault_modes_before_launch(self):
+        token = "z" * 43
+        with patch.object(probe.subprocess, "Popen") as launch:
+            for install, release, fault, positive in (
+                (True, True, None, True),
+                (False, False, None, True),
+                (True, False, "wrong-backing", False),
+                (False, True, "extra-writable", True),
+                (False, True, None, False),
+            ):
+                with self.subTest(install=install, release=release, fault=fault, positive=positive):
+                    with self.assertRaisesRegex(probe.Refused, "^invalid-tty-login-mode$"):
+                        probe.run_guest(
+                            Path("/not-read"), SimpleNamespace(exercise_install=positive),
+                            install=install, release=release, fault=fault, tty_password=token,
+                        )
+            launch.assert_not_called()
+        for positive, fault in ((False, None), (True, "wrong-backing")):
+            with self.assertRaisesRegex(probe.Refused, "^invalid-tty-login-mode$"):
+                probe.run(SimpleNamespace(exercise_install=positive), fault=fault, exercise_password_login=True)
+
+    def test_password_report_required_only_on_explicit_success(self):
+        token = "z" * 43
+        with tempfile.TemporaryDirectory() as work:
+            iso = Path(work) / "verified-input.iso"
+            iso.write_bytes(b"synthetic ISO")
+            args = SimpleNamespace(iso=iso, iso_sha256=probe.file_digest(iso),
+                                   firmware="bios", exercise_install=True)
+
+            with patch.object(probe, "prepare_autoinstall_iso", return_value=token) as prepare, \
+                    patch.object(probe, "run_guest") as guest:
+                report = probe.run(args)
+                self.assertEqual(prepare.call_args.kwargs, {})
+                self.assertEqual(guest.call_args.kwargs, {"install": False, "release": True})
+                self.assertNotIn("detached_tty_pam_login", report)
+                self.assertNotIn("wrong_password_rejected", report)
+
+            with patch.object(probe, "prepare_autoinstall_iso", return_value=token) as prepare, \
+                    patch.object(probe, "run_guest") as guest:
+                report = probe.run(args, exercise_password_login=True)
+                self.assertEqual(prepare.call_args.kwargs, {"retain_test_password": True})
+                self.assertEqual(len(guest.call_args_list), 2)
+                self.assertEqual(guest.call_args_list[0].kwargs, {"install": True, "release": True})
+                self.assertFalse(guest.call_args.kwargs["install"])
+                self.assertTrue(guest.call_args.kwargs["tty_password"] == token)
+                self.assertIs(report["detached_tty_pam_login"], True)
+                self.assertIs(report["wrong_password_rejected"], True)
+                self.assertTrue(token not in json.dumps(report))
+
+            with patch.object(probe, "prepare_autoinstall_iso", return_value=token), \
+                    patch.object(probe, "run_guest", side_effect=(None, probe.TtyLoginRefused("tty-login-transport"))):
+                with self.assertRaisesRegex(probe.Refused, "^tty-login-transport$"):
+                    probe.run(args, exercise_password_login=True)
+
+            with patch.object(probe, "prepare_autoinstall_iso", return_value=None), \
+                    patch.object(probe, "run_guest") as guest:
+                with self.assertRaisesRegex(probe.Refused, "^tty-login-missing-fixture$"):
+                    probe.run(args, exercise_password_login=True)
+                guest.assert_not_called()
+
+    def test_cli_password_proof_does_not_inherit_paused_or_default_mode(self):
+        argv = ["probe", "scratch.iso", "--iso-sha256", "d" * 64, "--firmware", "bios",
+                "--disposable-ci", "--accel", "tcg"]
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), \
+                patch.object(probe, "run", return_value={"result": "expected"}) as probe_run, \
+                redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            for options, enabled in ((["--exercise-install"], False),
+                                     (["--exercise-install", "--exercise-password-login"], True)):
+                with patch.object(sys, "argv", argv + options):
+                    self.assertEqual(probe.main(), 0)
+                    self.assertIs(probe_run.call_args.kwargs["exercise_password_login"], enabled)
+            calls = probe_run.call_count
+            for options in (["--exercise-password-login"],
+                            ["--prove-paused-refusal", "wrong-backing", "--exercise-password-login"]):
+                with patch.object(sys, "argv", argv + options), self.assertRaises(SystemExit) as refused:
+                    probe.main()
+                self.assertEqual(refused.exception.code, 2)
+            self.assertEqual(probe_run.call_count, calls)
 
     def fault_graph(self, root, disks, fault):
         if fault == "extra-writable":
