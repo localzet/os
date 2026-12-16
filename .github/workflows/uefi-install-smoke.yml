@@ -8,6 +8,8 @@ on:
       - 'apps/localzet-installer/**'
       - 'scripts/qemu-install-smoke.py'
       - 'scripts/qemu-subiquity-install-smoke.py'
+      - 'scripts/qemu_offline_installer.py'
+      - 'tests/test_qemu_offline_installer.py'
       - 'scripts/qemu-interactive-installer.py'
       - 'scripts/gnome-visual-test-agent.py'
       - 'tests/test_qemu_interactive_installer.py'
@@ -37,6 +39,8 @@ on:
       - 'apps/localzet-installer/**'
       - 'scripts/qemu-install-smoke.py'
       - 'scripts/qemu-subiquity-install-smoke.py'
+      - 'scripts/qemu_offline_installer.py'
+      - 'tests/test_qemu_offline_installer.py'
       - 'scripts/qemu-interactive-installer.py'
       - 'scripts/gnome-visual-test-agent.py'
       - 'tests/test_qemu_interactive_installer.py'
@@ -137,6 +141,7 @@ jobs:
             dist/upstream/casper-files.txt --boot-config dist/upstream/grub.cfg --initrd-default dist/upstream/default-layer.conf --locale ru \
             | tee dist/upstream/resolved-layers.txt
       - name: Build disposable Localzet Desktop ISO
+        id: disposable_iso
         run: |
           set -o pipefail
           sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_BASE_ISO_VERIFIED=1 \
@@ -224,6 +229,26 @@ jobs:
         run: |
           [[ "$UEFI_RESULT" == success ]] || { echo "UEFI install failed: $UEFI_RESULT" >&2; exit 1; }
           [[ "$BIOS_RESULT" == success ]] || { echo "BIOS install failed: $BIOS_RESULT" >&2; exit 1; }
+      - name: Check paused single-target offline inventory (BIOS)
+        id: paused_bios
+        if: ${{ !cancelled() && steps.disposable_iso.outcome == 'success' }}
+        timeout-minutes: 8
+        run: |
+          iso=dist/localzet-subiquity-test.iso
+          checksum="$(sha256sum -- "$iso")"
+          python3 scripts/qemu_offline_installer.py "$iso" \
+            --iso-sha256 "${checksum%% *}" --disposable-ci --accel tcg --firmware bios
+      - name: Check paused single-target offline inventory (UEFI)
+        id: paused_uefi
+        if: ${{ !cancelled() && steps.disposable_iso.outcome == 'success' }}
+        timeout-minutes: 8
+        run: |
+          iso=dist/localzet-subiquity-test.iso
+          checksum="$(sha256sum -- "$iso")"
+          python3 scripts/qemu_offline_installer.py "$iso" \
+            --iso-sha256 "${checksum%% *}" --disposable-ci --accel tcg --firmware uefi \
+            --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd \
+            --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd
       - name: Upload install evidence (never test ISO or disks)
         if: always()
         uses: actions/upload-artifact@v4

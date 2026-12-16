@@ -1,0 +1,417 @@
+#!/usr/bin/env python3
+"""Opt-in GitHub Actions prototype: one synthetic install target, no NIC.
+
+Use the existing authenticated CI ISO build and pass its assembled SHA-256.
+That hash binds the input, but is not a replacement for upstream verification.
+The default only checks paused QMP inventory; --exercise-install is separate.
+"""
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import stat
+import subprocess
+import tempfile
+import time
+
+from qemu_serial import (
+    has_serial_marker, installed_evidence_args, installed_failure, normalized_serial_lines,
+)
+from subiquity_autoinstall import TARGET_SERIAL, prepare_autoinstall_iso
+
+
+TARGET_SIZE = 32 * 1024**3
+EARLY = b"LOCALZET_AUTOINSTALL_EARLY_COMMANDS_STARTED"
+LATE = b"LOCALZET_AUTOINSTALL_LATE_COMMANDS_DONE"
+READY = b"LOCALZET_INSTALLED_READY"
+QMP_REQUESTS = {
+    "qmp_capabilities", "query-status", "query-block", "query-named-block-nodes",
+    "query-pci", "cont",
+}
+
+
+class Refused(RuntimeError):
+    """Only fixed, non-secret reason labels cross the report boundary."""
+
+
+@dataclass(frozen=True)
+class Medium:
+    name: str
+    path: Path
+    read_only: bool
+    frontend: str
+
+
+def media_layout(root: Path, firmware: str, *, install: bool) -> tuple[Medium, ...]:
+    media = [Medium("target", root / "target.raw", False, "localzet-target")]
+    if install:
+        media += [
+            Medium("install-media", root / "install.iso", True, "localzet-cd"),
+            Medium("seed", root / "cidata.iso", True, "localzet-seed"),
+        ]
+    if firmware == "uefi":
+        media += [
+            Medium("firmware-code", root / "ovmf-code.fd", True, "/machine/system.flash0"),
+            Medium("firmware-vars", root / "ovmf-vars.fd", False, "/machine/system.flash1"),
+        ]
+    elif firmware != "bios":
+        raise Refused("unknown-firmware")
+    return tuple(media)
+
+
+def regular_identity(path: Path) -> tuple[int, int, int]:
+    st = path.lstat()
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size <= 0:
+        raise Refused("not-private-regular-file")
+    return st.st_dev, st.st_ino, st.st_size
+
+
+def private_inventory(root: Path, disks: tuple[Medium, ...]) -> dict[str, tuple[int, int, int]]:
+    root_stat = root.lstat()
+    if (not stat.S_ISDIR(root_stat.st_mode) or root_stat.st_uid != os.getuid()
+            or stat.S_IMODE(root_stat.st_mode) != 0o700):
+        raise Refused("nonprivate-scratch")
+    paths = {m.name: m.path for m in disks}
+    paths["unattached-canary"] = root / "canary.raw"
+    if len(paths) != len(disks) + 1 or any(p.parent != root for p in paths.values()):
+        raise Refused("unexpected-scratch-path")
+    identities = {name: regular_identity(path) for name, path in paths.items()}
+    if len({identity[:2] for identity in identities.values()}) != len(identities):
+        raise Refused("aliased-backing")
+    if identities["target"][2] != TARGET_SIZE:
+        raise Refused("unexpected-target-size")
+    return identities
+
+
+def vm_command(root: Path, firmware: str, accel: str, *, install: bool) -> list[str]:
+    media = media_layout(root, firmware, install=install)
+    machine = "q35"
+    if firmware == "uefi":
+        machine += ",pflash0=firmware-code,pflash1=firmware-vars"
+    command = [
+        "qemu-system-x86_64", "-machine", machine, "-accel", accel, "-cpu",
+        "host" if accel == "kvm" else "max", "-m", "6144", "-smp", "2",
+        "-S", "-nodefaults", "-no-user-config", "-nic", "none", "-monitor", "none",
+        "-no-reboot", "-device", "virtio-vga", "-display", "none",
+        "-qmp", f"unix:{root / 'qmp.sock'},server=on,wait=off",
+        "-serial", f"file:{root / 'guest.serial'}",
+    ]
+    for disk in media:
+        leaf = f"{disk.name}-file"
+        command += [
+            "-blockdev", json.dumps({
+                "driver": "file", "node-name": leaf, "filename": str(disk.path),
+                "read-only": disk.read_only,
+            }),
+            "-blockdev", json.dumps({
+                "driver": "raw", "node-name": disk.name, "file": leaf,
+                "read-only": disk.read_only,
+            }),
+        ]
+    bootindex = 2 if install else 1
+    command += [
+        "-device", f"virtio-blk-pci,id=localzet-target,drive=target,serial={TARGET_SERIAL},bootindex={bootindex}",
+    ]
+    if install:
+        command += [
+            "-device", "ide-cd,id=localzet-cd,drive=install-media,bootindex=1",
+            "-device", "virtio-blk-pci,id=localzet-seed,drive=seed,serial=LZ_NOCLOUD_SEED",
+        ]
+    else:
+        command += installed_evidence_args(root / "installed.evidence")
+    return command
+
+
+def index_inventory(rows, key: str) -> dict:
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise Refused("malformed-qmp-inventory")
+    index = {}
+    for row in rows:
+        name = row.get(key)
+        if not isinstance(name, str) or not name or name in index:
+            raise Refused("unknown-or-duplicate-qmp-node")
+        index[name] = row
+    return index
+
+
+def plain_node(row: dict, driver: str, read_only: bool, children: list[dict]) -> bool:
+    return (
+        row.get("drv") == driver
+        and row.get("ro") is read_only
+        and row.get("active") is True
+        and type(row.get("backing_file_depth")) is int
+        and row["backing_file_depth"] == 0
+        and "backing_file" not in row
+        and row.get("encrypted") is False
+        and row.get("children") == children
+    )
+
+
+def verify_block_graph(disks: tuple[Medium, ...], inserted, named) -> None:
+    writable = {disk.name for disk in disks if not disk.read_only}
+    if writable not in ({"target"}, {"target", "firmware-vars"}):
+        raise Refused("unexpected-writable-policy")
+    frontends = index_inventory(inserted, "qdev")
+    nodes = index_inventory(named, "node-name")
+    if set(frontends) != {m.frontend for m in disks}:
+        raise Refused("unexpected-qmp-frontends")
+    if set(nodes) != {name for disk in disks for name in (disk.name, f"{disk.name}-file")}:
+        raise Refused("unexpected-qmp-block-nodes")
+    for disk in disks:
+        leaf = f"{disk.name}-file"
+        children = [{"child": "file", "node-name": leaf}]
+        file_node = nodes[leaf]
+        raw_node = nodes[disk.name]
+        attachment = frontends[disk.frontend].get("inserted")
+        if (
+            not plain_node(file_node, "file", disk.read_only, [])
+            or file_node.get("file") != str(disk.path)
+            or not plain_node(raw_node, "raw", disk.read_only, children)
+            or not isinstance(attachment, dict)
+            or attachment.get("node-name") != disk.name
+            or not plain_node(attachment, "raw", disk.read_only, children)
+        ):
+            raise Refused("unexpected-qmp-backing-or-access")
+
+
+def verify_no_nic(buses) -> None:
+    def devices(rows):
+        if not isinstance(rows, list):
+            raise Refused("malformed-pci-inventory")
+        for dev in rows:
+            if not isinstance(dev, dict) or not isinstance(dev.get("class_info"), dict):
+                raise Refused("malformed-pci-inventory")
+            cls = dev["class_info"].get("class")
+            if type(cls) is not int or not 0 <= cls <= 0xffff:
+                raise Refused("malformed-pci-class")
+            if cls >> 8 == 2:
+                raise Refused("unexpected-nic")
+            if "pci_bridge" in dev:
+                bridge = dev["pci_bridge"]
+                if not isinstance(bridge, dict):
+                    raise Refused("malformed-pci-inventory")
+                devices(bridge.get("devices", []))
+
+    if not isinstance(buses, list) or not buses:
+        raise Refused("missing-pci-inventory")
+    for bus in buses:
+        if not isinstance(bus, dict):
+            raise Refused("malformed-pci-inventory")
+        devices(bus.get("devices"))
+
+
+class QMP:
+    def __init__(self, stream):
+        self.stream = stream
+        self.sequence = 0
+        if not isinstance(self.read().get("QMP"), dict):
+            raise Refused("missing-qmp-greeting")
+        self.request("qmp_capabilities")
+
+    def read(self) -> dict:
+        line = self.stream.readline(256 * 1024 + 1)
+        if not line.endswith(b"\n") or len(line) > 256 * 1024:
+            raise Refused("incomplete-qmp-frame")
+        response = json.loads(line)
+        if not isinstance(response, dict):
+            raise Refused("malformed-qmp-frame")
+        return response
+
+    def request(self, name: str):
+        if name not in QMP_REQUESTS:
+            raise Refused("unexpected-qmp-command")
+        self.sequence += 1
+        self.stream.write(json.dumps({"execute": name, "id": self.sequence}).encode("ascii") + b"\r\n")
+        self.stream.flush()
+        for _ in range(32):
+            reply = self.read()
+            if "event" in reply and "id" not in reply:
+                continue
+            if reply.get("id") != self.sequence or "error" in reply or "return" not in reply:
+                raise Refused("invalid-qmp-reply")
+            return reply["return"]
+        raise Refused("too-many-qmp-events")
+
+
+def check_and_release(qmp, root: Path, disks: tuple[Medium, ...], before: dict, *, release: bool) -> None:
+    status = qmp.request("query-status")
+    if not isinstance(status, dict) or status.get("running") is not False or status.get("status") != "prelaunch":
+        raise Refused("guest-not-paused-before-boot")
+    verify_block_graph(disks, qmp.request("query-block"), qmp.request("query-named-block-nodes"))
+    verify_no_nic(qmp.request("query-pci"))
+    if private_inventory(root, disks) != before:
+        raise Refused("backing-identity-changed")
+    if release:
+        qmp.request("cont")
+
+
+def connect_monitor(path: Path, process) -> socket.socket:
+    deadline = time.monotonic() + 10
+    client = socket.socket(socket.AF_UNIX)
+    client.settimeout(4)
+    while process.poll() is None and time.monotonic() < deadline:
+        try:
+            client.connect(str(path))
+            return client
+        except (FileNotFoundError, ConnectionRefusedError):
+            time.sleep(0.1)
+        except OSError:
+            break
+    client.close()
+    raise Refused("qmp-unavailable")
+
+
+def monitor_install(process, root: Path, timeout: int) -> None:
+    starts = time.monotonic()
+    while time.monotonic() - starts < timeout:
+        serial = root / "guest.serial"
+        data = serial.read_bytes() if serial.exists() else b""
+        markers = [line for line in normalized_serial_lines(data) if line in (EARLY, LATE)]
+        if markers and markers[0] == LATE:
+            raise Refused("late-marker-before-early")
+        early = EARLY in markers
+        late = LATE in markers
+        result = process.poll()
+        if result is not None:
+            if result == 0 and early and late:
+                return
+            raise Refused("offline-installer-failed-or-missing-markers")
+        if not early and time.monotonic() - starts >= 300:
+            raise Refused("offline-install-early-marker-timeout")
+        time.sleep(1)
+    raise Refused("offline-install-timeout")
+
+
+def monitor_detached_boot(process, root: Path, timeout: int) -> None:
+    starts = time.monotonic()
+    while time.monotonic() - starts < timeout:
+        path = root / "installed.evidence"
+        evidence = path.read_bytes() if path.exists() else b""
+        if installed_failure(evidence) is not None:
+            raise Refused("installed-readiness-failed")
+        if has_serial_marker(evidence, READY):
+            return
+        if process.poll() is not None:
+            raise Refused("detached-guest-exited")
+        time.sleep(1)
+    raise Refused("detached-boot-timeout")
+
+
+def run_guest(root: Path, args, *, install: bool, release: bool) -> None:
+    disks = media_layout(root, args.firmware, install=install)
+    before = private_inventory(root, disks)
+    monitor_path = root / "qmp.sock"
+    command = vm_command(root, args.firmware, args.accel, install=install)
+    with subprocess.Popen(command, cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
+        try:
+            with connect_monitor(monitor_path, process) as client, client.makefile("rwb") as stream:
+                check_and_release(QMP(stream), root, disks, before, release=release)
+            if release:
+                if install:
+                    monitor_install(process, root, args.install_timeout)
+                else:
+                    monitor_detached_boot(process, root, args.boot_timeout)
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            monitor_path.unlink(missing_ok=True)
+    if private_inventory(root, disks) != before:
+        raise Refused("backing-identity-changed-after-guest")
+
+
+def file_digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def run(args) -> dict:
+    iso = args.iso.resolve(strict=True)
+    regular_identity(iso)
+    if file_digest(iso) != args.iso_sha256:
+        raise Refused("input-iso-checksum-mismatch")
+    with tempfile.TemporaryDirectory(prefix="localzet-offline-", dir="/tmp") as work:
+        root = Path(work)
+        canary = root / "canary.raw"
+        with canary.open("xb") as stream:
+            stream.write(os.urandom(2 * 1024**2))
+        canary_identity = regular_identity(canary)
+        keep = file_digest(canary)
+        with (root / "target.raw").open("xb") as stream:
+            stream.truncate(TARGET_SIZE)
+        if args.firmware == "uefi":
+            for source, output in (
+                (args.ovmf_code, root / "ovmf-code.fd"), (args.ovmf_vars, root / "ovmf-template.fd"),
+            ):
+                source = source.resolve(strict=True)
+                regular_identity(source)
+                shutil.copyfile(source, output)
+            shutil.copyfile(root / "ovmf-template.fd", root / "ovmf-vars.fd")
+        try:
+            prepare_autoinstall_iso(iso, root / "install.iso", root / "cidata.iso", root)
+            if file_digest(iso) != args.iso_sha256:
+                raise Refused("input-iso-changed-during-staging")
+            run_guest(root, args, install=True, release=args.exercise_install)
+            if args.exercise_install:
+                if args.firmware == "uefi":
+                    (root / "ovmf-vars.fd").unlink()
+                    shutil.copyfile(root / "ovmf-template.fd", root / "ovmf-vars.fd")
+                run_guest(root, args, install=False, release=True)
+        finally:
+            if regular_identity(canary) != canary_identity or file_digest(canary) != keep:
+                raise Refused("unattached-canary-changed")
+        return {
+            "firmware": args.firmware,
+            "result": "offline-install-and-detached-boot" if args.exercise_install else "paused-inventory",
+            "canary_unchanged": True, "nic": "none", "writable_guest_disks": 1,
+            "input_iso_sha256": args.iso_sha256, "canary_sha256": keep,
+        }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("iso", type=Path)
+    parser.add_argument("--iso-sha256", required=True)
+    parser.add_argument("--firmware", required=True, choices=["bios", "uefi"])
+    parser.add_argument("--ovmf-code", type=Path)
+    parser.add_argument("--ovmf-vars", type=Path)
+    parser.add_argument("--accel", choices=["kvm", "tcg"], default="kvm")
+    parser.add_argument("--disposable-ci", action="store_true", required=True)
+    parser.add_argument("--exercise-install", action="store_true")
+    parser.add_argument("--install-timeout", type=int, default=1800)
+    parser.add_argument("--boot-timeout", type=int, default=480)
+    args = parser.parse_args()
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        parser.error("this scratch-only prototype requires GitHub Actions")
+    if not re.fullmatch(r"[a-f0-9]{64}", args.iso_sha256):
+        parser.error("expected a lowercase assembled ISO SHA-256")
+    if (args.firmware == "uefi" and not (args.ovmf_code and args.ovmf_vars)
+            or args.firmware == "bios" and (args.ovmf_code or args.ovmf_vars)):
+        parser.error("OVMF code and clean variables are required only together for UEFI")
+    if args.install_timeout <= 0 or args.boot_timeout <= 0:
+        parser.error("timeouts must be greater than zero")
+    try:
+        report = run(args)
+    except Refused as error:
+        print(json.dumps({"firmware": args.firmware, "result": "refused", "reason": str(error)}))
+        return 1
+    except (OSError, ValueError, subprocess.SubprocessError):
+        print(json.dumps({"firmware": args.firmware, "result": "refused", "reason": "host-input-or-transport-error"}))
+        return 1
+    print(json.dumps(report, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
