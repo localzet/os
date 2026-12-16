@@ -89,7 +89,7 @@ jobs:
             github.event.pull_request.head.ref == 'fix/installer-gtk-live-activation' &&
             github.event.pull_request.base.repo.full_name == 'localzet/os' && github.event.pull_request.base.ref == 'main' &&
             github.event.after == github.event.pull_request.head.sha &&
-            github.event.before == 'ceac1d7c08b314ed0cf357bf1c2f76b3bef0ea0e')
+            github.event.before == 'e9a8f88635a8ca1a4639513479a01a4a2e10e8eb')
         )
       ) && 180 || 90 }}
     env:
@@ -106,7 +106,7 @@ jobs:
               github.event.pull_request.head.ref == 'fix/installer-gtk-live-activation' &&
               github.event.pull_request.base.repo.full_name == 'localzet/os' && github.event.pull_request.base.ref == 'main' &&
               github.event.after == github.event.pull_request.head.sha &&
-              github.event.before == 'ceac1d7c08b314ed0cf357bf1c2f76b3bef0ea0e')
+              github.event.before == 'e9a8f88635a8ca1a4639513479a01a4a2e10e8eb')
           )
         ) && '1' || '0' }}
     steps:

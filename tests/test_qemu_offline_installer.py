@@ -130,7 +130,7 @@ class OfflineInstallerTests(unittest.TestCase):
             prefix + predicate + " ) && 180 || 90 }}",
         )
         expected_branch = "fix/installer-gtk-live-activation"
-        expected_base = "ceac1d7c08b314ed0cf357bf1c2f76b3bef0ea0e"
+        expected_base = "e9a8f88635a8ca1a4639513479a01a4a2e10e8eb"
         approved = {
             "repository": "localzet/os", "event_name": "pull_request", "ref": "refs/pull/235/merge",
             "event": {"action": "synchronize", "before": expected_base, "after": "next-head",
@@ -363,6 +363,71 @@ class OfflineInstallerTests(unittest.TestCase):
                         {"target-file", "firmware-vars-file"} if firmware == "uefi" else {"target-file"},
                     )
                     self.assertTrue(all(Path(node["filename"]).parent == root for node in leaves.values()))
+
+    def test_failure_serial_reports_only_allowlisted_observations(self):
+        lines = [
+            b"[    0.000000] Linux version 6.0 private-build-field",
+            b"[    0.000000] Kernel command line: boot=casper ds=nocloud autoinstall "
+            b"layerfs-path=localzet-live.squashfs opaque=do-not-export",
+            probe.EARLY, probe.SNAPSHOT_START,
+            b"subiquity/Meta/status_GET: SUCCESS: 200 {\"state\": \"RUNNING\", \"private\": \"do-not-export\"}",
+            b"---- [[ subiquity step partitioning ]] ----",
+            b"Skipping mirror check since network is not available.",
+            b"--- Cloud-init status ---", b"status: done",
+            b"--- NoCloud devices ---", b'/dev/vda: LABEL="CIDATA" UUID="do-not-export"',
+            probe.SNAPSHOT_END, b"private-field=do-not-export",
+        ]
+        self.assertEqual(probe.observed_install_progress(lines), {
+            "sample": "private-serial", "serial_lines": "observed", "kernel_console": True,
+            "expected_boot_flags": True, "early_marker": True, "late_marker": False,
+            "boot_snapshot": "complete", "snapshot_cidata": True, "snapshot_cloud_init": "done",
+            "snapshot_bootstrap": "RUNNING", "snapshot_curtin": "partitioning",
+            "snapshot_apt": "mirror-skipped-no-network",
+        })
+        evidence = probe.observed_install_progress([
+            probe.SNAPSHOT_START, b"--- Cloud-init status ---", b"status: private-value",
+            None, b"--- NoCloud devices ---", b'/dev/sdx: LABEL="CIDATA"',
+        ])
+        self.assertEqual(evidence["boot_snapshot"], "partial")
+        self.assertIsNone(evidence["snapshot_cidata"])
+        self.assertEqual(evidence["snapshot_cloud_init"], "unseen")
+        self.assertNotIn("private-value", json.dumps(evidence))
+
+    def test_failure_serial_has_bounded_windows_and_rejects_partial_lines(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "guest.serial"
+            path.write_bytes(b"first\n" + b"x" * 8192 + b"\n" + probe.EARLY + b"\n" + probe.LATE)
+            with patch.object(probe, "SERIAL_WINDOW", 128):
+                lines = probe.bounded_serial_lines(path)
+            self.assertEqual(lines[:2], [b"first", None])
+            self.assertIn(probe.EARLY, lines)
+            self.assertNotIn(probe.LATE, lines)
+
+    def test_installer_failure_attaches_private_scratch_observation_before_removal(self):
+        with tempfile.TemporaryDirectory() as work:
+            iso = Path(work) / "verified-input.iso"
+            iso.write_bytes(b"synthetic ISO")
+            args = SimpleNamespace(iso=iso, iso_sha256=probe.file_digest(iso),
+                                   firmware="bios", exercise_install=True)
+
+            def refused_guest(root, args, *, install, release):
+                self.assertTrue(install and release)
+                (root / "guest.serial").write_bytes(probe.EARLY + b"\nprivate=do-not-export\n")
+                with (root / "target.raw").open("r+b") as output:
+                    output.seek(512)
+                    output.write(b"EFI PART")
+                raise probe.Refused("offline-install-late-marker-timeout")
+
+            with patch.object(probe, "prepare_autoinstall_iso"), \
+                    patch.object(probe, "run_guest", side_effect=refused_guest):
+                with self.assertRaisesRegex(probe.Refused, "^offline-install-late-marker-timeout$") as caught:
+                    probe.run(args)
+            observations = caught.exception.observations
+            self.assertTrue(observations["scratch_gpt_observed"])
+            self.assertTrue(observations["early_marker"])
+            self.assertFalse(observations["late_marker"])
+            self.assertEqual(observations["boot_snapshot"], "unseen")
+            self.assertNotIn("do-not-export", json.dumps(observations))
 
     def test_offline_installer_requires_both_markers_and_clean_exit(self):
         with tempfile.TemporaryDirectory() as work:

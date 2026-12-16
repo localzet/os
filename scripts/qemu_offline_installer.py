@@ -35,6 +35,27 @@ FIRMWARE_MARKER = b"LOCALZET_INSTALLED_FIRMWARE="
 ROOT_MARKER = b"LOCALZET_INSTALLED_ROOT_ON_TARGET="
 ESP_MARKER = b"LOCALZET_INSTALLED_ESP_ON_TARGET="
 DETACHED_ATTESTATION_SWITCH = "org.localzet.offline-boot-attestation"
+SERIAL_WINDOW = 512 * 1024
+SNAPSHOT_START = b"=== LOCALZET AUTOINSTALL DIAGNOSTICS ==="
+SNAPSHOT_END = b"=== END LOCALZET AUTOINSTALL DIAGNOSTICS ==="
+EXPECTED_BOOT_FLAGS = {
+    b"boot=casper", b"ds=nocloud", b"autoinstall", b"layerfs-path=localzet-live.squashfs",
+}
+CLOUD_STATES = {b"running", b"done", b"disabled", b"error", b"degraded", b"not run"}
+BACKEND_STATES = {
+    b"STARTING_UP", b"CLOUD_INIT_WAIT", b"EARLY_COMMANDS", b"WAITING",
+    b"NEEDS_CONFIRMATION", b"RUNNING", b"POST_WAIT", b"LATE_COMMANDS",
+    b"DONE", b"ERROR", b"EXITED", b"UU_RUNNING",
+}
+CURTIN_STAGES = {
+    b"initial", b"partitioning", b"formatting", b"extract", b"swap",
+    b"curthooks", b"populate recovery",
+}
+INSTALL_MONITOR_REFUSALS = {
+    "late-marker-before-early", "offline-installer-failed-or-missing-markers",
+    "offline-install-early-marker-timeout", "offline-install-late-marker-timeout",
+    "offline-install-shutdown-timeout",
+}
 TARGET_PCI_ID = "localzet-target"
 SEED_PCI_ID = "localzet-seed"
 QMP_REQUESTS = {
@@ -44,7 +65,11 @@ QMP_REQUESTS = {
 
 
 class Refused(RuntimeError):
-    """Only fixed, non-secret reason labels cross the report boundary."""
+    """Only fixed, non-secret reason labels and facts cross the report boundary."""
+
+    def __init__(self, reason: str, observations: dict | None = None):
+        super().__init__(reason)
+        self.observations = observations
 
 
 @dataclass(frozen=True)
@@ -285,6 +310,109 @@ def connect_monitor(path: Path, process) -> socket.socket:
     raise Refused("qmp-unavailable")
 
 
+def bounded_serial_lines(path: Path) -> list[bytes | None]:
+    with path.open("rb") as stream:
+        end = stream.seek(0, 2)
+        stream.seek(0)
+        if end <= 2 * SERIAL_WINDOW:
+            return normalized_serial_lines(stream.read(2 * SERIAL_WINDOW))[:-1]
+        head = normalized_serial_lines(stream.read(SERIAL_WINDOW))[:-1]
+        stream.seek(end - SERIAL_WINDOW)
+        # Do not join windows or take a partial line from either cut.
+        tail = normalized_serial_lines(stream.read(SERIAL_WINDOW))[1:-1]
+        return head + [None] + tail
+
+
+def observed_install_progress(lines: list[bytes | None]) -> dict:
+    """Summarize private observations; no arbitrary guest text enters the result."""
+    cmdline = None
+    kernel = False
+    snapshot = "unseen"
+    cloud = backend = curtin = apt = "unseen"
+    seed_seen = None
+    section = None
+    for line in lines:
+        if line is None:
+            section = None
+            continue
+        if re.match(rb"^(?:\[\s*\d+(?:\.\d+)?\]\s*)?Linux version ", line):
+            kernel = True
+        if re.match(rb"^(?:\[\s*\d+(?:\.\d+)?\]\s*)?Kernel command line:", line):
+            flags = set(line.partition(b"Kernel command line:")[2].split())
+            cmdline = EXPECTED_BOOT_FLAGS <= flags
+        if line == SNAPSHOT_START:
+            snapshot, section = "partial", ""
+            cloud = backend = curtin = apt = "unseen"
+            seed_seen = None
+            continue
+        if line == SNAPSHOT_END and section is not None:
+            snapshot, section = "complete", None
+            continue
+        if section is None:
+            continue
+        if line == b"--- Cloud-init status ---":
+            section = "cloud"
+        elif line == b"--- NoCloud devices ---":
+            section = "seed"
+            seed_seen = False
+        elif line.startswith(b"--- "):
+            section = ""
+        elif section == "cloud" and line.startswith(b"status: "):
+            state = line.removeprefix(b"status: ").strip()
+            if state in CLOUD_STATES:
+                cloud = state.decode("ascii").replace(" ", "-")
+        elif section == "seed" and re.search(rb'\b(?:LABEL="CIDATA"|CIDATA\s+->)', line, re.I):
+            seed_seen = True
+        match = re.search(rb'/Meta/status_GET: SUCCESS: 200 \{"state": "([A-Z_]{1,30})"', line)
+        if match and match[1] in BACKEND_STATES:
+            backend = match[1].decode("ascii")
+        step = re.fullmatch(rb"---- \[\[ subiquity step ([a-z ]{1,32}) \]\] ----", line.strip())
+        if not step:
+            step = re.search(rb"executing curtin install ([a-z ]{1,32}) step\s*$", line)
+        if step and step[1] in CURTIN_STAGES:
+            curtin = step[1].decode("ascii").replace(" ", "-")
+        if line.endswith(b"Skipping mirror check since network is not available."):
+            apt = "mirror-skipped-no-network"
+        elif line.endswith(b"reverting to an offline install since no primary mirror is usable"):
+            apt = "offline-fallback"
+        elif line.endswith(b"aborting the install since no primary mirror is usable"):
+            apt = "no-usable-mirror-abort"
+
+    return {
+        "sample": "private-serial",
+        "serial_lines": "observed" if any(lines) else "unseen",
+        "kernel_console": kernel,
+        "expected_boot_flags": cmdline,
+        "early_marker": EARLY in lines,
+        "late_marker": LATE in lines,
+        # The guest diagnostic timer fires once at +90s; not a current status.
+        "boot_snapshot": snapshot,
+        "snapshot_cidata": seed_seen,
+        "snapshot_cloud_init": cloud,
+        "snapshot_bootstrap": backend,
+        "snapshot_curtin": curtin,
+        "snapshot_apt": apt,
+    }
+
+
+def collect_install_progress(root: Path) -> dict:
+    try:
+        lines = bounded_serial_lines(root / "guest.serial")
+    except OSError:
+        lines = []
+    summary = observed_install_progress(lines)
+    try:
+        disk = root / "target.raw"
+        if regular_identity(disk)[2] != TARGET_SIZE:
+            raise Refused("unexpected-target-size")
+        with disk.open("rb") as stream:
+            stream.seek(512)
+            summary["scratch_gpt_observed"] = stream.read(8) == b"EFI PART"
+    except (OSError, Refused):
+        summary["scratch_gpt_observed"] = None
+    return summary
+
+
 def monitor_install(process, root: Path, timeout: int) -> None:
     starts = time.monotonic()
     early = late = False
@@ -418,6 +546,12 @@ def run(args) -> dict:
                     (root / "ovmf-vars.fd").unlink()
                     shutil.copyfile(root / "ovmf-template.fd", root / "ovmf-vars.fd")
                 run_guest(root, args, install=False, release=True)
+        except Refused as failure:
+            # run_guest has stopped QEMU; collect only allowlisted facts from its
+            # private serial and the generated scratch file before they vanish.
+            if args.exercise_install and str(failure) in INSTALL_MONITOR_REFUSALS:
+                raise Refused(str(failure), collect_install_progress(root)) from None
+            raise
         finally:
             if regular_identity(canary) != canary_identity or file_digest(canary) != keep:
                 raise Refused("unattached-canary-changed")
@@ -469,7 +603,10 @@ def main() -> int:
     try:
         report = run(args)
     except Refused as error:
-        print(json.dumps({"firmware": args.firmware, "result": "refused", "reason": str(error)}))
+        refusal = {"firmware": args.firmware, "result": "refused", "reason": str(error)}
+        if error.observations is not None:
+            refusal["observations"] = error.observations
+        print(json.dumps(refusal, sort_keys=True))
         return 1
     except (OSError, ValueError, subprocess.SubprocessError):
         print(json.dumps({"firmware": args.firmware, "result": "refused", "reason": "host-input-or-transport-error"}))
