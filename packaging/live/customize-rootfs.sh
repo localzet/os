@@ -269,5 +269,10 @@ if [[ "${LOCALZET_AUTOINSTALL_TEST:-0}" == 1 ]]; then
         install -D -m 0644 "$LOCALZET_REPO/packaging/installer/localzet-autoinstall-diagnostics.timer" \
             "$root/usr/lib/systemd/system/localzet-autoinstall-diagnostics.timer"
         systemctl --root="$root" enable localzet-autoinstall-diagnostics.timer
+        install -D -m 0644 "$LOCALZET_REPO/packaging/installer/autoinstall-progress.py" \
+            "$root/usr/lib/localzet/autoinstall-progress.py"
+        install -D -m 0644 "$LOCALZET_REPO/packaging/installer/localzet-autoinstall-progress.service" \
+            "$root/usr/lib/systemd/system/localzet-autoinstall-progress.service"
+        systemctl --root="$root" enable localzet-autoinstall-progress.service
     fi
 fi
