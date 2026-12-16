@@ -101,7 +101,7 @@ def matches_workflow_predicate(predicate, github, inputs):
 def reviewed_draft_event():
     return {
         "repository": "localzet/os", "event_name": "pull_request", "ref": "refs/pull/235/merge",
-        "event": {"action": "synchronize", "before": "a88052c256fcf71eab9c96f8404b285c8af8043e",
+        "event": {"action": "synchronize", "before": "160a915279369b2ecb0088d1bce35dbdfe7cee48",
                   "after": "next-head",
                   "pull_request": {
                       "number": 235, "draft": True,
