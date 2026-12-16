@@ -54,7 +54,7 @@ CURTIN_STAGES = {
 INSTALL_MONITOR_REFUSALS = {
     "late-marker-before-early", "offline-installer-failed-or-missing-markers",
     "offline-install-early-marker-timeout", "offline-install-late-marker-timeout",
-    "offline-install-shutdown-timeout",
+    "offline-install-shutdown-timeout", "offline-install-confirmed-curthooks-failure",
 }
 TARGET_PCI_ID = "localzet-target"
 SEED_PCI_ID = "localzet-seed"
@@ -63,6 +63,8 @@ QMP_REQUESTS = {
     "query-pci", "query-blockstats", "cont",
 }
 QMP_PROBE_SECONDS = 1.0
+QMP_RUNNING_PROBE_INTERVAL = 15
+TERMINAL_STAGE_MAX_INTERVAL = 60
 QMP_MACHINE_STATES = {
     "running", "prelaunch", "paused", "shutdown", "io-error", "internal-error",
     "watchdog", "guest-panicked",
@@ -74,7 +76,10 @@ OFFLINE_STAGE_PHASES = {
     b"unseen", b"apt-configure", b"curtin-initial", b"curtin-partitioning",
     b"curtin-formatting", b"curtin-extract", b"curtin-swap", b"curtin-curthooks",
     b"curtin-populate-recovery", b"curthooks-packages", b"curthooks-kernel",
-    b"curthooks-bootloader", b"postinstall", b"postinstall-apt-restore",
+    b"curthooks-bootloader", b"curthooks-apt-config", b"curthooks-storage-config",
+    b"curthooks-kernel-final", b"curthooks-swap", b"curthooks-target-config",
+    b"curthooks-system-upgrade", b"curthooks-media-metadata",
+    b"postinstall", b"postinstall-apt-restore",
 }
 OFFLINE_STAGE_OUTCOMES = {b"unseen", b"started", b"completed", b"warned", b"failed"}
 
@@ -388,6 +393,22 @@ def classify_uefi_reads(before, after, status: str) -> dict:
     return observation
 
 
+def report_uefi_reads(before, after, status: str, last_running) -> dict:
+    observation = classify_uefi_reads(before, after, status)
+    checkpoint = "at-refusal"
+    if observation["sample"] != "observed" and last_running is not None:
+        previous = classify_uefi_reads(before, *last_running)
+        if previous["sample"] == "observed":
+            observation = previous
+            checkpoint = "last-running-sample"
+    observation["checkpoint"] = checkpoint if observation["sample"] == "observed" else "unavailable"
+    observation["baseline"] = "observed" if before is not None else "unavailable"
+    observation["machine_at_refusal"] = (
+        status if isinstance(status, str) and status in QMP_MACHINE_STATES else "unavailable"
+    )
+    return observation
+
+
 def bounded_serial_lines(path: Path) -> list[bytes | None]:
     with path.open("rb") as stream:
         end = stream.seek(0, 2)
@@ -401,30 +422,62 @@ def bounded_serial_lines(path: Path) -> list[bytes | None]:
         return head + [None] + tail
 
 
+def parse_offline_stage(line: bytes) -> dict | None:
+    match = re.fullmatch(
+        OFFLINE_STAGE_PREFIX + rb" uptime_s=(0|[1-9][0-9]{0,5}|unknown)"
+        rb" backend=([A-Z_]{1,30}) phase=([a-z-]{1,40}) outcome=([a-z]{1,12})",
+        line,
+    )
+    if not match:
+        return None
+    uptime, backend, phase, outcome = match.groups()
+    if (
+        backend in BACKEND_STATES | {b"UNKNOWN"}
+        and phase in OFFLINE_STAGE_PHASES
+        and outcome in OFFLINE_STAGE_OUTCOMES
+        and (phase != b"unseen" or outcome == b"unseen")
+    ):
+        return {
+            "sample_uptime_s": int(uptime) if uptime != b"unknown" else None,
+            "backend": backend.decode("ascii"), "phase": phase.decode("ascii"),
+            "outcome": outcome.decode("ascii"),
+        }
+    return None
+
+
 def last_offline_stage(lines: list[bytes | None]) -> dict | None:
     for line in reversed(lines):
-        if line is None or not line.startswith(OFFLINE_STAGE_PREFIX + b" "):
-            continue
-        match = re.fullmatch(
-            OFFLINE_STAGE_PREFIX + rb" uptime_s=(0|[1-9][0-9]{0,5}|unknown)"
-            rb" backend=([A-Z_]{1,30}) phase=([a-z-]{1,40}) outcome=([a-z]{1,12})",
-            line,
-        )
-        if not match:
-            continue
-        uptime, backend, phase, outcome = match.groups()
-        if (
-            backend in BACKEND_STATES | {b"UNKNOWN"}
-            and phase in OFFLINE_STAGE_PHASES
-            and outcome in OFFLINE_STAGE_OUTCOMES
-            and (phase != b"unseen" or outcome == b"unseen")
-        ):
-            return {
-                "sample_uptime_s": int(uptime) if uptime != b"unknown" else None,
-                "backend": backend.decode("ascii"), "phase": phase.decode("ascii"),
-                "outcome": outcome.decode("ascii"),
-            }
+        if line is not None and (stage := parse_offline_stage(line)) is not None:
+            return stage
     return None
+
+
+def confirmed_curthooks_failure(lines: list[bytes | None], elapsed: float) -> bool:
+    samples = []
+    for line in reversed(lines):
+        if line is None:
+            # Never infer consecutive samples across a missing capture window.
+            return False
+        if not line.startswith(OFFLINE_STAGE_PREFIX):
+            continue
+        sample = parse_offline_stage(line)
+        if sample is None:
+            return False
+        samples.append(sample)
+        if len(samples) == 2:
+            break
+    if len(samples) != 2:
+        return False
+    latest, previous = samples
+    a, b = previous["sample_uptime_s"], latest["sample_uptime_s"]
+    phase = latest["phase"]
+    return (
+        isinstance(a, int) and isinstance(b, int) and 0 < b - a <= TERMINAL_STAGE_MAX_INTERVAL
+        and -5 <= elapsed - b <= TERMINAL_STAGE_MAX_INTERVAL
+        and (phase == "curtin-curthooks" or phase.startswith("curthooks-"))
+        and previous["phase"] == phase
+        and all(sample["backend"] == "ERROR" and sample["outcome"] == "failed" for sample in samples)
+    )
 
 
 def observed_install_progress(lines: list[bytes | None]) -> dict:
@@ -520,14 +573,16 @@ def collect_install_progress(root: Path) -> dict:
     return summary
 
 
-def monitor_install(process, root: Path, timeout: int) -> None:
+def monitor_install(process, root: Path, timeout: int, *, observe_reads=None) -> None:
     starts = time.monotonic()
+    next_probe = starts
     early = late = False
     while time.monotonic() - starts < timeout:
         serial = root / "guest.serial"
         data = serial.read_bytes() if serial.exists() else b""
         # Require a terminated line rather than a partially written marker.
-        markers = [line for line in normalized_serial_lines(data)[:-1] if line in (EARLY, LATE)]
+        lines = normalized_serial_lines(data)[:-1]
+        markers = [line for line in lines if line in (EARLY, LATE)]
         if markers and markers[0] == LATE:
             raise Refused("late-marker-before-early")
         early = EARLY in markers
@@ -536,9 +591,18 @@ def monitor_install(process, root: Path, timeout: int) -> None:
         if result is not None:
             if result == 0 and early and late:
                 return
-            raise Refused("offline-installer-failed-or-missing-markers")
-        if not early and time.monotonic() - starts >= 300:
+            exit_kind = "clean" if result == 0 else "signal" if result < 0 else "nonzero"
+            raise Refused("offline-installer-failed-or-missing-markers", {"qemu_exit": exit_kind})
+        now = time.monotonic()
+        if early and not late and confirmed_curthooks_failure(lines, now - starts):
+            raise Refused("offline-install-confirmed-curthooks-failure")
+        if not early and now - starts >= 300:
             raise Refused("offline-install-early-marker-timeout")
+        # No probe may postpone a failure decision or add another cont.
+        remaining = starts + (timeout if early else min(300, timeout)) - now
+        if observe_reads is not None and now >= next_probe and remaining > 3 * QMP_PROBE_SECONDS:
+            next_probe = now + QMP_RUNNING_PROBE_INTERVAL
+            observe_reads()
         time.sleep(1)
     if not early:
         raise Refused("offline-install-early-marker-timeout")
@@ -598,21 +662,33 @@ def run_guest(root: Path, args, *, install: bool, release: bool) -> None:
         try:
             track_uefi = install and release and args.firmware == "uefi"
             before_reads = None
+            last_running = None
             if track_uefi:
                 before_reads, _ = sample_block_reads(monitor_path, process, disks, include_status=False)
+
+            def remember_running_reads():
+                nonlocal last_running
+                counts, status = sample_block_reads(monitor_path, process, disks, include_status=True)
+                if counts is not None:
+                    last_running = (counts, status)
+
             with connect_monitor(monitor_path, process) as client, client.makefile("rwb") as stream:
                 check_and_release(QMP(stream), root, disks, before, release=release)
             if release:
                 if install:
                     try:
-                        monitor_install(process, root, args.install_timeout)
+                        monitor_install(process, root, args.install_timeout,
+                                        observe_reads=remember_running_reads if track_uefi else None)
                     except Refused as failure:
                         if track_uefi and str(failure) in INSTALL_MONITOR_REFUSALS:
                             after_reads, status = sample_block_reads(
                                 monitor_path, process, disks, include_status=True,
                             )
                             failure.observations = {
-                                "uefi_block_reads": classify_uefi_reads(before_reads, after_reads, status),
+                                **(failure.observations or {}),
+                                "uefi_block_reads": report_uefi_reads(
+                                    before_reads, after_reads, status, last_running,
+                                ),
                             }
                         raise
                 else:

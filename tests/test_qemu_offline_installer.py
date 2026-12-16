@@ -451,6 +451,78 @@ class OfflineInstallerTests(unittest.TestCase):
             b"LOCALZET_OFFLINE_INSTALL_STAGE uptime_s=unknown backend=UNKNOWN phase=unseen outcome=unseen",
         ])["sample_uptime_s"], None)
 
+    def test_uefi_exit_keeps_the_last_running_read_sample_explicitly_labelled(self):
+        disks = probe.media_layout(Path("/synthetic"), "uefi", install=True)
+        graph = fake_block_reads(disks)
+        before = probe.block_read_counts(disks, graph)
+        graph[1]["stats"]["rd_operations"] += 1
+        running = probe.block_read_counts(disks, graph)
+        result = probe.report_uefi_reads(before, None, "unavailable", (running, "running"))
+        self.assertEqual(result["sample"], "observed")
+        self.assertEqual(result["checkpoint"], "last-running-sample")
+        self.assertEqual(result["machine"], "running")
+        self.assertEqual(result["machine_at_refusal"], "unavailable")
+        self.assertEqual(result["install-media"], "read-observed")
+        self.assertEqual(result["baseline"], "observed")
+        no_baseline = probe.report_uefi_reads(None, None, "unavailable", (running, "running"))
+        self.assertEqual(no_baseline["sample"], "unavailable")
+        self.assertEqual(no_baseline["baseline"], "unavailable")
+        self.assertNotIn("install-media", no_baseline)
+
+    def test_curthooks_terminal_refusal_requires_consecutive_fresh_typed_failures(self):
+        def stage(age, phase="curthooks-media-metadata", outcome="failed", backend="ERROR"):
+            return (
+                f"LOCALZET_OFFLINE_INSTALL_STAGE uptime_s={age} backend={backend} "
+                f"phase={phase} outcome={outcome}"
+            ).encode("ascii")
+
+        prev, newest = stage(100), stage(120)
+        self.assertTrue(probe.confirmed_curthooks_failure([prev, b"private", newest], 126))
+        for lines, elapsed in (
+            ([newest], 126),
+            ([prev, newest], 250),  # stale
+            ([prev, newest], 90),  # future relative to the authorized run
+            ([newest, newest], 126),  # not two samples
+            ([stage(10), newest], 126),
+            ([stage(100, outcome="warned"), newest], 126),
+            ([stage(100, backend="RUNNING"), newest], 126),
+            ([stage(100, "curthooks-kernel"), newest], 126),
+            ([stage(100, "curtin-partitioning"), stage(120, "curtin-partitioning")], 126),
+            ([stage("unknown"), newest], 126),
+            ([prev, b"LOCALZET_OFFLINE_INSTALL_STAGE malformed", newest], 126),
+            ([prev, None, newest], 126),
+        ):
+            with self.subTest(lines=lines, elapsed=elapsed):
+                self.assertFalse(probe.confirmed_curthooks_failure(lines, elapsed))
+
+    def test_curthooks_refuses_early_on_typed_error_but_never_overrides_clean_completion(self):
+        evidence = (
+            b"LOCALZET_OFFLINE_INSTALL_STAGE uptime_s=100 backend=ERROR "
+            b"phase=curtin-curthooks outcome=failed\n"
+            b"LOCALZET_OFFLINE_INSTALL_STAGE uptime_s=120 backend=ERROR "
+            b"phase=curtin-curthooks outcome=failed\n"
+        )
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            serial = root / "guest.serial"
+            serial.write_bytes(probe.EARLY + b"\n" + evidence)
+            with patch.object(probe.time, "monotonic", side_effect=[0, 126, 126]), \
+                    patch.object(probe.time, "sleep") as sleep:
+                with self.assertRaisesRegex(probe.Refused, "confirmed-curthooks-failure"):
+                    probe.monitor_install(SimpleNamespace(poll=lambda: None), root, 1800)
+            sleep.assert_not_called()
+            serial.write_bytes(probe.EARLY + b"\n" + evidence + probe.LATE + b"\n")
+            probe.monitor_install(SimpleNamespace(poll=lambda: 0), root, 1)
+
+    def test_process_exit_evidence_is_an_enum_not_a_raw_return_code(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            for rc, category in ((0, "clean"), (7, "nonzero"), (-9, "signal")):
+                with self.subTest(category=category):
+                    with self.assertRaisesRegex(probe.Refused, "^offline-installer-failed-or-missing-markers$") as caught:
+                        probe.monitor_install(SimpleNamespace(poll=lambda: rc), root, 1)
+                    self.assertEqual(caught.exception.observations, {"qemu_exit": category})
+
     def test_failure_serial_reports_only_allowlisted_observations(self):
         lines = [
             b"[    0.000000] Linux version 6.0 private-build-field",
