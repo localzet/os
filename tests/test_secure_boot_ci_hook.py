@@ -76,7 +76,7 @@ class SecureBootCiHookTests(unittest.TestCase):
             "github.event.pull_request.base.repo.full_name == 'localzet/os' && "
             "github.event.pull_request.base.ref == 'main' && "
             "github.event.after == github.event.pull_request.head.sha && "
-            "github.event.before == '5693205a67384c9206ceed3091bfe95db619d221')"
+            "github.event.before == 'd4a38b497f235e85e964c735aa1bf43e81d43158')"
         )
         self.assertEqual(selector, "${{ github.repository == 'localzet/os' && ( "
                          + manual + " || " + exact_draft + " ) }}")

@@ -464,6 +464,13 @@ def preview_evidence(lines: list[bytes | None], release: bytes, trusted: dict[st
     return proof[1].decode("ascii")
 
 
+def preview_serial_phase(lines: list[bytes | None]) -> int:
+    # Только фиксированные стадии; содержимое гостевой консоли не выводится.
+    if PREVIEW_READY in lines:
+        return 2
+    return 1 if lines else 0
+
+
 def run_guest(root: Path, iso: Path, accel: str, timeout: int, release: bytes,
               trusted: dict[str, str]) -> str:
     command, media = preview_command(root, iso, accel)
@@ -471,6 +478,7 @@ def run_guest(root: Path, iso: Path, accel: str, timeout: int, release: bytes,
     if len(set(entry[:2] for entry in initial)) != 3:
         raise Refused("aliased-preview-backings")
     deadline = time.monotonic() + timeout
+    serial_phase = 0
     with subprocess.Popen(command, cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
         try:
             with connect_monitor(root / "qmp.sock", process) as monitor, monitor.makefile("rwb") as stream:
@@ -478,12 +486,15 @@ def run_guest(root: Path, iso: Path, accel: str, timeout: int, release: bytes,
             while time.monotonic() < deadline:
                 if process.poll() is not None:
                     raise Refused("secure-preview-qemu-exited")
-                result = preview_evidence(bounded_serial_lines(root / "guest.serial"), release, trusted)
+                lines = bounded_serial_lines(root / "guest.serial")
+                serial_phase = max(serial_phase, preview_serial_phase(lines))
+                result = preview_evidence(lines, release, trusted)
                 if result:
                     break
                 time.sleep(1)
             else:
-                raise Refused("secure-preview-proof-timeout")
+                phase = ("no-complete-serial", "serial-without-preview", "preview-without-proof")[serial_phase]
+                raise Refused(f"secure-preview-proof-timeout:{phase}")
         finally:
             if process.poll() is None:
                 process.terminate()

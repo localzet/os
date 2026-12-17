@@ -51,6 +51,12 @@ class Qmp:
 
 
 class SecureBootPreviewTests(unittest.TestCase):
+    def test_timeout_serial_stage_is_bounded_and_exact(self):
+        self.assertEqual(host.preview_serial_phase([]), 0)
+        self.assertEqual(host.preview_serial_phase([None, b"private text"]), 1)
+        self.assertEqual(host.preview_serial_phase([host.PREVIEW_READY + b" extra"]), 1)
+        self.assertEqual(host.preview_serial_phase([b"boot", host.PREVIEW_READY]), 2)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
