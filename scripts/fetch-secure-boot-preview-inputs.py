@@ -95,6 +95,12 @@ def fetch(url: str, destination: Path, *, maximum: int,
           expected: tuple[int | None, str] | None = None, duration: int = 120) -> str:
     if not approved_url(url):
         raise Refused("unapproved-canonical-endpoint")
+    # Destination names are fixed by stage(), never taken from responses.
+    asset = {
+        "InRelease": "archive-release", "Packages.xz": "archive-index",
+        "ovmf.deb": "ovmf-package", "SHA256SUMS": "cd-checksums",
+        "SHA256SUMS.gpg": "cd-signature", proof.UBUNTU_ISO: "cd-iso",
+    }.get(destination.name, "unknown")
     deadline = time.monotonic() + duration
     opener = request.build_opener(request.ProxyHandler({}), RestrictedRedirects())
     req = request.Request(url, method="GET", headers={"Accept-Encoding": "identity"})
@@ -105,8 +111,14 @@ def fetch(url: str, destination: Path, *, maximum: int,
                     response.headers.get("Content-Encoding", "identity") != "identity"):
                 raise Refused("unexpected-canonical-response")
             return copy_checked(response, destination, maximum=maximum, deadline=deadline, expected=expected)
-    except (error.URLError, OSError):
-        raise Refused("canonical-input-transport") from None
+    except error.HTTPError as failure:
+        status = failure.code
+        kind = f"http-{status}" if isinstance(status, int) and 100 <= status <= 599 else "http"
+        raise Refused(f"canonical-input-transport:{asset}:{kind}") from None
+    except error.URLError:
+        raise Refused(f"canonical-input-transport:{asset}:connection") from None
+    except OSError:
+        raise Refused(f"canonical-input-transport:{asset}:io") from None
 
 
 def signed_index_checks(release: bytes) -> dict[str, tuple[int, str]]:
