@@ -101,7 +101,7 @@ def matches_workflow_predicate(predicate, github, inputs):
 def reviewed_draft_event():
     return {
         "repository": "localzet/os", "event_name": "pull_request", "ref": "refs/pull/235/merge",
-        "event": {"action": "synchronize", "before": "d4a38b497f235e85e964c735aa1bf43e81d43158",
+        "event": {"action": "synchronize", "before": "615e3b9a8e09cfdd685191764377d3b15236709b",
                   "after": "next-head",
                   "pull_request": {
                       "number": 235, "draft": True,
@@ -177,6 +177,7 @@ class OfflineInstallerTests(unittest.TestCase):
             (("ref",), "refs/pull/236/merge"),
             (("event", "action"), "opened"),
             (("event", "before"), "subsequent-push"),
+            (("event", "before"), "d4a38b497f235e85e964c735aa1bf43e81d43158"),
             (("event", "before"), "5693205a67384c9206ceed3091bfe95db619d221"),
             (("event", "before"), "80a14e66328b14e71ed7209a413d7ff4e3f16fb1"),
             (("event", "before"), "160a915279369b2ecb0088d1bce35dbdfe7cee48"),

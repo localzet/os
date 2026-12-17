@@ -458,9 +458,12 @@ def preview_evidence(lines: list[bytes | None], release: bytes, trusted: dict[st
     proof = PROOF.fullmatch(proofs[0])
     if not proof:
         raise Refused("guest-secure-boot-unproven")
-    if proof[2] != release or tuple(proof[i].decode("ascii") for i in range(3, 7)) != tuple(
-            trusted[name] for name, _ in KEYS):
-        raise Refused("guest-kernel-or-enrollment-mismatch")
+    # Report only fixed categories, never guest-provided values or key digests.
+    differences = ["kernel"] if proof[2] != release else []
+    differences.extend(name for i, (name, _) in enumerate(KEYS, 3)
+                       if proof[i].decode("ascii") != trusted[name])
+    if differences:
+        raise Refused("guest-kernel-or-enrollment-mismatch:" + ",".join(differences))
     return proof[1].decode("ascii")
 
 

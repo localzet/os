@@ -97,10 +97,13 @@ class SecureBootPreviewTests(unittest.TestCase):
         for lines in ([evidence], [evidence, host.PREVIEW_READY], [host.PREVIEW_READY, evidence, evidence]):
             with self.assertRaisesRegex(host.Refused, "unexpected-preview-evidence-order"):
                 host.preview_evidence(lines, b"7.0.0-30-generic", trusted)
-        with self.assertRaisesRegex(host.Refused, "guest-kernel-or-enrollment-mismatch"):
+        with self.assertRaisesRegex(host.Refused, "^guest-kernel-or-enrollment-mismatch:kernel$"):
             host.preview_evidence([host.PREVIEW_READY, evidence], b"7.0.0-31-generic", trusted)
-        with self.assertRaisesRegex(host.Refused, "guest-kernel-or-enrollment-mismatch"):
+        with self.assertRaisesRegex(host.Refused, "^guest-kernel-or-enrollment-mismatch:db$"):
             host.preview_evidence([host.PREVIEW_READY, evidence], b"7.0.0-30-generic",
+                                  {**trusted, "db": "0" * 64})
+        with self.assertRaisesRegex(host.Refused, "^guest-kernel-or-enrollment-mismatch:kernel,db$"):
+            host.preview_evidence([host.PREVIEW_READY, evidence], b"7.0.0-31-generic",
                                   {**trusted, "db": "0" * 64})
 
     def test_guest_fails_closed_on_disabled_setup_audit_mok_lockdown_and_key_shape(self):
