@@ -42,7 +42,7 @@ jobs:
            github.event.pull_request.base.repo.full_name == 'localzet/os' &&
            github.event.pull_request.base.ref == 'main' &&
            github.event.after == github.event.pull_request.head.sha &&
-           github.event.before == '80a14e66328b14e71ed7209a413d7ff4e3f16fb1')
+           github.event.before == 'f88a5be651171a4566391671bc2b9373633bf798')
         ) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 75

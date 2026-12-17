@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 
 import yaml
 
@@ -30,6 +31,22 @@ class SecureBootCiHookTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
+
+    def test_transport_refusals_report_only_fixed_asset_and_kind(self):
+        target = self.root / "SHA256SUMS"
+        url = "https://releases.ubuntu.com/26.04.1/SHA256SUMS"
+        failures = (
+            (HTTPError(url, 404, "sensitive response text", {}, None), "http-404"),
+            (URLError("sensitive connection text"), "connection"),
+            (OSError("sensitive path text"), "io"),
+        )
+        for failure, kind in failures:
+            with self.subTest(kind=kind), patch.object(fetcher.request, "build_opener") as opener:
+                opener.return_value.open.side_effect = failure
+                with self.assertRaises(fetcher.Refused) as refused:
+                    fetcher.fetch(url, target, maximum=256)
+                self.assertEqual(str(refused.exception), f"canonical-input-transport:cd-checksums:{kind}")
+                self.assertFalse(target.exists())
 
     def test_isolated_default_off_job_requires_manual_or_exact_reviewed_draft(self):
         path = REPO / ".github/workflows/secure-boot-preview.yml"
@@ -59,7 +76,7 @@ class SecureBootCiHookTests(unittest.TestCase):
             "github.event.pull_request.base.repo.full_name == 'localzet/os' && "
             "github.event.pull_request.base.ref == 'main' && "
             "github.event.after == github.event.pull_request.head.sha && "
-            "github.event.before == '80a14e66328b14e71ed7209a413d7ff4e3f16fb1')"
+            "github.event.before == 'f88a5be651171a4566391671bc2b9373633bf798')"
         )
         self.assertEqual(selector, "${{ github.repository == 'localzet/os' && ( "
                          + manual + " || " + exact_draft + " ) }}")
