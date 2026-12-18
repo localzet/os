@@ -44,3 +44,25 @@ release gate.
   check. This is not a passing Secure Boot test. The next comparison must
   explain the firmware-to-guest `db` difference without accepting a guest-provided
   value as the trust reference or skipping any enrollment check.
+
+### Diskless Secure Boot follow-up
+
+[The follow-up preview](https://github.com/localzet/os/actions/runs/50262763442)
+reported `db:post-stop-varstore-db-differs`. The decoded disposable variable
+store also differs from the signed template for `db`; this is not merely a
+mismatch in the guest report. The category alone does not establish whether an
+entry was added or removed, rewritten or reordered, or which component changed
+it. It does not establish loss of Secure Boot enforcement or authorize a new
+trust reference.
+
+For the remaining diagnostic, use separate disposable copies of the same
+authenticated firmware and compare the EFI signature-list structure before and
+after each diskless boot (firmware-only control and stock Ubuntu media before
+comparing the Localzet preview). Report only structural categories and bounded
+counts, not certificates or raw variable contents. Keep the existing mismatch
+refusal regardless of the diagnostic result. Do not retry interactive disk
+selection or finish an installation as part of this test.
+
+[The independent installation run](https://github.com/localzet/os/actions/runs/50262763448)
+again passed the isolated offline install and detached TTY/PAM login in BIOS and
+UEFI; interactive discovery still refused at `review-target`.
