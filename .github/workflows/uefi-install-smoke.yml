@@ -101,7 +101,7 @@ jobs:
             github.event.pull_request.head.ref == 'fix/installer-gtk-live-activation' &&
             github.event.pull_request.base.repo.full_name == 'localzet/os' && github.event.pull_request.base.ref == 'main' &&
             github.event.after == github.event.pull_request.head.sha &&
-            github.event.before == '615e3b9a8e09cfdd685191764377d3b15236709b')
+            github.event.before == 'efbd897ded499513cf89c7c6190ba572a6073548')
         )
       ) && 180 || 90 }}
     env:
@@ -118,7 +118,7 @@ jobs:
               github.event.pull_request.head.ref == 'fix/installer-gtk-live-activation' &&
               github.event.pull_request.base.repo.full_name == 'localzet/os' && github.event.pull_request.base.ref == 'main' &&
               github.event.after == github.event.pull_request.head.sha &&
-              github.event.before == '615e3b9a8e09cfdd685191764377d3b15236709b')
+              github.event.before == 'efbd897ded499513cf89c7c6190ba572a6073548')
           )
         ) && '1' || '0' }}
       LOCALZET_DISPOSABLE_OFFLINE_TTY_LOGIN: >-
@@ -133,7 +133,7 @@ jobs:
               github.event.pull_request.head.ref == 'fix/installer-gtk-live-activation' &&
               github.event.pull_request.base.repo.full_name == 'localzet/os' && github.event.pull_request.base.ref == 'main' &&
               github.event.after == github.event.pull_request.head.sha &&
-              github.event.before == '615e3b9a8e09cfdd685191764377d3b15236709b')
+              github.event.before == 'efbd897ded499513cf89c7c6190ba572a6073548')
           )
         ) && '1' || '0' }}
       LOCALZET_DISPOSABLE_PAUSED_FAULT_PROOF: >-
@@ -148,7 +148,7 @@ jobs:
               github.event.pull_request.head.ref == 'fix/installer-gtk-live-activation' &&
               github.event.pull_request.base.repo.full_name == 'localzet/os' && github.event.pull_request.base.ref == 'main' &&
               github.event.after == github.event.pull_request.head.sha &&
-              github.event.before == '615e3b9a8e09cfdd685191764377d3b15236709b')
+              github.event.before == 'efbd897ded499513cf89c7c6190ba572a6073548')
           )
         ) && '1' || '0' }}
     steps:

@@ -88,6 +88,21 @@ class SecureBootPreviewTests(unittest.TestCase):
             variables.append({"name": name, "guid": guid, "attr": 0x27, "data": value.hex()})
         return {"version": 2, "variables": variables}
 
+    def test_db_refusal_classifies_only_fixed_post_stop_states(self):
+        trusted = {name: "0" * 64 for name, _ in host.KEYS}
+        root = Path("/not-accessed")
+        cases = [
+            (trusted, "post-stop-varstore-matches-stock"),
+            ({**trusted, "db": "1" * 64}, "post-stop-varstore-db-differs"),
+            ({**trusted, "PK": "1" * 64}, "post-stop-varstore-other-difference"),
+        ]
+        for store, expected in cases:
+            with patch.object(host, "varstore_keys", return_value=store) as decode:
+                self.assertEqual(host.db_refusal_detail(root, trusted), expected)
+                decode.assert_called_once_with(root, root / "ovmf-vars.fd", "db-refusal")
+        with patch.object(host, "varstore_keys", side_effect=ValueError("not for logs")):
+            self.assertEqual(host.db_refusal_detail(root, trusted), "post-stop-varstore-unreadable")
+
     def test_guest_observes_runtime_and_host_binds_the_stock_auth_variables(self):
         trusted = host.enrolled_keys(self.guest_fixture())
         evidence = guest.attest(self.root, "7.0.0-30-generic").encode()

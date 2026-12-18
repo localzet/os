@@ -518,6 +518,20 @@ def varstore_keys(root: Path, store: Path, label: str) -> dict[str, str]:
     return enrolled_keys(json.loads(limited(output, 4 * 1024**2)))
 
 
+def db_refusal_detail(root: Path, trusted: dict[str, str]) -> str:
+    # Called only after QEMU stops on a db mismatch. Never promote this copy
+    # to the trust reference or report variable contents, paths or digests.
+    try:
+        stored = varstore_keys(root, root / "ovmf-vars.fd", "db-refusal")
+    except (Refused, OSError, ValueError):
+        return "post-stop-varstore-unreadable"
+    if stored == trusted:
+        return "post-stop-varstore-matches-stock"
+    if all(stored[name] == trusted[name] for name, _ in KEYS if name != "db"):
+        return "post-stop-varstore-db-differs"
+    return "post-stop-varstore-other-difference"
+
+
 def execute(args) -> dict:
     stock, preview = input_file(args.upstream), input_file(args.preview)
     if stock == preview or file_digest(preview) != args.iso_sha256:
@@ -546,7 +560,12 @@ def execute(args) -> dict:
             raise Refused("verified-iso-changed-during-inspection")
         shutil.copyfile(code, root / "ovmf-code.fd")
         shutil.copyfile(template, root / "ovmf-vars.fd")
-        lockdown = run_guest(root, preview, args.accel, args.timeout, kernel, trusted)
+        try:
+            lockdown = run_guest(root, preview, args.accel, args.timeout, kernel, trusted)
+        except Refused as failure:
+            if str(failure) != "guest-kernel-or-enrollment-mismatch:db":
+                raise
+            raise Refused(f"{failure}:{db_refusal_detail(root, trusted)}") from None
         if varstore_keys(root, root / "ovmf-vars.fd", "after") != trusted:
             raise Refused("firmware-enrollment-changed")
         if file_digest(preview) != args.iso_sha256 or file_digest(root / "ovmf-code.fd") != file_digest(code):
