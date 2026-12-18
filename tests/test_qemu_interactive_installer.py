@@ -200,6 +200,17 @@ class InteractiveDiscoveryTests(unittest.TestCase):
                              "unavailable-guest-exit")
         sleep.assert_not_called()
 
+    def test_refusal_reports_only_known_protected_comparator_reasons(self):
+        record = {"type": "post-handoff-attestation-refused", "code": "protected-action-drift",
+                  "groups": [{"equivalence_refusal": "stat-write-discard-flush"},
+                             {"equivalence_refusal": "private-path\\n::warning::"},
+                             {"equivalence_refusal": "stat-in-flight"},
+                             {"equivalence_refusal": ["stat-format"]}, None]}
+        self.assertEqual(interactive.review_drift_reason_codes([record, record]),
+                         ["stat-in-flight", "stat-write-discard-flush"])
+        self.assertEqual(interactive.review_drift_reason_codes([record | {"groups": [None] * 65}]), [])
+        self.assertEqual(interactive.review_drift_reason_codes([record | {"code": "unexpected"}]), [])
+
     def test_review_target_refusal_remains_the_original_failure_even_after_observation(self):
         for observation in ("protected-drift-observed", "independent-attestation-observed",
                             "unavailable-timeout", OSError("read failure")):
@@ -209,7 +220,8 @@ class InteractiveDiscoveryTests(unittest.TestCase):
                 original = RuntimeError(interactive.REVIEW_TARGET_REFUSAL)
                 control.call.side_effect = original
                 with patch.object(interactive, "wait_for_review_refusal_evidence") as wait, \
-                     patch("builtins.print") as log:
+                     patch("builtins.print") as log, \
+                     patch.object(interactive, "read_evidence", return_value=[]):
                     if isinstance(observation, OSError):
                         wait.side_effect = observation
                     else:

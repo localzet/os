@@ -251,6 +251,29 @@ def wait_for_review_refusal_evidence(path, process, timeout=REVIEW_REFUSAL_EVIDE
     return "unavailable-timeout"
 
 
+REVIEW_DRIFT_REASON_CODES = frozenset({
+    "devlinks-format", "devlinks-membership", "stat-format", "stat-in-flight",
+    "stat-write-discard-flush", "stat-read-counter-regressed",
+})
+
+
+def review_drift_reason_codes(records):
+    """Report only classified public enums, never guest-provided values."""
+    codes = set()
+    for record in records:
+        if (record.get("type") != "post-handoff-attestation-refused"
+                or record.get("code") != "protected-action-drift"):
+            continue
+        groups = record.get("groups")
+        if not isinstance(groups, list) or not 1 <= len(groups) <= 64:
+            continue
+        for group in groups:
+            value = group.get("equivalence_refusal") if isinstance(group, dict) else None
+            if isinstance(value, str) and value in REVIEW_DRIFT_REASON_CODES:
+                codes.add(value)
+    return sorted(codes)
+
+
 def prepare_handoff_and_preserve_refusal(agent, evidence_file, process, report):
     try:
         return agent.call("installer_prepare_test", timeout=INSTALLER_GUEST_FLOW_TIMEOUT)
@@ -271,6 +294,14 @@ def prepare_handoff_and_preserve_refusal(agent, evidence_file, process, report):
                 # The report is still saved in the artifact. Surface only a
                 # fixed outcome in CI so the refusal can be triaged from logs.
                 print(f"review-target independent observation: {observation}", flush=True)
+            if observation == "protected-drift-observed":
+                try:
+                    codes = review_drift_reason_codes(read_evidence(evidence_file))
+                except OSError:
+                    codes = []
+                if codes:
+                    report["protected_drift_reason_codes"] = codes
+                    print("review-target protected changes: " + ",".join(codes), flush=True)
         raise
 
 
