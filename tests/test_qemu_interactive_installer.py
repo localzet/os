@@ -208,7 +208,8 @@ class InteractiveDiscoveryTests(unittest.TestCase):
                 path = Path("unused")
                 original = RuntimeError(interactive.REVIEW_TARGET_REFUSAL)
                 control.call.side_effect = original
-                with patch.object(interactive, "wait_for_review_refusal_evidence") as wait:
+                with patch.object(interactive, "wait_for_review_refusal_evidence") as wait, \
+                     patch("builtins.print") as log:
                     if isinstance(observation, OSError):
                         wait.side_effect = observation
                     else:
@@ -217,8 +218,10 @@ class InteractiveDiscoveryTests(unittest.TestCase):
                         interactive.prepare_handoff_and_preserve_refusal(control, path, process, report)
                     self.assertIs(refused.exception, original)
                     wait.assert_called_once_with(path, process)
-                self.assertEqual(report["review_refusal_observation"],
-                                 "unavailable-read" if isinstance(observation, OSError) else observation)
+                expected = "unavailable-read" if isinstance(observation, OSError) else observation
+                self.assertEqual(report["review_refusal_observation"], expected)
+                log.assert_called_once_with(f"review-target independent observation: {expected}",
+                                            flush=True)
                 control.call.assert_called_once_with(
                     "installer_prepare_test", timeout=interactive.INSTALLER_GUEST_FLOW_TIMEOUT,
                 )

@@ -265,6 +265,12 @@ def prepare_handoff_and_preserve_refusal(agent, evidence_file, process, report):
                 )
             except OSError:
                 report["review_refusal_observation"] = "unavailable-read"
+            observation = report["review_refusal_observation"]
+            if observation in {"protected-drift-observed", "independent-attestation-observed",
+                               "unavailable-timeout", "unavailable-guest-exit", "unavailable-read"}:
+                # The report is still saved in the artifact. Surface only a
+                # fixed outcome in CI so the refusal can be triaged from logs.
+                print(f"review-target independent observation: {observation}", flush=True)
         raise
 
 
