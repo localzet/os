@@ -8,6 +8,7 @@ NIC, custom key enrollment, direct kernel boot or raw evidence upload.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import hashlib
 import json
 import os
@@ -239,6 +240,48 @@ def enrolled_keys(data: dict) -> dict[str, str]:
             raise Refused("invalid-stock-authenticated-enrollment")
         output[name] = hashlib.sha256(struct.pack("<I", 0x27) + bytes.fromhex(value)).hexdigest()
     return output
+
+
+def signature_list_entries(data: bytes):
+    """Parse EFI_SIGNATURE_LIST for diagnostics only, never for trust."""
+    if not 28 <= len(data) <= 1024**2:
+        raise ValueError("invalid signature database size")
+    entries = Counter()
+    offset = lists = count = 0
+    while offset < len(data):
+        if len(data) - offset < 28 or lists >= 2048:
+            raise ValueError("invalid signature list header")
+        size, header, entry = struct.unpack_from("<III", data, offset + 16)
+        if not 28 <= size <= len(data) - offset or header > size - 28 or entry <= 16:
+            raise ValueError("invalid signature list sizes")
+        start, end = offset + 28 + header, offset + size
+        if start == end or (end - start) % entry or count + (end - start) // entry > 32768:
+            raise ValueError("invalid signature list entries")
+        kind = data[offset:offset + 16]
+        header_digest = hashlib.sha256(data[offset + 28:start]).digest()
+        for pos in range(start, end, entry):
+            # Include owner GUID and payload; use fixed-size internal keys.
+            entries[(kind, header_digest, hashlib.sha256(data[pos:pos + entry]).digest())] += 1
+            count += 1
+        offset = end
+        lists += 1
+    return entries
+
+
+def signature_db_change(before: bytes, after: bytes) -> str:
+    """Return a fixed diagnostic label; never emit keys, owners or digests."""
+    try:
+        baseline, observed = signature_list_entries(before), signature_list_entries(after)
+    except ValueError:
+        return "db-structure-unreadable"
+    if before == after:
+        return "db-bytes-identical"
+    if baseline == observed:
+        return "db-order-or-grouping-changed"
+    added, removed = bool(observed - baseline), bool(baseline - observed)
+    if added and removed:
+        return "db-records-added-and-removed"
+    return "db-records-added" if added else "db-records-removed"
 
 
 def catalog_extent(text: str, iso_size: int) -> tuple[int, int]:

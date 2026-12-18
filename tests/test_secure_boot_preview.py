@@ -103,6 +103,31 @@ class SecureBootPreviewTests(unittest.TestCase):
         with patch.object(host, "varstore_keys", side_effect=ValueError("not for logs")):
             self.assertEqual(host.db_refusal_detail(root, trusted), "post-stop-varstore-unreadable")
 
+    def test_signature_db_change_reports_only_structural_categories(self):
+        def make_list(*records):
+            return b"t" * 16 + struct.pack("<III", 28 + 20 * len(records), 0, 20) + b"".join(records)
+
+        a = b"a" * 20
+        b = b"b" * 20
+        c = b"c" * 20
+        baseline = make_list(a, b)
+        cases = (
+            (baseline, "db-bytes-identical"),
+            (make_list(b, a), "db-order-or-grouping-changed"),
+            (make_list(a) + make_list(b), "db-order-or-grouping-changed"),
+            (make_list(a, b, b), "db-records-added"),
+            (make_list(a), "db-records-removed"),
+            (make_list(a, c), "db-records-added-and-removed"),
+            (baseline[:-1], "db-structure-unreadable"),
+            (baseline + b"x", "db-structure-unreadable"),
+            (b"t" * 16 + struct.pack("<III", 28, 0, 0), "db-structure-unreadable"),
+            (b"t" * 16 + struct.pack("<III", 28, 1, 20), "db-structure-unreadable"),
+        )
+        for observed, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertEqual(host.signature_db_change(baseline, observed), expected)
+
+
     def test_guest_observes_runtime_and_host_binds_the_stock_auth_variables(self):
         trusted = host.enrolled_keys(self.guest_fixture())
         evidence = guest.attest(self.root, "7.0.0-30-generic").encode()
