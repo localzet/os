@@ -190,3 +190,96 @@ candidate has passed 517 repository tests, four installer UI contract tests,
 shell syntax checks locally. The fresh BIOS/UEFI runtime run at this commit is
 still pending; do not mark the interactive installer accepted or enable
 physical installation before inspecting those results and the actual frames.
+
+## #567: Live chooser activation blocked before disk selection
+
+[Run #567](https://github.com/localzet/os/actions/runs/49035019480) on
+`8a669b1` passed the separate BIOS and UEFI autoinstall and detached boot
+checks; both full control-image hashes matched before and after. The
+[interactive evidence](https://github.com/localzet/os/actions/runs/49035019480/artifacts/16645576609)
+shows a crash reporter on UEFI and an authentication prompt for crash
+diagnostics on BIOS. Neither reached the target selector. In each guest
+all four whole-image hashes matched, no final confirmation was sent, and
+the completed backend snapshot was missing.
+
+Source review found that GTK activation referenced a nonexistent
+`_update_action_state` callback. The candidate binds the existing
+`_refresh_action_state`, retains each actual disk row rather than its
+transient Python ID, and clears stale plan/consent on a changed or rejected
+selection. Headless regression tests exercise these paths; they do not
+substitute for real QMP evidence. Fresh interactive, partition-plan,
+cancellation, backend and hardware acceptance remain outstanding.
+
+## #568: chooser opens in both modes; GTK4 test state mismatch
+
+[Run #568](https://github.com/localzet/os/actions/runs/49549860903)
+([interactive evidence](https://github.com/localzet/os/actions/runs/49549860903/artifacts/16886813073))
+shows real BIOS and UEFI QMP frames with the Localzet chooser open, the fixed
+`LZ_UI_TARGET` row visible but not selected, and the acknowledgement
+disabled. Both interactive runs stopped with `fixed disposable target row is
+not enabled`. The tolerated BIOS step is not a pass. All four disposable
+disk SHA-256 values match before/after in both cases; neither run sent final
+confirmation. Both automatic installation and detached boot checks passed,
+with unchanged non-target controls.
+
+GTK 4.22 maps its disabled state to AT-SPI `SENSITIVE`, not `ENABLED`. The
+isolated test now uses GTK's exact parent selection interface, checks the
+selected serial and current acknowledgement, and captures the unselected
+chooser and the serial-bound wipe warning by QMP. A bounded Tab sequence
+stays within the verified active chooser; Space may reach only the focused
+unchecked warning for `LZ_UI_TARGET`. Final review still requires that exact
+checked warning and the fixed disposable account; the final Ubuntu Install
+button is never activated. The new runtime result is pending. This change
+does not extend the installer disk policy or verify the physical write boundary.
+
+## #569: explicit serial selection and warning observed
+
+[Run #569](https://github.com/localzet/os/actions/runs/49564747886)
+([interactive evidence](https://github.com/localzet/os/actions/runs/49564747886/artifacts/16894182983))
+captured the chooser with no target selected and a later frame showing only
+`LZ_UI_TARGET` highlighted, its exact persistent serial, and the unchecked
+Russian wipe warning. Both BIOS and UEFI stopped before keyboard input with
+`expected one visible 'Open final review' control; found 0`. All four whole
+disk SHA-256 values match before/after in both guests. No final confirmation
+or post-handoff backend storage snapshot was observed.
+
+GTK 4 computes the accessible name of the review button from its own label
+and those of the account inputs from their mnemonic labels, ahead of the
+test's English overrides. The isolated test now matches the exact localized
+button and input names, still requiring a unique button, the checked warning
+for the exact selected disposable disk and an active Localzet window. The
+new runtime result is pending. These screenshots do not prove the planned
+partition or bootloader writes, cancellation, or physical readiness.
+
+The experimental Live handoff now refuses disks with a detected partition
+table, filesystem/partition identifier, existing partitions or incomplete
+signature facts. It rechecks the uniquely serial-bound blank layout both
+before hashing the password and immediately before staging the root-only
+configuration. This limits the development flow to unused disks; it is not
+a protection against changes after staging or a physical write-boundary
+validation. Mounted, read-only and encrypted devices remain blocked.
+
+## #577: configure the genuine Bootstrap source before opening the chooser
+
+[Run #577](https://github.com/localzet/os/actions/runs/49651339980) reached
+`WAITING` and interactive mode in BIOS and UEFI, but all three storage
+queries remained `PROBING`. No Localzet handoff or final confirmation ran;
+all four disposable disk hashes matched in each VM. Both separate automated
+installs booted without the ISO with unchanged control disks.
+
+Bootstrap 665's [source model](https://github.com/canonical/ubuntu-desktop-provision/blob/fc9a9699bc775fc1d4fbabc74322e1d5fc3b1ff8/apps/ubuntu_bootstrap/lib/pages/source/source_model.dart)
+saves the install source on the preceding software page. The pinned
+[Subiquity probe](https://github.com/canonical/subiquity/blob/e3ba1544aea0f861ab28e3dd3952737bf0bd151c/subiquity/server/controllers/filesystem.py#L462-L508)
+cannot complete guided readiness first. The CI path now follows only genuine
+Bootstrap onboarding up to the *first view* of its storage page. It never
+selects a native storage mode, advances from that page, or simulates source
+configuration. The unchanged preflight also requires read-only evidence of
+the exact `localzet-desktop` source before opening the separate Localzet
+chooser.
+
+This adds no new product automation: for the experimental live handoff, first
+complete native Bootstrap onboarding through the software page, then open
+the Localzet chooser at the unmodified storage screen. Do not select or advance
+native storage. The new route still requires fresh BIOS and UEFI CI. It is
+not an acceptance of the final review, write boundary, cancellation, or
+physical-disk installation.

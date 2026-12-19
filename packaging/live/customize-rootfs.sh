@@ -5,6 +5,29 @@ root="$(realpath -e -- "$1")"
 [[ "$root" != / && -n "${LOCALZET_REPO:-}" && -f "${LOCALZET_DESKTOP_DEB:-}" ]] || exit 2
 profile="${LOCALZET_ROOTFS_PROFILE:-install}"
 [[ "$profile" == install || "$profile" == live ]] || { echo "Unknown rootfs profile" >&2; exit 2; }
+installer_mode="${LOCALZET_LIVE_INSTALLER_MODE:-none}"
+secure_preview="${LOCALZET_SECURE_BOOT_PREVIEW_TEST:-0}"
+case "$secure_preview" in
+    0) ;;
+    1)
+        [[ "$profile" == live && "$installer_mode" == none && "${LOCALZET_DISPOSABLE_VM:-}" == 1 \
+            && "${LOCALZET_BASE_ISO_VERIFIED:-}" == 1 && "${LOCALZET_LIVE_VISUAL_TEST:-0}" == 1 ]] || {
+            echo "Secure Boot evidence is only for an explicitly disposable verified Live preview" >&2; exit 2;
+        }
+        ;;
+    *) echo "Invalid Secure Boot preview test mode" >&2; exit 2 ;;
+esac
+if [[ "$profile" == install ]]; then
+    [[ "$installer_mode" == none ]] || { echo "Installer test mode is Live-only" >&2; exit 2; }
+else
+    case "$installer_mode:${LOCALZET_AUTOINSTALL_TEST:-0}" in
+        none:0|interactive-test:0|autoinstall-test:1) ;;
+        *) echo "Invalid Live installer mode or autoinstall test fixture mismatch" >&2; exit 2 ;;
+    esac
+    if [[ "$installer_mode" == interactive-test && "${LOCALZET_LIVE_VISUAL_TEST:-0}" != 1 ]]; then
+        echo "Interactive installer mode requires disposable visual instrumentation" >&2; exit 2
+    fi
+fi
 if [[ "$profile" == live ]]; then
     # The verified upstream Casper initrd boots the Live profile. Do not
     # fabricate an installed-system initrd in a Live-only filesystem.
@@ -96,9 +119,28 @@ install -D -m 0644 "$LOCALZET_REPO/scripts/gnome-icon-resolution-smoke.py" "$roo
 install -D -m 0644 "$LOCALZET_REPO/scripts/gnome-shell-log-smoke.py" "$root/usr/lib/localzet/gnome-shell-log-smoke.py"
 install -D -m 0644 "$LOCALZET_REPO/scripts/live-appearance-verify.py" "$root/usr/lib/localzet/live-appearance-verify.py"
 install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-live-ready.service" "$root/usr/lib/systemd/system/localzet-live-ready.service"
-install -D -m 0755 "$LOCALZET_REPO/packaging/live/install-desktop-bootstrap.sh" \
-    "$root/usr/lib/localzet/install-desktop-bootstrap.sh"
+if [[ "$profile" == live ]]; then
+    printf '%s\n' "$installer_mode" > "$root/usr/lib/localzet/live-installer-mode"
+    if [[ "$installer_mode" == none ]]; then
+        # Do not let an external NoCloud seed start a privileged Live workflow.
+        install -D -m 0644 /dev/null "$root/etc/cloud/cloud-init.disabled"
+        for name in ubuntu-desktop-bootstrap ubuntu-desktop-installer subiquity; do
+            rm -f -- "$root/etc/xdg/autostart/$name.desktop" "$root/usr/share/applications/$name.desktop"
+        done
+        python3 "$LOCALZET_REPO/scripts/snap_seed.py" "$root" --prepare-preview
+    else
+        install -D -m 0755 "$LOCALZET_REPO/packaging/live/install-desktop-bootstrap.sh" \
+            "$root/usr/lib/localzet/install-desktop-bootstrap.sh"
+    fi
+fi
 systemctl --root="$root" enable localzet-live-ready.service NetworkManager.service
+if [[ "$secure_preview" == 1 ]]; then
+    install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-secure-boot-preview.py" \
+        "$root/usr/lib/localzet/localzet-secure-boot-preview.py"
+    install -D -m 0644 "$LOCALZET_REPO/packaging/live/localzet-secure-boot-preview.service" \
+        "$root/usr/lib/systemd/system/localzet-secure-boot-preview.service"
+    systemctl --root="$root" enable localzet-secure-boot-preview.service
+fi
 systemctl --root="$root" set-default graphical.target
 # GDM package names/aliases may differ; require a real unit.
 for unit in gdm.service gdm3.service; do
@@ -183,8 +225,8 @@ mkdir -p "$root/etc/skel/.local/share/org.gnome.Ptyxis/palettes"
 install -m 0644 "$LOCALZET_REPO/assets/terminal-palettes/"*.palette \
     "$root/etc/skel/.local/share/org.gnome.Ptyxis/palettes/"
 
-# The Live-only installer stages a serial-bound review for Ubuntu Bootstrap.
-if [[ "$profile" == live ]]; then
+# The interactive disposable fixture stages a serial-bound review for Ubuntu Bootstrap.
+if [[ "$profile" == live && "$installer_mode" == interactive-test ]]; then
     install -D -m 0644 "$LOCALZET_REPO/apps/localzet-installer/localzet-installer.py" \
         "$root/usr/lib/localzet/localzet-installer.py"
     install -D -m 0644 "$LOCALZET_REPO/apps/localzet-installer/localzet_installer_contract.py" \
@@ -245,5 +287,10 @@ if [[ "${LOCALZET_AUTOINSTALL_TEST:-0}" == 1 ]]; then
         install -D -m 0644 "$LOCALZET_REPO/packaging/installer/localzet-autoinstall-diagnostics.timer" \
             "$root/usr/lib/systemd/system/localzet-autoinstall-diagnostics.timer"
         systemctl --root="$root" enable localzet-autoinstall-diagnostics.timer
+        install -D -m 0644 "$LOCALZET_REPO/packaging/installer/autoinstall-progress.py" \
+            "$root/usr/lib/localzet/autoinstall-progress.py"
+        install -D -m 0644 "$LOCALZET_REPO/packaging/installer/localzet-autoinstall-progress.service" \
+            "$root/usr/lib/systemd/system/localzet-autoinstall-progress.service"
+        systemctl --root="$root" enable localzet-autoinstall-progress.service
     fi
 fi

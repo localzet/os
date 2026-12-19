@@ -1,0 +1,147 @@
+name: Opt-in Secure Boot preview (no disks)
+
+on:
+  workflow_dispatch:
+    inputs:
+      prove_secure_boot_preview:
+        description: Run the no-disk Secure Boot preview on the canonical installer draft
+        type: boolean
+        default: false
+  pull_request:
+    types: [synchronize]
+    paths:
+      - '.github/workflows/secure-boot-preview.yml'
+      - 'packaging/live/localzet-secure-boot-preview.*'
+      - 'packaging/live/customize-rootfs.sh'
+      - 'scripts/assemble-live-iso.sh'
+      - 'scripts/fetch-secure-boot-preview-inputs.py'
+      - 'scripts/qemu-secure-boot-preview.py'
+      - 'tests/test_secure_boot_ci_hook.py'
+      - 'tests/test_secure_boot_preview.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: secure-boot-preview-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    # Run only on an explicit canonical manual dispatch or the next reviewed same-repo draft update.
+    if: >-
+      ${{ github.repository == 'localzet/os' && (
+          (github.event_name == 'workflow_dispatch' &&
+           github.ref == 'refs/heads/fix/installer-gtk-live-activation' &&
+           inputs.prove_secure_boot_preview == true) ||
+          (github.event_name == 'pull_request' && github.event.action == 'synchronize' &&
+           github.ref == 'refs/pull/235/merge' && github.event.pull_request.number == 235 &&
+           github.event.pull_request.draft == true &&
+           github.event.pull_request.head.repo.full_name == 'localzet/os' &&
+           github.event.pull_request.head.ref == 'fix/installer-gtk-live-activation' &&
+           github.event.pull_request.base.repo.full_name == 'localzet/os' &&
+           github.event.pull_request.base.ref == 'main' &&
+           github.event.after == github.event.pull_request.head.sha &&
+           github.event.before == 'efbd897ded499513cf89c7c6190ba572a6073548')
+        ) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Install disposable runner dependencies from authenticated Ubuntu sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          # Reclaim only known caches on this separate GitHub-hosted runner.
+          sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+          test "$(df --output=avail "$RUNNER_TEMP" | tail -n 1 | tr -d ' ')" -ge 40000000
+          apt_dir="$(mktemp -d "$RUNNER_TEMP/localzet-sb-apt.XXXXXXXX")"
+          trap 'sudo rm -rf -- "$apt_dir"' EXIT
+          chmod 0755 "$apt_dir"
+          install -d -m 0755 "$apt_dir/lists"
+          cat >"$apt_dir/ubuntu.sources" <<'SOURCES'
+          Types: deb
+          URIs: https://archive.ubuntu.com/ubuntu
+          Suites: resolute resolute-updates
+          Components: main universe
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+          Types: deb
+          URIs: https://security.ubuntu.com/ubuntu
+          Suites: resolute-security
+          Components: main universe
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          SOURCES
+          apt=(
+            apt-get -o "Dir::Etc::sourcelist=$apt_dir/ubuntu.sources" -o Dir::Etc::sourceparts=-
+            -o "Dir::State::lists=$apt_dir/lists" -o APT::Update::Error-Mode=any
+            -o Acquire::https::AllowRedirect=false -o Acquire::Check-Valid-Until=true
+            -o Acquire::AllowInsecureRepositories=false -o Acquire::AllowDowngradeToInsecureRepositories=false
+          )
+          sudo "${apt[@]}" update
+          sudo "${apt[@]}" install -y --no-install-recommends \
+            acl gpgv ubuntu-keyring squashfs-tools snapd xorriso grub-common grub-pc-bin \
+            grub-efi-amd64-bin mtools qemu-system-x86 initramfs-tools-core python3-yaml python3-virt-firmware
+          test "$(df --output=avail "$RUNNER_TEMP" | tail -n 1 | tr -d ' ')" -ge 32000000
+          test -c /dev/kvm
+
+      - name: Run focused Secure Boot source checks
+        shell: bash
+        run: |
+          python3 -m unittest discover -s tests -p 'test_secure_boot_*.py'
+          for script in packaging/live/customize-rootfs.sh scripts/assemble-live-iso.sh; do
+            bash -n "$script"
+          done
+
+      - name: Prove enrolled Secure Boot on a private noninstalling preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/localzet-sb-proof.XXXXXXXX")"
+          trap 'sudo rm -rf -- "$work"' EXIT
+          install -d -m 0700 "$work/inputs" "$work/logs"
+          proof_run() {
+            local stage="$1"; shift
+            # Keep packaged file modes identical to the ordinary builder; the
+            # enclosing work directory and all retained files stay private.
+            if ! (umask 022; "$@") >"$work/logs/$stage.log" 2>&1; then
+              echo "::error title=Secure Boot preview::$stage failed; private build output was not exported"
+              return 1
+            fi
+          }
+          python3 scripts/fetch-secure-boot-preview-inputs.py \
+            --disposable-ci --private-inputs "$work/inputs"
+          base="$work/inputs/ubuntu-26.04.1-desktop-amd64.iso"
+          iso="$work/localzet-secure-boot-preview-test.iso"
+          proof_run preview-root sudo env \
+            LOCALZET_DISPOSABLE_VM=1 LOCALZET_BASE_ISO_VERIFIED=1 LOCALZET_BASE_ISO="$base" \
+            LOCALZET_ROOTFS_PROFILE=live LOCALZET_LIVE_VISUAL_TEST=1 LOCALZET_SECURE_BOOT_PREVIEW_TEST=1 \
+            bash scripts/build-live-rootfs.sh "$work/preview-root"
+          proof_run unused-install-root sudo env \
+            LOCALZET_DISPOSABLE_VM=1 LOCALZET_BASE_ISO_VERIFIED=1 LOCALZET_BASE_ISO="$base" \
+            LOCALZET_ROOTFS_PROFILE=install bash scripts/build-live-rootfs.sh "$work/install-root"
+          proof_run assemble-preview sudo env \
+            LOCALZET_DISPOSABLE_VM=1 LOCALZET_SECURE_BOOT_PREVIEW_TEST=1 LOCALZET_LIVE_ROOTFS="$work/preview-root" \
+            bash scripts/assemble-live-iso.sh "$work/install-root" "$iso" "$base"
+          sudo rm -rf -- "$work/preview-root" "$work/install-root"
+          test -f "$iso" && test ! -L "$iso"
+          test -f "$iso.sha256" && test ! -L "$iso.sha256"
+          sudo chown -- "$(id -u):$(id -g)" "$iso" "$iso.sha256"
+          chmod 0400 "$iso" "$iso.sha256"
+          (cd "$work" && sha256sum --check --status "$(basename "$iso").sha256")
+          checksum="$(sha256sum -- "$iso")"
+          lock="${checksum%% *}"
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          python3 scripts/qemu-secure-boot-preview.py "$iso" --iso-sha256 "$lock" \
+            --upstream "$base" --sums "$work/inputs/SHA256SUMS" \
+            --sums-signature "$work/inputs/SHA256SUMS.gpg" --inrelease "$work/inputs/InRelease" \
+            --packages "$work/inputs/Packages" --ovmf-deb "$work/inputs/ovmf.deb" \
+            --disposable-ci --accel kvm --timeout 720

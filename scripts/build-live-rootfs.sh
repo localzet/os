@@ -14,7 +14,24 @@ root="$(realpath -m -- "$1")"
 base_iso="${LOCALZET_BASE_ISO:-}"
 profile="${LOCALZET_ROOTFS_PROFILE:-install}"
 [[ "$profile" == install || "$profile" == live ]] || { echo "Unknown rootfs profile" >&2; exit 2; }
+installer_mode="${LOCALZET_LIVE_INSTALLER_MODE:-none}"
+if [[ "$profile" == install ]]; then
+    [[ "$installer_mode" == none ]] || {
+        echo "Test installer mode belongs only to a bootable Live root" >&2; exit 2;
+    }
+else
+    case "$installer_mode:${LOCALZET_AUTOINSTALL_TEST:-0}" in
+        none:0|interactive-test:0|autoinstall-test:1) ;;
+        *) echo "Invalid Live installer mode or autoinstall test fixture mismatch" >&2; exit 2 ;;
+    esac
+    if [[ "$installer_mode" == interactive-test && "${LOCALZET_LIVE_VISUAL_TEST:-0}" != 1 ]]; then
+        echo "Interactive installer mode requires disposable visual instrumentation" >&2; exit 2
+    fi
+fi
 if [[ -n "$base_iso" ]]; then
+    [[ "${LOCALZET_INSTALL_TEST:-0}" == 0 ]] || {
+        echo "The legacy VM disk writer requires the two-input synthetic image" >&2; exit 2;
+    }
     [[ "${LOCALZET_BASE_ISO_VERIFIED:-}" == 1 ]] || {
         echo "LOCALZET_BASE_ISO must be checksum-verified by the caller" >&2; exit 2;
     }
@@ -132,7 +149,8 @@ if [[ -n "$base_iso" ]]; then
     if [[ "$profile" == live && ! -x "$root/usr/lib/user-setup/user-setup-apply" ]]; then
         echo "Verified Live layer lacks Casper's user-setup helper" >&2; exit 2
     fi
-    # The source ISO layers do not guarantee Subiquity's LVM probe command.
+    # The source ISO layers do not guarantee Subiquity's LVM probe or the
+    # GNOME Web app pinned by Localzet. Keep both in the authenticated apt overlay.
     apt_sources=/tmp/localzet-live-packages.sources
     apt_lists=/tmp/localzet-live-apt-lists
     apt_sources_path="$root$apt_sources"
@@ -162,7 +180,28 @@ EOF
     rm -f -- "$root/etc/resolv.conf"
     install -m 0644 "$build/resolv.conf.host" "$root/etc/resolv.conf"
     chroot "$root" apt-get "${apt_options[@]}" update
-    chroot "$root" apt-get "${apt_options[@]}" install --yes --no-install-recommends --no-upgrade lvm2
+    chroot "$root" apt-get "${apt_options[@]}" install --yes --no-install-recommends --no-upgrade lvm2 epiphany-browser
+    if ! chroot "$root" /bin/sh -eu -s <<'VERIFY_PINNED_WEB'
+desktop=/usr/share/applications/org.gnome.Epiphany.desktop
+test "$(dpkg-query -W -f='${db:Status-Status}' epiphany-browser)" = installed
+test -s "$desktop"
+grep -Fxq 'Icon=org.gnome.Epiphany' "$desktop"
+executable="$(awk -F= '
+    $0 == "[Desktop Entry]" { entry = 1; next }
+    entry && /^\[/ { exit }
+    entry && $1 == "Exec" { split($2, parts, "[[:space:]]+"); print parts[1]; exit }
+' "$desktop")"
+case "$executable" in
+    epiphany|epiphany-browser|/usr/bin/epiphany|/usr/bin/epiphany-browser)
+        test -x "$(command -v "$executable")" ;;
+    *) exit 1 ;;
+esac
+dpkg-query -W -f='Pinned browser: ${Package} ${Version}\n' epiphany-browser
+VERIFY_PINNED_WEB
+    then
+        echo "The authenticated Ubuntu rootfs lacks the pinned GNOME Web launcher, executable, or icon key" >&2
+        exit 2
+    fi
     if [[ "$profile" == live && "${LOCALZET_LIVE_VISUAL_TEST:-0}" == 1 ]]; then
         chroot "$root" apt-get "${apt_options[@]}" install --yes --no-install-recommends --no-upgrade python3-pyatspi
         chroot "$root" /usr/bin/python3 -c 'import pyatspi; import gi'
@@ -175,12 +214,10 @@ EOF
     [[ -x "$root/usr/sbin/pvscan" || -x "$root/sbin/pvscan" ]] || {
         echo "Live installer is missing the LVM pvscan probe" >&2; exit 2;
     }
-    # The complete verified upstream Live layer already provides an asserted
-    # Desktop Bootstrap seed and its dependencies. Preserve its exact revision.
-    # Installed sources must not acquire the Live installer.
-    if [[ "$profile" == live ]]; then
+    # Only explicit disposable Live installer tests retain the signed seed.
+    if [[ "$profile" == live && "$installer_mode" != none ]]; then
         python3 "$repo/scripts/snap_seed.py" "$root" --name ubuntu-desktop-bootstrap --verify-existing
-    else
+    elif [[ "$profile" == install ]]; then
         python3 "$repo/scripts/snap_seed.py" "$root" --name ubuntu-desktop-bootstrap --verify-absent
     fi
     source_os_release="$root/usr/lib/os-release"

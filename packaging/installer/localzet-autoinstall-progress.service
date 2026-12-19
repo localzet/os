@@ -1,0 +1,21 @@
+[Unit]
+Description=Sample fixed stage codes for the disposable Localzet installer
+ConditionVirtualization=vm
+ConditionKernelCommandLine=boot=casper
+ConditionKernelCommandLine=layerfs-path=localzet-live.squashfs
+ConditionKernelCommandLine=ds=nocloud
+ConditionKernelCommandLine=autoinstall
+ConditionPathExists=/dev/ttyS0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /usr/lib/localzet/autoinstall-progress.py
+StandardOutput=append:/dev/ttyS0
+StandardError=null
+RuntimeMaxSec=30min
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

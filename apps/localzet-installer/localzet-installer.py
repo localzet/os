@@ -25,7 +25,28 @@ from localzet_installer_contract import (
 
 
 HELPER = "/usr/lib/localzet/localzet-installer-helper"
+# Allow bounded inventory, password hashing, restart and read-only review verification.
+PREPARE_HELPER_TIMEOUT = 110
+PREPARE_DIAGNOSTIC_CODES = {
+    "restart-rejected", "restart-transport", "restart-response",
+    "review-timeout", "review-backend-error", "review-state", "review-interactive",
+    "review-probe", "review-target", "review-unverified", "review-baseline",
+}
+PREPARE_DIAGNOSTIC_LABEL = "Не удалось безопасно подготовить проверку Ubuntu. Код: {}."
 IDENTITY_SERIAL = re.compile(r"^serial:.+$")
+
+
+def _prepare_diagnostic(raw: bytes) -> str | None:
+    if len(raw) > 512:
+        return None
+    try:
+        payload = parse_helper_json(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if set(payload) != {"status", "diagnostic_code"} or payload["status"] != "rejected":
+        return None
+    code = payload["diagnostic_code"]
+    return code if isinstance(code, str) and code in PREPARE_DIAGNOSTIC_CODES else None
 
 
 def call_helper(arguments: list[str], payload: dict | None = None,
@@ -38,7 +59,7 @@ def call_helper(arguments: list[str], payload: dict | None = None,
             input=request,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            timeout=90,
+            timeout=PREPARE_HELPER_TIMEOUT if privileged else 90,
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
@@ -46,6 +67,10 @@ def call_helper(arguments: list[str], payload: dict | None = None,
     except OSError as exc:
         raise RuntimeError("Не удалось запустить системный помощник. Диск не изменён.") from exc
     if result.returncode != 0:
+        if privileged and arguments == ["prepare"] and result.returncode == 2:
+            diagnostic = _prepare_diagnostic(result.stdout)
+            if diagnostic is not None:
+                raise RuntimeError(PREPARE_DIAGNOSTIC_LABEL.format(diagnostic))
         if privileged and result.returncode == 1:
             raise RuntimeError(
                 "Не удалось подготовить проверку Ubuntu. Проверьте права Live-сеанса и повторите попытку."
@@ -101,7 +126,8 @@ class InstallerChooser(Adw.Application):
         self.username: Gtk.Entry | None = None
         self.password: Gtk.Entry | None = None
         self.password_confirmation: Gtk.Entry | None = None
-        self.disks_by_row: dict[int, dict] = {}
+        # Keep each PyGObject wrapper alive as long as it represents a disk.
+        self.disks_by_row: dict[Gtk.ListBoxRow, dict] = {}
         self.current_plan: dict | None = None
         self.plan_request_id = 0
         self.busy = False
@@ -172,7 +198,7 @@ class InstallerChooser(Adw.Application):
         self.acknowledgement.set_label("Я понимаю, что все разделы и данные на выбранном диске будут удалены")
         _set_accessible_label(self.acknowledgement, "I understand this disk will be erased")
         self.acknowledgement.set_sensitive(False)
-        self.acknowledgement.connect("toggled", self._update_action_state)
+        self.acknowledgement.connect("toggled", self._refresh_action_state)
         body.append(self.acknowledgement)
 
         account_heading = Gtk.Label(label="Учётная запись")
@@ -194,7 +220,7 @@ class InstallerChooser(Adw.Application):
         ):
             fields.append(box)
             _set_accessible_label(entry, accessible_label)
-            entry.connect("changed", self._update_action_state)
+            entry.connect("changed", self._refresh_action_state)
         body.append(fields)
 
         body.append(_label(
@@ -327,27 +353,26 @@ class InstallerChooser(Adw.Application):
             _set_accessible_label(row, f"Target disk: {serial}")
         row.set_child(details)
         self.disk_list.append(row)
-        self.disks_by_row[id(row)] = disk
+        self.disks_by_row[row] = disk
 
     def _on_disk_selected(self, _listbox, row) -> None:
         self.plan_request_id += 1
         request_id = self.plan_request_id
-        if row is None:
-            self.current_plan = None
-            self._refresh_action_state()
-            return
-        disk = self.disks_by_row.get(id(row))
-        if not disk:
-            return
-        identity = str(disk.get("identity") or "")
-        if not IDENTITY_SERIAL.fullmatch(identity):
-            self._set_status("Для этого диска нет уникального серийного номера.", error=True)
-            return
+        # Never leave a stale plan actionable after a changed or rejected selection.
         self.current_plan = None
         if self.acknowledgement is not None:
             self.acknowledgement.set_active(False)
             self.acknowledgement.set_sensitive(False)
         self._refresh_action_state()
+        if self.summary is not None:
+            self.summary.set_text("Выберите доступный SSD, чтобы проверить его серийный номер и разделы.")
+        disk = self.disks_by_row.get(row)
+        if not disk or disk.get("status") != "manual_review_only":
+            return
+        identity = str(disk.get("identity") or "")
+        if not IDENTITY_SERIAL.fullmatch(identity):
+            self._set_status("Для этого диска нет уникального серийного номера.", error=True)
+            return
         if self.summary is not None:
             self.summary.set_text("Повторно проверяем идентификатор и текущую разметку…")
         self._set_status("Проверяем выбранный диск…")

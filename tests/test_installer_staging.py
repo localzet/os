@@ -3,6 +3,9 @@ from pathlib import Path
 import tomllib
 import unittest
 
+import yaml
+
+
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ROOT / "packaging/calamares/staging"
 
@@ -97,6 +100,26 @@ class InstallerStagingTests(unittest.TestCase):
         self.assertIn("cached user-data: present", diagnostics)
         self.assertNotIn("cat /var/lib/cloud/instance/user-data.txt", diagnostics)
         self.assertNotIn("LOCALZET_AUTOINSTALL_TEST=1", (ROOT / ".github/workflows/live-iso.yml").read_text())
+
+    def test_interactive_runner_apt_uses_only_the_authenticated_ubuntu_sources(self):
+        workflow = (ROOT / ".github/workflows/uefi-install-smoke.yml").read_text()
+        steps = yaml.safe_load(workflow)["jobs"]["interactive"]["steps"]
+        commands = {step["name"]: step["run"] for step in steps if "run" in step}
+        for name in ("Install visual test dependencies", "Install build dependencies"):
+            with self.subTest(step=name):
+                script = commands[name]
+                self.assertIn("ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources", script)
+                self.assertIn("ubuntu_keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg", script)
+                self.assertIn('! -s "$ubuntu_sources" || ! -r "$ubuntu_keyring"', script)
+                self.assertIn('Dir::Etc::sourcelist=$ubuntu_sources', script)
+                self.assertIn("Dir::Etc::sourceparts=-", script)
+                self.assertIn('Dir::Etc::trusted=$ubuntu_keyring', script)
+                self.assertIn("Dir::Etc::trustedparts=-", script)
+                self.assertIn('"${ubuntu_apt[@]}" -o APT::Update::Error-Mode=any update', script)
+                self.assertIn('"${ubuntu_apt[@]}" install -y', script)
+                self.assertNotIn("sudo apt-get update", script)
+                self.assertNotIn("sudo apt-get install", script)
+                self.assertNotIn("allow-unauthenticated", script)
 
     def test_installer_smoke_preserves_in_progress_diagnostic_runs(self):
         workflow = (ROOT / ".github/workflows/uefi-install-smoke.yml").read_text()

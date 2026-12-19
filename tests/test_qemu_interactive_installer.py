@@ -66,6 +66,248 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         self.assertIn("skip", interactive.NEXT)
         self.assertIn("пропустить", interactive.NEXT)
 
+    def test_qmp_fixture_io_uses_exact_backends_and_emits_only_fixed_fields(self):
+        def row(device):
+            return {"device": device, "stats": dict.fromkeys(interactive.QMP_MUTATION_FIELDS, 0),
+                    "parent": {"filename": "/private/source.raw", "stats": {"wr_bytes": 100}}}
+
+        rows = [row(device) for device in ["target", "control", "readonly", "luks", "cdrom"]]
+        qmp = Mock()
+        qmp.execute.return_value = rows
+        before = interactive.fixture_block_counters(qmp)
+        qmp.execute.assert_called_once_with("query-blockstats", {"query-nodes": False})
+        rows[1]["stats"]["wr_bytes"] = 8192
+        rows[1]["stats"]["wr_operations"] = 2
+        rows[2]["stats"]["failed_wr_operations"] = 1
+        rows[3]["stats"]["flush_operations"] = 1
+        after = interactive.fixture_block_counters(qmp)
+        evidence_record = interactive.fixture_block_window(before, after)
+        self.assertEqual(evidence_record["roles"]["keep"],
+                         {"increased": ["wr_operations", "wr_bytes"], "regressed": []})
+        self.assertEqual(evidence_record["roles"]["readonly"]["increased"], ["failed_wr_operations"])
+        self.assertEqual(evidence_record["roles"]["luks"]["increased"], ["flush_operations"])
+        self.assertEqual(interactive.fixture_block_window(after, before)["roles"]["keep"]["regressed"],
+                         ["wr_operations", "wr_bytes"])
+        self.assertNotIn("8192", json.dumps(evidence_record))
+        self.assertNotIn("/private/", json.dumps(evidence_record))
+
+    def test_qmp_fixture_io_missing_ambiguous_malformed_or_disconnected_is_unavailable(self):
+        valid = [{"device": device, "stats": dict.fromkeys(interactive.QMP_MUTATION_FIELDS, 0)}
+                 for device in interactive.QMP_FIXTURE_ROLES]
+        too_big = copy.deepcopy(valid)
+        too_big[0]["stats"]["wr_bytes"] = 2**64
+        boolean = copy.deepcopy(valid)
+        boolean[0]["stats"]["wr_operations"] = True
+        missing = copy.deepcopy(valid)
+        del missing[0]["stats"]["unmap_bytes"]
+        qmp = Mock()
+        for rows in ([], valid[:-1], valid + [valid[0]], too_big, boolean, missing):
+            with self.subTest(rows=len(rows)):
+                qmp.execute.return_value = rows
+                self.assertIsNone(interactive.fixture_block_counters(qmp))
+        qmp.execute.side_effect = OSError("private path")
+        record = interactive.fixture_block_window(None, interactive.fixture_block_counters(qmp))
+        self.assertEqual(record, {"status": "unavailable"})
+
+    @staticmethod
+    def _fixture_graph_stat_inputs():
+        def metadata(path, kind, major, minor):
+            return {path: {"DEVNAME": path, "DEVTYPE": kind, "MAJOR": major, "MINOR": minor,
+                           "attrs": {"stat": " ".join(["0"] * 17)}}}
+
+        inventory, actions = [], []
+        for i, (serial, role) in enumerate(evidence.FIXTURE_ROLES.items()):
+            path = "/dev/sd" + chr(ord("a") + i)
+            node_type, number, idx = "disk", f"8:{i * 16}", f"disk-{i}"
+            disk = {"path": path, "maj:min": number, "serial": serial, "type": node_type}
+            inventory.append(disk)
+            actions.append({"path": path, "id": idx, "type": node_type,
+                            "info": metadata(path, node_type, "8", str(i * 16))})
+            if role == "keep":
+                part = path + "1"
+                disk["children"] = [{"path": part, "maj:min": f"8:{i * 16 + 1}", "type": "part"}]
+                actions.append({"path": part, "type": "partition", "id": "part-1", "device": idx,
+                                "info": metadata(part, "partition", "8", str(i * 16 + 1))})
+        return {"blockdevices": inventory}, actions
+
+    def test_guest_fixture_graph_stat_maps_exact_disk_and_partition_but_never_exports_binding(self):
+        devices, actions = self._fixture_graph_stat_inputs()
+        before = evidence.fixture_graph_stat(devices, actions)
+        keep, partition = [row for row in actions if row["path"] in ("/dev/sdb", "/dev/sdb1")]
+        for action, changes in ((keep, {4: 2, 6: 897654, 15: 1}), (partition, {4: 2, 6: 897654})):
+            values = [str(changes.get(i, 0)) for i in range(17)]
+            action["info"][action["path"]]["attrs"]["stat"] = " ".join(values)
+        after = evidence.fixture_graph_stat(devices, actions)
+        result = evidence.fixture_graph_stat_delta(before, after)
+        self.assertEqual(result["roles"]["keep"]["increased"],
+                         ["write-requests", "write-sectors", "flush-requests"])
+        self.assertEqual(result["roles"]["keep-partition"]["increased"],
+                         ["write-requests", "write-sectors"])
+        self.assertEqual(evidence.fixture_graph_stat_delta(after, before)["roles"]["keep-partition"]["regressed"],
+                         ["write-requests", "write-sectors"])
+        for secret in ("/dev/", "897654", "LZ_UI_KEEP", "8:17"):
+            self.assertNotIn(secret, json.dumps(result))
+
+    def test_guest_fixture_graph_stat_refuses_wrong_parent_or_device_binding_and_unexpected_fixtures(self):
+        for mutation in (
+            lambda devices, actions: actions[2].update(device="disk-0"),
+            lambda devices, actions: actions[2]["info"]["/dev/sdb1"].update(MINOR="1"),
+            lambda devices, actions: actions[2]["info"]["/dev/sdb1"]["attrs"].update(stat="0"),
+            lambda devices, actions: devices["blockdevices"][3].update(serial=evidence.TARGET_SERIAL),
+            lambda devices, actions: devices["blockdevices"][2].update(unknown=True, serial="outside-fixture"),
+            lambda devices, actions: actions.append(copy.deepcopy(actions[2])),
+        ):
+            devices, actions = self._fixture_graph_stat_inputs()
+            baseline = evidence.fixture_graph_stat(devices, actions)
+            mutation(devices, actions)
+            actual = evidence.fixture_graph_stat(devices, actions)
+            self.assertIsNone(actual)
+            self.assertEqual(evidence.fixture_graph_stat_delta(baseline, actual), {"status": "unavailable"})
+
+    def test_review_target_refusal_wait_is_read_only_bounded_and_requires_detail(self):
+        path = Path("unused")
+        process = Mock()
+        process.poll.return_value = None
+        clock = [0.0]
+
+        def advance(seconds):
+            clock[0] += seconds
+
+        pending = {"type": "handoff-state", "installer_state": "WAITING"}
+        incomplete = {"type": "post-handoff-attestation-refused",
+                      "code": "protected-action-drift", "groups": []}
+        detail = incomplete | {"changed_action_count": 1, "groups": [{"action_kind": "disk"}]}
+        with patch.object(interactive, "read_evidence", side_effect=[
+            [pending], [pending, incomplete], [pending, detail],
+        ]) as read, patch.object(interactive.time, "monotonic", side_effect=lambda: clock[0]), \
+             patch.object(interactive.time, "sleep", side_effect=advance):
+            self.assertEqual(interactive.wait_for_review_refusal_evidence(path, process, timeout=2),
+                             "protected-drift-observed")
+        self.assertEqual(read.call_count, 3)
+        self.assertEqual(clock[0], 1.0)
+
+        clock[0] = 0.0
+        with patch.object(interactive, "read_evidence", return_value=[pending]), \
+             patch.object(interactive.time, "monotonic", side_effect=lambda: clock[0]), \
+             patch.object(interactive.time, "sleep", side_effect=advance):
+            self.assertEqual(interactive.wait_for_review_refusal_evidence(path, process, timeout=2),
+                             "unavailable-timeout")
+        self.assertEqual(clock[0], 2.0)
+        process.poll.return_value = 1
+        with patch.object(interactive, "read_evidence", return_value=[pending]), \
+             patch.object(interactive.time, "sleep") as sleep:
+            self.assertEqual(interactive.wait_for_review_refusal_evidence(path, process),
+                             "unavailable-guest-exit")
+        sleep.assert_not_called()
+
+    def test_refusal_reports_only_known_protected_comparator_reasons(self):
+        record = {"type": "post-handoff-attestation-refused", "code": "protected-action-drift",
+                  "groups": [{"equivalence_refusal": "stat-write-discard-flush"},
+                             {"equivalence_refusal": "private-path\\n::warning::"},
+                             {"equivalence_refusal": "stat-in-flight"},
+                             {"equivalence_refusal": ["stat-format"]}, None]}
+        self.assertEqual(interactive.review_drift_reason_codes([record, record]),
+                         ["stat-in-flight", "stat-write-discard-flush"])
+        self.assertEqual(interactive.review_drift_reason_codes([record | {"groups": [None] * 65}]), [])
+        self.assertEqual(interactive.review_drift_reason_codes([record | {"code": "unexpected"}]), [])
+
+    def test_review_target_refusal_remains_the_original_failure_even_after_observation(self):
+        for observation in ("protected-drift-observed", "independent-attestation-observed",
+                            "unavailable-timeout", OSError("read failure")):
+            with self.subTest(observation=observation):
+                control, process, report = Mock(), Mock(), {}
+                path = Path("unused")
+                original = RuntimeError(interactive.REVIEW_TARGET_REFUSAL)
+                control.call.side_effect = original
+                with patch.object(interactive, "wait_for_review_refusal_evidence") as wait, \
+                     patch("builtins.print") as log, \
+                     patch.object(interactive, "read_evidence", return_value=[]):
+                    if isinstance(observation, OSError):
+                        wait.side_effect = observation
+                    else:
+                        wait.return_value = observation
+                    with self.assertRaises(RuntimeError) as refused:
+                        interactive.prepare_handoff_and_preserve_refusal(control, path, process, report)
+                    self.assertIs(refused.exception, original)
+                    wait.assert_called_once_with(path, process)
+                expected = "unavailable-read" if isinstance(observation, OSError) else observation
+                self.assertEqual(report["review_refusal_observation"], expected)
+                log.assert_called_once_with(f"review-target independent observation: {expected}",
+                                            flush=True)
+                control.call.assert_called_once_with(
+                    "installer_prepare_test", timeout=interactive.INSTALLER_GUEST_FLOW_TIMEOUT,
+                )
+
+        for other in (RuntimeError("an unrelated guest refusal"), {"status": "reported"}):
+            control, process, report = Mock(), Mock(), {}
+            with patch.object(interactive, "wait_for_review_refusal_evidence") as wait:
+                if isinstance(other, RuntimeError):
+                    control.call.side_effect = other
+                    with self.assertRaises(RuntimeError) as refused:
+                        interactive.prepare_handoff_and_preserve_refusal(control, Path("unused"), process, report)
+                    self.assertIs(refused.exception, other)
+                else:
+                    control.call.return_value = other
+                    self.assertIs(interactive.prepare_handoff_and_preserve_refusal(
+                        control, Path("unused"), process, report), other)
+                wait.assert_not_called()
+            self.assertNotIn("review_refusal_observation", report)
+
+    def test_source_onboarding_replays_proven_route_and_stops_before_storage_action(self):
+        route = ("language", "accessibility", "keyboard", "network", "installer-update",
+                 "try-install", "installation-mode", "applications", "software", "storage")
+        initial = {"screen": "language", "active_frame": True}
+        boundary = {"screen": "storage", "active_frame": True, "ocr": "Настройка диска"}
+
+        def respond(operation, args):
+            self.assertEqual(operation, "installer_action")
+            self.assertEqual(args["action"], "source-next")
+            page = args["page"]
+            return {"action": args["action"], "page": page, "window": "Localzet OS",
+                    "button": "Пропустить" if page == "installer-update" else "Далее",
+                    "page_marker": interactive.SCREENS[page][0],
+                    "selected_option": "interactive" if page == "installation-mode" else None}
+
+        control = Mock()
+        control.call.side_effect = respond
+        actions = []
+        frames = [{"screen": page, "active_frame": True} for page in route[1:-1]] + [boundary]
+        with patch.object(interactive, "frame",
+                          side_effect=[{"screen": "loading", "active_frame": True}, *frames]), \
+             patch.object(interactive.time, "sleep"), patch.object(interactive.visual, "press") as press:
+            result = interactive.complete_bootstrap_source(
+                Mock(), control, Path("unused"), [], initial, actions,
+            )
+        self.assertIs(result, boundary)
+        self.assertEqual([x["page"] for x in actions], list(route[:-1]))
+        self.assertEqual(control.call.call_count, len(route) - 1)
+        self.assertNotIn("storage", interactive.ACCESSIBLE_ACTION_PAGES["source-next"])
+        self.assertNotIn("confirmation", interactive.ACCESSIBLE_ACTION_PAGES["source-next"])
+        press.assert_not_called()
+
+    def test_source_onboarding_never_retries_or_advances_unexpected_pages(self):
+        initial = {"screen": "language", "active_frame": True}
+        for unexpected in ("storage", "filesystem-encryption", "confirmation", "guided-storage",
+                           "software", "installation-mode", None):
+            with self.subTest(unexpected=unexpected):
+                result = {"window": "Localzet OS", "button": "Next"}
+                observation = {"screen": unexpected, "active_frame": True}
+                with patch.object(interactive, "activate_installer_action", return_value=result) as action, \
+                     patch.object(interactive, "frame", return_value=observation), \
+                     patch.object(interactive.time, "sleep"), self.assertRaises((RuntimeError, TimeoutError)):
+                    interactive.complete_bootstrap_source(
+                        Mock(), Mock(), Path("unused"), [], initial, [],
+                    )
+                self.assertEqual([x.args[1:] for x in action.call_args_list],
+                                 [("source-next", "language")])
+
+        with patch.object(interactive, "activate_installer_action") as action, \
+             self.assertRaisesRegex(RuntimeError, "language page"):
+            interactive.complete_bootstrap_source(
+                Mock(), Mock(), Path("unused"), [], {"screen": "storage", "active_frame": True}, [],
+            )
+        action.assert_not_called()
+
     def test_installer_actions_require_structured_guest_confirmation(self):
         class Control:
             selections = {"storage": "alongside", "filesystem-encryption": "encrypted"}
@@ -178,7 +420,7 @@ class InteractiveDiscoveryTests(unittest.TestCase):
     def test_backend_assessment_distinguishes_actual_guided_candidates_from_policy(self):
         def disk(serial, path, **kwargs):
             return {"type": "disk", "serial": serial, "path": path, **kwargs}
-        record = {"type": "storage", "phase": "post-handoff", "live_source": "/dev/sr0",
+        record = {"type": "storage", "phase": "pre-handoff", "live_source": "/dev/sr0",
                   "inventory": {"blockdevices": [
                       disk(interactive.TARGET_SERIAL, "/dev/vda"),
                       disk(interactive.CONTROL_SERIAL, "/dev/vdb", pttype="gpt",
@@ -192,19 +434,19 @@ class InteractiveDiscoveryTests(unittest.TestCase):
                       {"id": "control", "path": "/dev/vdb"},
                       {"id": "encrypted", "path": "/dev/vdd"},
                   ]},
-                  "guided": {"status": "DONE", "targets": [
+                  "guided": {"status": "DONE", "configured_present": False, "targets": [
                       {"disk_id": "target", "allowed": ["DIRECT"]},
                       {"disk_id": "control", "allowed": ["DIRECT"]},
                       {"disk_id": "encrypted", "allowed": ["DIRECT"]},
                       {"allowed": ["MANUAL"]},
                   ]}}
-        for phase in (None, "pre-handoff", "unknown"):
+        for phase in (None, "post-handoff", "unknown"):
             invalid = record.copy()
             if phase is None:
                 invalid.pop("phase")
             else:
                 invalid["phase"] = phase
-            with self.subTest(phase=phase), self.assertRaisesRegex(ValueError, "post-handoff"):
+            with self.subTest(phase=phase), self.assertRaisesRegex(ValueError, "pre-handoff"):
                 interactive.assess_backend(invalid)
         result = interactive.assess_backend(record)
         self.assertEqual(
@@ -356,21 +598,37 @@ class InteractiveDiscoveryTests(unittest.TestCase):
     def test_autoinstall_evidence_requires_exact_marker_and_redacts_credentials(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "autoinstall.yaml"
+            canonical_serial = "0QEMU_QEMU_HARDDISK_LZ_UI_TARGET"
+            devices = {"blockdevices": [
+                {"type": "disk", "path": "/dev/sda", "serial": "LZ_UI_TARGET", "maj:min": "8:0"},
+                {"type": "disk", "path": "/dev/sdb", "serial": "LZ_UI_KEEP", "maj:min": "8:16"},
+            ]}
+
+            def read_properties(path, _timeout):
+                device = next(device for device in devices["blockdevices"] if device["path"] == path)
+                major, minor = device["maj:min"].split(":")
+                return {"DEVNAME": path, "DEVTYPE": "disk", "MAJOR": major, "MINOR": minor,
+                        "ID_SERIAL": f'0QEMU_QEMU_HARDDISK_{device["serial"]}',
+                        "ID_SCSI_SERIAL": device["serial"]}
+
             config = {
                 "version": 1,
                 "source": {"id": "localzet-desktop"},
                 "identity": {"username": "visual-test", "password": "$6$salt$" + "x" * 86},
-                "storage": {"layout": {"name": "direct", "match": {"serial": "LZ_UI_TARGET"}}},
+                "storage": {"layout": {"name": "direct", "match": {"serial": canonical_serial}}},
             }
             password_hash = config["identity"]["password"]
             body = json.dumps(config)
             with patch.object(evidence, "AUTOINSTALL_PATH", path):
                 path.write_text(evidence.AUTOINSTALL_MARKER + "\n" + body + "\n")
-                summary = evidence.autoinstall_summary()
+                summary = evidence.autoinstall_summary(devices, read_properties=read_properties)
                 self.assertEqual(summary["target_serial"], "LZ_UI_TARGET")
                 self.assertFalse(summary["interactive_sections"])
                 self.assertTrue(summary["password_hash_present"])
-                self.assertNotIn(password_hash, json.dumps(summary))
+                public = json.dumps(summary)
+                self.assertNotIn(password_hash, public)
+                self.assertNotIn(config["identity"]["username"], public)
+                self.assertNotIn(canonical_serial, public)
 
                 for raw in (
                     "# unknown marker\n" + body + "\n",
@@ -379,41 +637,19 @@ class InteractiveDiscoveryTests(unittest.TestCase):
                 ):
                     with self.subTest(raw=raw[:32]), self.assertRaises(RuntimeError):
                         path.write_text(raw)
-                        evidence.autoinstall_summary()
+                        evidence.autoinstall_summary(devices, read_properties=read_properties)
 
                 for invalid in (
                     config | {"interactive-sections": ["storage"]},
-                    config | {"storage": {"layout": {"name": "direct", "match": {"serial": "LZ_UI_UNKNOWN"}}}},
+                    config | {"storage": {"layout": {"name": "direct",
+                                                   "match": {"serial": "0QEMU_QEMU_HARDDISK_LZ_UI_KEEP"}}}},
+                    config | {"storage": {"layout": {"name": "direct",
+                                                   "match": {"serial": "LZ_UI_TARGET"}}}},
                 ):
-                    with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):
+                    with self.subTest(storage=invalid["storage"]), self.assertRaises(RuntimeError):
                         path.write_text(evidence.AUTOINSTALL_MARKER + "\n"
                                         + json.dumps(invalid) + "\n")
-                        evidence.autoinstall_summary()
-
-    def test_post_handoff_summary_binds_exactly_one_configured_disk_to_target_serial(self):
-        inventory = {"blockdevices": [
-            {"type": "disk", "path": "/dev/vda", "serial": "LZ_UI_TARGET"},
-            {"type": "disk", "path": "/dev/vdb", "serial": "LZ_UI_KEEP"},
-        ]}
-        storage = {"disks": [{"id": "target", "path": "/dev/vda"},
-                             {"id": "keep", "path": "/dev/vdb"}]}
-        guided = {"configured": {"disk_id": "target"}}
-        self.assertEqual(
-            evidence.post_handoff_storage_summary(inventory, storage, guided, "LZ_UI_TARGET"),
-            {"configured_disk_id": "target", "target_serial": "LZ_UI_TARGET",
-             "configured_target_count": 1},
-        )
-        for bad_inventory, bad_guided in (
-            (inventory, {"configured": {"disk_id": "target", "other": {"disk_id": "keep"}}}),
-            (inventory, {"configured": None}),
-            ({"blockdevices": inventory["blockdevices"][:1] + [
-                {"type": "disk", "path": "/dev/vda", "serial": "LZ_UI_KEEP"}]}, guided),
-            (inventory, {"configured": {"disk_id": "unknown"}}),
-        ):
-            with self.subTest(guided=bad_guided, inventory=bad_inventory), self.assertRaises(RuntimeError):
-                evidence.post_handoff_storage_summary(
-                    bad_inventory, storage, bad_guided, "LZ_UI_TARGET"
-                )
+                        evidence.autoinstall_summary(devices, read_properties=read_properties)
 
     def test_post_handoff_acceptance_requires_review_page_target_and_unchanged_hashes(self):
         record = {
@@ -421,21 +657,23 @@ class InteractiveDiscoveryTests(unittest.TestCase):
             "phase": "post-handoff",
             "installer_state": "NEEDS_CONFIRMATION",
             "autoinstall": {"target_serial": "LZ_UI_TARGET"},
-            "target": {"target_serial": "LZ_UI_TARGET", "configured_target_count": 1},
-            "guided": {"status": "DONE", "configured_present": True,
-                       "targets": [{"disk_id": "target", "allowed": ["DIRECT"]},
-                                   {"disk_id": "keep", "allowed": ["DIRECT"]}]},
+            "target": {"target_serial": "LZ_UI_TARGET", "configured_target_count": 1,
+                       "configured_disk_id": "disk-selected", "attestation": interactive.APPLIED_PLAN_ATTESTATION,
+                       "partition_table": "gpt", "bootloader": "UEFI", "partitions": [
+                           {"role": "efi-system", "number": 1, "size_bytes": 1075 * 1024**2},
+                           {"role": "ext4-root", "number": 2, "size_bytes": 30 * 1024**3},
+                       ]},
             "ui": {"window": "Ubuntu Desktop Bootstrap", "page": "confirmation",
                    "active": True, "final_confirmation_started": False},
             "frame": {"active_frame": True, "screen": "confirmation",
-                      "sha256": "a" * 64,
+                      "sha256": "a" * 64, "ocr": "Ready to install LZ_UI_TARGET GPT EFI ext4",
                       "resolution": [interactive.WIDTH, interactive.HEIGHT]},
             "final_confirmation_started": False,
         }
         before = {"target.raw": "b" * 64, "keep.raw": "c" * 64,
                   "readonly.raw": "d" * 64, "luks.raw": "e" * 64}
         after = before.copy()
-        interactive.require_post_handoff_evidence(record, "LZ_UI_TARGET", before, after)
+        interactive.require_post_handoff_evidence(record, "LZ_UI_TARGET", before, after, firmware="uefi")
 
         invalid_records = []
         for field, value in (("phase", "pre-handoff"), ("installer_state", "INSTALLING"),
@@ -459,10 +697,15 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         invalid["ui"].pop("final_confirmation_started")
         invalid_records.append(("ui.final_confirmation_started", "missing", invalid))
         for field, value in (("active_frame", False), ("screen", "storage"),
-                             ("sha256", "short"), ("resolution", [800, 600])):
+                             ("sha256", "short"), ("resolution", [800, 600]),
+                             ("ocr", "Ready to install LZ_UI_TARGET")):
             invalid = copy.deepcopy(record)
             invalid["frame"][field] = value
             invalid_records.append((f"frame.{field}", value, invalid))
+        for field in ("configured_disk_id", "attestation", "partition_table", "bootloader", "partitions"):
+            invalid = copy.deepcopy(record)
+            invalid["target"].pop(field)
+            invalid_records.append((f"target.{field}", "missing", invalid))
         for field in ("phase", "installer_state", "autoinstall", "target", "ui", "frame",
                       "final_confirmation_started"):
             invalid = {key: value for key, value in record.items() if key != field}
@@ -471,13 +714,13 @@ class InteractiveDiscoveryTests(unittest.TestCase):
         for field, value, invalid in invalid_records:
             with self.subTest(field=field, value=value), self.assertRaises((ValueError, RuntimeError)):
                 interactive.require_post_handoff_evidence(
-                    invalid, "LZ_UI_TARGET", before, after
+                    invalid, "LZ_UI_TARGET", before, after, firmware="uefi"
                 )
         with self.assertRaises((ValueError, RuntimeError)):
-            interactive.require_post_handoff_evidence(record, "LZ_UI_KEEP", before, after)
+            interactive.require_post_handoff_evidence(record, "LZ_UI_KEEP", before, after, firmware="uefi")
         with self.assertRaises((ValueError, RuntimeError)):
             interactive.require_post_handoff_evidence(
-                record, "LZ_UI_TARGET", before, after | {"target.raw": "f" * 64}
+                record, "LZ_UI_TARGET", before, after | {"target.raw": "f" * 64}, firmware="uefi"
             )
         for invalid_before, invalid_after in (
             ({"target.raw": "bad"}, {"target.raw": "bad"}),
@@ -487,7 +730,7 @@ class InteractiveDiscoveryTests(unittest.TestCase):
             with self.subTest(before=invalid_before, after=invalid_after), \
                     self.assertRaises(ValueError):
                 interactive.require_post_handoff_evidence(
-                    record, "LZ_UI_TARGET", invalid_before, invalid_after
+                    record, "LZ_UI_TARGET", invalid_before, invalid_after, firmware="uefi"
                 )
 
     def test_only_distinct_regular_scratch_disks(self):

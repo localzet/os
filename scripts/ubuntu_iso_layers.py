@@ -16,11 +16,27 @@ class IsoSourceError(ValueError):
     pass
 
 
+class _CatalogLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        if not isinstance(node, yaml.MappingNode):
+            return super().construct_mapping(node, deep=deep)
+        self.flatten_mapping(node)
+        seen = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if not isinstance(key, str) or key in seen:
+                raise IsoSourceError("Installer source metadata has a duplicate or non-string key")
+            seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
 def _read_yaml(path: str | Path) -> dict:
     try:
-        value = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        value = yaml.load(Path(path).read_text(encoding="utf-8"), Loader=_CatalogLoader)
     except (OSError, yaml.YAMLError) as exc:
         raise IsoSourceError(f"Cannot read installer source metadata: {exc}") from exc
+    if isinstance(value, list):
+        raise IsoSourceError("Legacy source-list catalogs have no explicit kernel metadata")
     if not isinstance(value, dict) or not isinstance(value.get("sources"), list):
         raise IsoSourceError("Installer source metadata must contain a sources list")
     return value
@@ -42,8 +58,7 @@ def _source_path(source: dict) -> str:
     return value
 
 
-def load_install_source(path: str | Path) -> dict:
-    document = _read_yaml(path)
+def _default_install_source(document: dict) -> dict:
     defaults = [entry for entry in document["sources"] if isinstance(entry, dict) and entry.get("default") is True]
     if len(defaults) != 1:
         raise IsoSourceError(f"Expected exactly one default install source, found {len(defaults)}")
@@ -53,6 +68,10 @@ def load_install_source(path: str | Path) -> dict:
     source = dict(source)
     source["path"] = _source_path(source)
     return source
+
+
+def load_install_source(path: str | Path) -> dict:
+    return _default_install_source(_read_yaml(path))
 
 
 def _available(paths: Iterable[str]) -> set[str]:
@@ -192,14 +211,44 @@ def enable_desktop_bootstrap_autoinstall(module_path: str | Path) -> None:
         path.write_text(text, encoding="utf-8")
 
 
+KERNEL_PACKAGE = re.compile(r"linux-[a-z0-9][a-z0-9+.-]{0,119}")
+BRIDGE_KERNEL_REASONS = {"drivers", "zfs"}
+
+
+def _version_two_kernel(document: dict) -> dict:
+    # Pinned Bootstrap 665 Subiquity e3ba1544 supports v2 SourceCatalog +
+    # KernelInfo. Its legacy list reader would silently select linux-generic.
+    # This caller has already authenticated the base ISO containing the catalog.
+    if type(document.get("version")) is not int or document["version"] != 2:
+        raise IsoSourceError("Installer repack requires a version 2 source catalog")
+    if set(document) != {"version", "kernel", "sources"}:
+        raise IsoSourceError("Unexpected version 2 source catalog fields")
+    kernel = document["kernel"]
+    if not isinstance(kernel, dict) or set(kernel) - {"default", "bridge", "bridge_reasons"}:
+        raise IsoSourceError("Unsupported kernel metadata in installer source catalog")
+    default, bridge = kernel.get("default"), kernel.get("bridge")
+    reasons = kernel.get("bridge_reasons", [])
+    if not isinstance(default, str) or not KERNEL_PACKAGE.fullmatch(default):
+        raise IsoSourceError("Installer source catalog has no valid default kernel package")
+    if bridge is not None and (not isinstance(bridge, str) or not KERNEL_PACKAGE.fullmatch(bridge)):
+        raise IsoSourceError("Installer source catalog has an invalid bridge kernel package")
+    if (not isinstance(reasons, list)
+            or not all(isinstance(reason, str) and reason in BRIDGE_KERNEL_REASONS for reason in reasons)
+            or len(reasons) != len(set(reasons))
+            or bool(reasons) != (bridge is not None)):
+        raise IsoSourceError("Inconsistent bridge kernel metadata in installer source catalog")
+    return kernel
+
+
 def rewrite_install_sources(source_yaml: str | Path, output_yaml: str | Path, image_size: int) -> None:
-    if image_size <= 0:
+    if type(image_size) is not int or image_size <= 0:
         raise IsoSourceError("Localzet image size must be positive")
     document = _read_yaml(source_yaml)
-    source = load_install_source(source_yaml)
+    kernel = _version_two_kernel(document)
+    source = _default_install_source(document)
     variant = source.get("variant")
-    if not isinstance(variant, str) or not variant.strip():
-        raise IsoSourceError("Default installer source has no variant")
+    if variant != "desktop":
+        raise IsoSourceError("Default installer source is not the supported desktop variant")
     entry = {
         "default": True,
         "description": {
@@ -213,9 +262,12 @@ def rewrite_install_sources(source_yaml: str | Path, output_yaml: str | Path, im
         "type": "fsimage",
         "variant": variant,
     }
-    # Older Desktop Bootstrap snaps accept the legacy source-list format only.
+    # Keep kernel selection from the verified source catalog. The stock
+    # source's locale-suffixed paths, layered variations and enhanced Secure
+    # Boot labels describe assets not shipped by our single flattened image.
+    rewritten = {"version": document["version"], "kernel": kernel, "sources": [entry]}
     Path(output_yaml).write_text(
-        yaml.safe_dump([entry], allow_unicode=True, sort_keys=False), encoding="utf-8",
+        yaml.safe_dump(rewritten, allow_unicode=True, sort_keys=False), encoding="utf-8",
     )
 
 
