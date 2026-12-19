@@ -15,8 +15,10 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
 class SyntheticPartitionGptTests(unittest.TestCase):
     def test_partition_only_mutation_preserves_same_disk_canaries(self):
-        if not shutil.which("sfdisk") and os.environ.get("GITHUB_ACTIONS") != "true":
-            self.skipTest("sfdisk is required for this integration check")
+        missing = [tool for tool in ("sfdisk", "mke2fs", "e2fsck") if not shutil.which(tool)]
+        if missing and os.environ.get("GITHUB_ACTIONS") != "true":
+            self.skipTest("Missing integration-check dependencies: " + ", ".join(missing))
+        self.assertEqual(missing, [], "Missing CI fixture tools")
         with tempfile.TemporaryDirectory(prefix="localzet-gpt-test-") as tmp:
             result = subprocess.run(
                 [sys.executable, str(SCRIPTS / "build-partition-only-gpt-fixture.py"),
@@ -54,6 +56,30 @@ class SyntheticPartitionGptTests(unittest.TestCase):
                 f.write(b"R")
                 f.seek(offset + length - 1)
                 f.write(b"R")
+            self.assertEqual(evidence(), before)
+
+            # Build a real filesystem in a separate new regular file, then put
+            # its bytes strictly inside the synthetic target. No loop or mounts.
+            payload = Path(tmp) / "root.ext4"
+            with payload.open("xb") as f:
+                f.truncate(length)
+            subprocess.run(
+                ["mke2fs", "-q", "-F", "-t", "ext4", "-L", "localzet-scratch", str(payload)],
+                check=True, capture_output=True, text=True, timeout=30,
+            )
+            subprocess.run(["e2fsck", "-fn", str(payload)], check=True,
+                           capture_output=True, text=True, timeout=30)
+            self.assertEqual(payload.stat().st_size, length)
+            self.assertLess(offset + length, image.stat().st_size)
+            with image.open("r+b") as dst, payload.open("rb") as src:
+                dst.seek(offset)
+                shutil.copyfileobj(src, dst, length=1024 * 1024)
+                self.assertEqual(dst.tell(), offset + length)
+                # Prove the whole selected extent contains the checked payload.
+                dst.seek(offset)
+                src.seek(0)
+                for chunk in iter(lambda: src.read(1024 * 1024), b""):
+                    self.assertEqual(dst.read(len(chunk)), chunk)
             self.assertEqual(evidence(), before)
 
             # A damaged sibling partition must not be mistaken for a root-only write.
