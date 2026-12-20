@@ -1,5 +1,13 @@
 """Synthetic acceptance oracle; not an installer or a live inventory reader."""
 from dataclasses import dataclass, replace
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
 import unittest
 from uuid import UUID
 
@@ -110,6 +118,54 @@ class PartitionOnlyTargetContractTests(unittest.TestCase):
     def test_device_path_is_not_a_stable_identity(self):
         wrong = replace(self.root, parent_identity="/dev/nvme0n1")
         self.assertFalse(target_matches(wrong, [replace(self.prepared, extent=wrong)]))
+
+
+    def test_real_synthetic_gpt_observation_rejects_recreated_target(self):
+        if not shutil.which("sfdisk") and os.environ.get("GITHUB_ACTIONS") != "true":
+            self.skipTest("sfdisk is required for GPT fixture generation")
+        scripts = Path(__file__).resolve().parents[1] / "scripts"
+        with tempfile.TemporaryDirectory(prefix="localzet-identity-fixture-") as tmp:
+            out = subprocess.check_output(
+                [sys.executable, str(scripts / "build-partition-only-gpt-fixture.py"),
+                 "--scratch-parent", tmp], text=True, timeout=150,
+            )
+            root = Path(out.strip())
+            manifest = json.loads((root / "manifest.json").read_text())
+            self.assertEqual(root.resolve().parent, Path(tmp).resolve())
+            image = root / "fixture.raw"
+            self.assertTrue(stat.S_ISREG(image.lstat().st_mode))
+            parent = "serial:SYNTHETIC-GPT-SCRATCH"
+
+            def observations(rows):
+                return [
+                    Observation(Extent(parent, UUID(row["uuid"]), row["start"] * 512,
+                                       row["size"] * 512),
+                                row["name"] == "prepared-root", True, True)
+                    for row in rows
+                ]
+
+            reviewed = observations(manifest["partitions"])[-1].extent
+            # Re-read the on-disk table rather than trusting the original manifest.
+            def reprobe():
+                raw = subprocess.check_output(["sfdisk", "--json", str(image)],
+                                              text=True, timeout=10)
+                table = json.loads(raw)["partitiontable"]
+                self.assertEqual(table["label"], "gpt")
+                self.assertEqual(table["sectorsize"], 512)
+                return observations(table["partitions"])
+
+            self.assertTrue(target_matches(reviewed, reprobe()))
+            new_id = UUID(int=99)
+            self.assertNotEqual(reviewed.partuuid, new_id)
+            # Change only a freshly generated disposable regular fixture file.
+            subprocess.run(["sfdisk", "--no-reread", "--no-tell-kernel",
+                            "--part-uuid", str(image), "4", str(new_id)],
+                           check=True, capture_output=True, timeout=15)
+            changed = reprobe()
+            self.assertEqual(changed[-1].extent.partuuid, new_id)
+            self.assertEqual(changed[-1].extent.offset_bytes, reviewed.offset_bytes)
+            self.assertEqual(changed[-1].extent.length_bytes, reviewed.length_bytes)
+            self.assertFalse(target_matches(reviewed, changed))
 
 
 if __name__ == "__main__":
