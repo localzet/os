@@ -1,0 +1,131 @@
+name: Partition baseline — real Ubuntu UEFI
+on:
+  push:
+    branches: [fix/installer-gtk-live-activation]
+    paths: ['.github/workflows/partition-ubuntu-efi-baseline.yml']
+permissions:
+  contents: read
+jobs:
+  ubuntu-efi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Install scratch VM tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf cloud-image-utils ubuntu-cloudimage-keyring
+      - name: Verify the official Ubuntu image and prepare isolated disks
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/lz-ubuntu-efi.XXXXXXXX")"
+          printf 'LZ_VM_DIR=%s\n' "$dir" >> "$GITHUB_ENV"
+          cd "$dir"
+          base=https://cloud-images.ubuntu.com/releases/resolute/release
+          img=ubuntu-26.04-server-cloudimg-amd64.img
+          download() {
+            curl --fail --silent --show-error --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 240 "$base/$1" -o "$1"
+          }
+          download SHA256SUMS
+          download SHA256SUMS.gpg
+          gpgv --keyring /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg SHA256SUMS.gpg SHA256SUMS
+          awk -v file="$img" '($2 == file || $2 == "*" file) && length($1)==64 && $1 !~ /[^0-9a-f]/ {print $1 "  " file; n++} END {exit n!=1}' SHA256SUMS > image.sha256
+          download "$img"
+          sha256sum --strict -c image.sha256
+          cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
+          # Оригинал только для чтения; VM пишет исключительно в QCOW2 overlay.
+          chmod 400 "$img"
+          qemu-img create -f qcow2 -F qcow2 -b "$dir/$img" system.qcow2
+          qemu-img resize system.qcow2 8G
+          cat > meta-data <<'EOF'
+          instance-id: lz-ubuntu-efi-fixture
+          local-hostname: lz-ubuntu-efi-fixture
+          EOF
+          cat > user-data <<'EOF'
+          #cloud-config
+          users: []
+          disable_root: true
+          ssh_pwauth: false
+          package_update: false
+          package_upgrade: false
+          network: {config: disabled}
+          write_files:
+            - path: /usr/local/sbin/lz-ubuntu-efi-proof
+              permissions: '0755'
+              content: |
+                #!/bin/bash
+                set -euo pipefail
+                test -d /sys/firmware/efi
+                . /etc/os-release
+                test "$ID:$VERSION_ID" = ubuntu:26.04
+                mountpoint -q /boot/efi
+                root_dev="$(findmnt -rn -o SOURCE /)"
+                esp_dev="$(findmnt -rn -o SOURCE /boot/efi)"
+                disk="$(lsblk -dnro PKNAME "$root_dev")"
+                test -n "$disk"
+                test "$disk" = "$(lsblk -dnro PKNAME "$esp_dev")"
+                test "$root_dev" != "$esp_dev"
+                test "$(lsblk -dnro PTTYPE "/dev/$disk")" = gpt
+                test "$(lsblk -dnro FSTYPE "$esp_dev")" = vfat
+                if [[ -e /var/lib/lz-efi-fixture/provisioned ]]; then
+                  if blkid -L cidata >/dev/null 2>&1 || blkid -L CIDATA >/dev/null 2>&1; then
+                    exit 1
+                  fi
+                  # Вторая загрузка с нуля, seed-носитель отсутствует.
+                  printf 'LZ_UBUNTU_NATIVE_UEFI_WITHOUT_SEED_OK\n' >/dev/ttyS0
+                  systemctl --no-block poweroff
+                else
+                  install -d -m 0700 /var/lib/lz-efi-fixture
+                  touch /var/lib/lz-efi-fixture/provisioned
+                  printf 'LZ_UBUNTU_NATIVE_UEFI_FIRST_BOOT_OK\n' >/dev/ttyS0
+                  systemctl --no-block poweroff
+                fi
+            - path: /etc/systemd/system/lz-ubuntu-efi-proof.service
+              content: |
+                [Unit]
+                Description=Localzet isolated Ubuntu UEFI fixture
+                After=local-fs.target
+                [Service]
+                Type=oneshot
+                ExecStart=/usr/local/sbin/lz-ubuntu-efi-proof
+                [Install]
+                WantedBy=multi-user.target
+          runcmd:
+            - [systemctl, daemon-reload]
+            - [systemctl, enable, lz-ubuntu-efi-proof.service]
+            - [/usr/local/sbin/lz-ubuntu-efi-proof]
+          EOF
+          cloud-localds --disk-format raw seed.raw user-data meta-data
+      - name: Boot Ubuntu twice through OVMF, once without the provisioning disk
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$LZ_VM_DIR"
+          run_vm() {
+            local log="$1"; shift
+            timeout --kill-after=10s 240s qemu-system-x86_64 \
+              -machine q35,accel=kvm:tcg -cpu max -smp 2 -m 2048 -nic none \
+              -nodefaults -display none -monitor none -serial stdio -no-reboot \
+              -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+              -drive if=pflash,format=raw,unit=1,file="$LZ_VM_DIR/vars.fd" \
+              -drive if=none,format=qcow2,id=os,file="$LZ_VM_DIR/system.qcow2" \
+              -device virtio-blk-pci,drive=os,bootindex=1 "$@" 2>&1 | tee "$log"
+          }
+          run_vm "$RUNNER_TEMP/lz-ubuntu-efi-first.log" \
+            -drive if=none,format=raw,readonly=on,id=seed,file="$LZ_VM_DIR/seed.raw" \
+            -device virtio-blk-pci,drive=seed
+          tr -d '\r' < "$RUNNER_TEMP/lz-ubuntu-efi-first.log" | grep -Fxq LZ_UBUNTU_NATIVE_UEFI_FIRST_BOOT_OK
+          run_vm "$RUNNER_TEMP/lz-ubuntu-efi-second.log"
+          tr -d '\r' < "$RUNNER_TEMP/lz-ubuntu-efi-second.log" | grep -Fxq LZ_UBUNTU_NATIVE_UEFI_WITHOUT_SEED_OK
+          sha256sum --strict -c image.sha256
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: partition-ubuntu-efi-serial
+          path: ${{ runner.temp }}/lz-ubuntu-efi-*.log
+          if-no-files-found: ignore
+          retention-days: 7
