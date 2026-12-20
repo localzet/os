@@ -1,5 +1,6 @@
 """Synthetic acceptance oracle; not an installer or a live inventory reader."""
 from dataclasses import dataclass, replace
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -154,7 +155,23 @@ class PartitionOnlyTargetContractTests(unittest.TestCase):
                 self.assertEqual(table["sectorsize"], 512)
                 return observations(table["partitions"])
 
+            def partition_payloads():
+                digests = []
+                with image.open("rb") as source:
+                    for part in manifest["partitions"]:
+                        source.seek(part["start"] * 512)
+                        remaining = part["size"] * 512
+                        digest = hashlib.sha256()
+                        while remaining:
+                            chunk = source.read(min(remaining, 1024 * 1024))
+                            self.assertTrue(chunk, "unexpected end of scratch image")
+                            digest.update(chunk)
+                            remaining -= len(chunk)
+                        digests.append(digest.hexdigest())
+                return digests
+
             self.assertTrue(target_matches(reviewed, reprobe()))
+            payloads_before = partition_payloads()
             new_id = UUID(int=99)
             self.assertNotEqual(reviewed.partuuid, new_id)
             # Change only a freshly generated disposable regular fixture file.
@@ -166,6 +183,7 @@ class PartitionOnlyTargetContractTests(unittest.TestCase):
             self.assertEqual(changed[-1].extent.offset_bytes, reviewed.offset_bytes)
             self.assertEqual(changed[-1].extent.length_bytes, reviewed.length_bytes)
             self.assertFalse(target_matches(reviewed, changed))
+            self.assertEqual(partition_payloads(), payloads_before)
 
 
 if __name__ == "__main__":
