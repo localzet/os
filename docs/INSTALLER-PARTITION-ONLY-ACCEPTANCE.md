@@ -41,3 +41,11 @@ The synthetic extent check is a prerequisite, not a boot fixture. [Source CI for
 4. For acceptance, detach the test media and boot each system from disk independently under the explicitly reviewed EFI plan. Verify Ubuntu remains selectable under its original entry and still reads its data; confirm rollback by restoring the verified disk and variable snapshots. If an EFI plan cannot preserve Ubuntu's entry, boot files and default order, stop and do not claim readiness.
 
 These stages deliberately separate filesystem placement, an installer write, an independent boot and rollback. A successful earlier stage cannot make a later one green.
+
+## Verified direct-kernel guest write (20 December 2026)
+
+[The scratch job at `7090174`](https://github.com/localzet/os/actions/runs/50653126153) booted the protected synthetic root, wrote the prepared extent from a source disk attached read-only, then booted the target and protected roots independently from the same raw GPT image. The target matched the payload byte for byte; the hashes of both ranges outside it matched the baseline. This did not boot an installed Ubuntu, load either root directly through its own EFI entry, or demonstrate that no transient writes occurred. No existing installer gate is satisfied or bypassed by this job.
+
+For the first fixture with real Ubuntu, verify its source and boot it on its own before capturing the immutable baseline. Provision a known protected data file. Allocate the target during fixture creation only, before taking the baseline; never resize a real partition in the install test. Confirm which EFI files and firmware variables the existing Ubuntu uses. Keep its tested boot entry unchanged and reject any unreviewed EFI write.
+
+Take the byte-for-byte evidence immediately after the writer shuts down and **before** an ordinary writable Ubuntu boot, which can legitimately update logs and the filesystem. Then boot each OS independently with install/test media detached, on separate writable copies of the post-writer disk and firmware state. Compare EFI files, boot variables and order to the reviewed plan separately; confirm Ubuntu still reads its protected data. Demonstrate rollback by booting a fresh copy of the pre-writer baseline and checking the same file. These checks do not replace write-scope tracing or a separately approved hardware trial.
