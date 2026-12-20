@@ -1,0 +1,31 @@
+name: Partition-only scratch VM
+on:
+  push:
+    branches: [fix/installer-gtk-live-activation]
+    paths:
+      - '.github/workflows/partition-only-vm.yml'
+      - 'scripts/partition-only-vm-ci.sh'
+      - 'scripts/*partition*fixture*.py'
+permissions:
+  contents: read
+jobs:
+  scratch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 linux-image-virtual busybox-static fdisk e2fsprogs
+      - env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: bash scripts/partition-only-vm-ci.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: partition-only-scratch-serial
+          path: ${{ runner.temp }}/lz-partition-*.log
+          if-no-files-found: ignore
+          retention-days: 7
