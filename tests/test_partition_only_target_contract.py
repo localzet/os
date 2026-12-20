@@ -32,6 +32,18 @@ def target_matches(reviewed: Extent, observed: list[Observation]) -> bool:
     if len(matches) != 1:
         return False
     row = matches[0]
+    # The reviewed extent is unsafe if the same parent has ambiguous GPT
+    # geometry. Touching a sibling is not fixed by matching PARTUUID alone.
+    end = reviewed.offset_bytes + reviewed.length_bytes
+    for sibling in observed:
+        extent = sibling.extent
+        if sibling is row or extent.parent_identity != reviewed.parent_identity:
+            continue
+        if extent.offset_bytes <= 0 or extent.length_bytes <= 0:
+            return False
+        sibling_end = extent.offset_bytes + extent.length_bytes
+        if extent.offset_bytes < end and sibling_end > reviewed.offset_bytes:
+            return False
     return (row.extent == reviewed and row.prepared_root is True
             and row.idle is True and row.writable is True)
 
@@ -75,6 +87,25 @@ class PartitionOnlyTargetContractTests(unittest.TestCase):
             for value in (False, None):
                 with self.subTest(field=field, value=value):
                     self.assertFalse(target_matches(self.root, [replace(self.prepared, **{field: value})]))
+
+    def test_overlap_with_same_parent_is_refused_even_under_different_partuuid(self):
+        for start in (self.root.offset_bytes - 1, self.root.offset_bytes,
+                      self.root.offset_bytes + self.root.length_bytes - 1):
+            with self.subTest(start=start):
+                alias = Extent(self.root.parent_identity, UUID(int=6), start, 2)
+                self.assertFalse(target_matches(self.root, [self.prepared, Observation(alias)]))
+
+    def test_adjacent_extents_and_same_offsets_on_a_different_disk_are_allowed(self):
+        end = self.root.offset_bytes + self.root.length_bytes
+        adjacent = Extent(self.root.parent_identity, UUID(int=6), end, 4096)
+        other = replace(self.root, parent_identity="serial:OTHER", partuuid=UUID(int=7))
+        self.assertTrue(target_matches(self.root, [self.prepared, Observation(adjacent),
+                                                   Observation(other)]))
+
+    def test_unknown_same_parent_geometry_is_refused(self):
+        sibling = replace(self.protected[0], extent=replace(self.protected[0].extent,
+                                                            length_bytes=0))
+        self.assertFalse(target_matches(self.root, [self.prepared, sibling]))
 
     def test_device_path_is_not_a_stable_identity(self):
         wrong = replace(self.root, parent_identity="/dev/nvme0n1")
