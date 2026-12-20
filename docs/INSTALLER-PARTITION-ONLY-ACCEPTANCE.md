@@ -30,3 +30,14 @@ Use a disposable disk image with a real, bootable Ubuntu install, a protected da
 A disk-wide cache-flush event is not evidence of a write to a particular partition or of modified data. It is also not a reason to waive the existing protected-disk policy. The partition-only prototype must attribute operations to the reviewed scope or fail closed.
 
 A pass in scratch CI does not authorize native installation. A real device requires separate read-only inventory, a verified backup and recovery path, and review of its exact storage and EFI layout. This document does not modify the existing dedicated-SSD rule.
+
+## Next fixture: two independent UEFI boots
+
+The synthetic extent check is a prerequisite, not a boot fixture. [Source CI for `9ac0234`](https://github.com/localzet/os/actions/runs/50527520660) verified that ext4 payload placement leaves protected bytes unchanged. The existing [interactive smoke](https://github.com/localzet/os/actions/runs/50527520791) still refuses at target review. Do not retry the whole-disk path as a substitute.
+
+1. In a separate disposable setup VM, install Ubuntu on the designated protected root/ESP and put a known file in the protected data filesystem. Shut it down, independently boot Ubuntu from the disk alone, verify the file, and shut it down again. Save the GPT disk and OVMF variables as private, immutable baselines. Do not publish the disk, variables, or passwords.
+2. Run the partition-only test on private copies, with a second protected canary disk attached. Confirm identity, extents and initially bootable Ubuntu before testing the writer. Compare GPT, all non-target partition contents, EFI contents and firmware state against the baseline. Keep raw checks and observed operation scope as separate evidence.
+3. For initial proof, keep the existing ESP and persisted firmware variables read-only. Boot the additional root independently using a **separate disposable boot medium** while developing the boot contract. This is diagnostic only: a boot that needs this medium is not acceptance of native dual boot.
+4. For acceptance, detach the test media and boot each system from disk independently under the explicitly reviewed EFI plan. Verify Ubuntu remains selectable under its original entry and still reads its data; confirm rollback by restoring the verified disk and variable snapshots. If an EFI plan cannot preserve Ubuntu's entry, boot files and default order, stop and do not claim readiness.
+
+These stages deliberately separate filesystem placement, an installer write, an independent boot and rollback. A successful earlier stage cannot make a later one green.
