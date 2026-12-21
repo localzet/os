@@ -900,6 +900,14 @@ def main():
                 report["after"] = {p.name: digest(p) for p in disks}
                 report["disks_unchanged"] = report["before"] == report["after"]
                 (args.out / "manifest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+                if report.get("review_refusal_observation"):
+                    # Report only fixed fixture roles and post-teardown equality.
+                    # Equal final bytes do not exclude a transient mutation.
+                    for role, path in zip(("target", "keep", "readonly", "luks"), disks, strict=True):
+                        unchanged = report["before"][path.name] == report["after"][path.name]
+                        verdict = "unchanged" if unchanged else "changed"
+                        print(f"review-target fixture SHA256 after teardown {role}: {verdict}",
+                              flush=True)
                 if not report["disks_unchanged"]:
                     raise RuntimeError("a disposable disk changed before final confirmation")
                 if "error" not in report:
