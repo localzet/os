@@ -834,9 +834,25 @@ def main():
                     # has completed and the guest is still running untouched.
                     # Sample before any review call, failure frame or VM exit.
                     post_attempt = fixture_block_counters(qmp) if process.poll() is None else None
-                    io_windows["attempt_before_review_or_teardown"] = fixture_block_window(
-                        pre_stage, post_attempt,
-                    )
+                    attempt_window = fixture_block_window(pre_stage, post_attempt)
+                    io_windows["attempt_before_review_or_teardown"] = attempt_window
+                    if report.get("review_refusal_observation"):
+                        # Fixed fixture roles and counter categories only; no raw stats.
+                        for label, window in (
+                            ("boot-to-review", io_windows["boot_to_pre_stage"]),
+                            ("review-to-refusal-observer", attempt_window),
+                        ):
+                            if window["status"] != "observed":
+                                print(f"review-target QMP {label}: unavailable", flush=True)
+                                continue
+                            for role in ("keep", "readonly", "luks"):
+                                categories = window["roles"][role]
+                                up = ",".join(categories["increased"]) or "none"
+                                down = ",".join(categories["regressed"]) or "none"
+                                print(
+                                    f"review-target QMP {label} {role}: increased={up} regressed={down}",
+                                    flush=True,
+                                )
                 storage_record = wait_for_handoff_record(evidence_file, process)
                 storage_record["ui"] = agent.call(
                     "installer_review_state", timeout=INSTALLER_REVIEW_STATE_RPC_TIMEOUT,
