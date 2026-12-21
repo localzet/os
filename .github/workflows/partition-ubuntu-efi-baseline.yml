@@ -204,7 +204,7 @@ jobs:
           run_vm "$RUNNER_TEMP/lz-ubuntu-efi-scratch.log"
           sed -E 's/\r//g; s/^(\x1B\[K)+//' "$RUNNER_TEMP/lz-ubuntu-efi-scratch.log" | grep -Fx LZ_UBUNTU_NATIVE_UEFI_WITH_SCRATCH_OK
           # После штатной загрузки Ubuntu может писать в свой rootfs. Сверяем
-          # именно GPT и новый раздел, которые загрузка менять не должна.
+          # GPT, новый раздел и существующий EFI System Partition (ESP).
           qemu-img convert -f qcow2 -O raw system.qcow2 coexist-after-boot.raw
           sfdisk --json coexist-after-boot.raw > gpt-after-boot.json
           python3 - "$start" "$end" <<'PY'
@@ -217,22 +217,31 @@ jobs:
                       for k, value in table.items() if k != "device"}
           assert stable(before) == stable(after), "GPT changed during Ubuntu boot"
           start, end = map(int, sys.argv[1:])
-          def target_digest(path):
+          def extent_digest(path, first, last):
               fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
               with os.fdopen(fd, "rb") as stream:
                   meta = os.fstat(stream.fileno())
                   assert stat.S_ISREG(meta.st_mode) and meta.st_size == 8589934592 + 134217728
-                  assert 8589934592 <= start * 512 < (end + 1) * 512 <= meta.st_size
-                  stream.seek(start * 512)
-                  remaining = (end - start + 1) * 512
+                  assert 0 < first * 512 < (last + 1) * 512 <= meta.st_size
+                  stream.seek(first * 512)
+                  remaining = (last - first + 1) * 512
                   digest = hashlib.sha256()
                   while remaining:
                       chunk = stream.read(min(remaining, 1048576))
-                      assert chunk, "short scratch partition read"
+                      assert chunk, "short partition extent read"
                       digest.update(chunk)
                       remaining -= len(chunk)
                   return digest.hexdigest()
-          assert target_digest("coexist.raw") == target_digest("coexist-after-boot.raw"), "scratch partition changed during Ubuntu boot"
+          assert 8589934592 <= start * 512 < (end + 1) * 512
+          def unchanged(first, last):
+              return extent_digest("coexist.raw", first, last) == extent_digest("coexist-after-boot.raw", first, last)
+          assert unchanged(start, end), "scratch partition changed during Ubuntu boot"
+          esp_type = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+          esp, = [p for p in before["partitions"] if p["type"].lower() == esp_type]
+          esp_first, esp_last = esp["start"], esp["start"] + esp["size"] - 1
+          assert before["firstlba"] <= esp_first <= esp_last < start
+          assert unchanged(esp_first, esp_last), "existing EFI partition changed during Ubuntu boot"
+          print("LZ_UBUNTU_NATIVE_UEFI_POSTBOOT_ESP_UNCHANGED")
           print("LZ_UBUNTU_NATIVE_UEFI_POSTBOOT_GPT_AND_SCRATCH_UNCHANGED")
           PY
           sha256sum --strict -c image.sha256
