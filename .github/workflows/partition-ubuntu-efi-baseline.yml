@@ -201,7 +201,7 @@ jobs:
           mv system.qcow2 baseline.qcow2
           mv coexist.qcow2 system.qcow2
           run_vm "$RUNNER_TEMP/lz-ubuntu-efi-scratch.log"
-          tr -d '\r' < "$RUNNER_TEMP/lz-ubuntu-efi-scratch.log" | grep -Fxq LZ_UBUNTU_NATIVE_UEFI_WITH_SCRATCH_OK
+          sed -E 's/\r//g; s/^(\x1B\[K)+//' "$RUNNER_TEMP/lz-ubuntu-efi-scratch.log" | grep -Fx LZ_UBUNTU_NATIVE_UEFI_WITH_SCRATCH_OK
           sha256sum --strict -c image.sha256
       - if: always()
         uses: actions/upload-artifact@v4
