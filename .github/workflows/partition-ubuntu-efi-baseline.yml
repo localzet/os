@@ -203,6 +203,38 @@ jobs:
           mv coexist.qcow2 system.qcow2
           run_vm "$RUNNER_TEMP/lz-ubuntu-efi-scratch.log"
           sed -E 's/\r//g; s/^(\x1B\[K)+//' "$RUNNER_TEMP/lz-ubuntu-efi-scratch.log" | grep -Fx LZ_UBUNTU_NATIVE_UEFI_WITH_SCRATCH_OK
+          # После штатной загрузки Ubuntu может писать в свой rootfs. Сверяем
+          # именно GPT и новый раздел, которые загрузка менять не должна.
+          qemu-img convert -f qcow2 -O raw system.qcow2 coexist-after-boot.raw
+          sfdisk --json coexist-after-boot.raw > gpt-after-boot.json
+          python3 - "$start" "$end" <<'PY'
+          import hashlib, json, os, stat, sys
+          before = json.load(open("gpt-final.json"))["partitiontable"]
+          after = json.load(open("gpt-after-boot.json"))["partitiontable"]
+          def stable(table):
+              return {k: ([{n:v for n,v in p.items() if n != "node"} for p in value]
+                          if k == "partitions" else value)
+                      for k, value in table.items() if k != "device"}
+          assert stable(before) == stable(after), "GPT changed during Ubuntu boot"
+          start, end = map(int, sys.argv[1:])
+          def target_digest(path):
+              fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+              with os.fdopen(fd, "rb") as stream:
+                  meta = os.fstat(stream.fileno())
+                  assert stat.S_ISREG(meta.st_mode) and meta.st_size == 8589934592 + 134217728
+                  assert 8589934592 <= start * 512 < (end + 1) * 512 <= meta.st_size
+                  stream.seek(start * 512)
+                  remaining = (end - start + 1) * 512
+                  digest = hashlib.sha256()
+                  while remaining:
+                      chunk = stream.read(min(remaining, 1048576))
+                      assert chunk, "short scratch partition read"
+                      digest.update(chunk)
+                      remaining -= len(chunk)
+                  return digest.hexdigest()
+          assert target_digest("coexist.raw") == target_digest("coexist-after-boot.raw"), "scratch partition changed during Ubuntu boot"
+          print("LZ_UBUNTU_NATIVE_UEFI_POSTBOOT_GPT_AND_SCRATCH_UNCHANGED")
+          PY
           sha256sum --strict -c image.sha256
       - if: always()
         uses: actions/upload-artifact@v4
