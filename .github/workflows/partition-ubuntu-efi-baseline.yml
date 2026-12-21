@@ -108,14 +108,15 @@ jobs:
             - [/usr/local/sbin/lz-ubuntu-efi-proof]
           EOF
           cloud-localds --disk-format raw seed.raw user-data meta-data
-      - name: Boot Ubuntu twice through OVMF, once without the provisioning disk
+      - name: Verify three Ubuntu UEFI boots and preserved GPT contents
         shell: bash
         run: |
           set -euo pipefail
           cd "$LZ_VM_DIR"
+          # Without KVM the offline first boot can wait for network-online; keep bounded time for a clean shutdown.
           run_vm() {
             local log="$1"; shift
-            timeout --kill-after=10s 240s qemu-system-x86_64 \
+            timeout --kill-after=10s 330s qemu-system-x86_64 \
               -machine q35,accel=kvm:tcg -cpu max -smp 2 -m 2048 -nic none \
               -nodefaults -display none -monitor none -serial stdio -no-reboot \
               -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
