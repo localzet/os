@@ -23,10 +23,12 @@ class UbuntuIsoLayerTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def write_metadata(self, source=None, extra_sources=None):
+    def write_metadata(self, source=None, extra_sources=None, *, version=1, kernel=None):
         if source is None:
             source = {"default": True, "type": "fsimage-layered", "path": "ubuntu.squashfs"}
-        document = {"version": 1, "kernel": {"path": "casper/vmlinuz"}, "sources": [source]}
+        document = {"version": version,
+                    "kernel": {"path": "casper/vmlinuz"} if kernel is None else kernel,
+                    "sources": [source]}
         if extra_sources:
             document["sources"].extend(extra_sources)
         self.metadata.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
@@ -329,29 +331,106 @@ class UbuntuIsoLayerTests(unittest.TestCase):
         with self.assertRaisesRegex(layers.IsoSourceError, "Unsafe Casper layer path"):
             layers.patch_grub_config(source, output, "../root.squashfs")
 
-    def test_rewrite_emits_legacy_subiquity_catalog_and_preserves_desktop_variant(self):
+    def test_rewrite_preserves_version_two_kernel_policy_and_desktop_variant(self):
+        required = {"default": "linux-generic-hwe-24.04"}
         self.write_metadata(
             {
                 "default": True,
                 "type": "fsimage-layered",
                 "path": "ubuntu.squashfs",
                 "variant": "desktop",
+                "locale_support": "langpack",
+                "preinstalled_langs": ["en", "ru", ""],
+                "variations": {
+                    "standard": {"path": "ubuntu.squashfs", "size": 1},
+                    "extra": {"path": "ubuntu.extra.squashfs", "size": 1,
+                              "snapd_system_label": "enhanced-secureboot-desktop"},
+                },
             },
             [{"default": False, "type": "fsimage", "path": "recovery.squashfs"}],
+            version=2, kernel=required,
         )
         output = self.root / "rewritten.yaml"
-
         layers.rewrite_install_sources(self.metadata, output, 987654)
         rewritten = yaml.safe_load(output.read_text(encoding="utf-8"))
 
-        self.assertIsInstance(rewritten, list)
-        self.assertEqual(len(rewritten), 1)
-        self.assertEqual(rewritten[0]["variant"], "desktop")
+        self.assertEqual(set(rewritten), {"version", "kernel", "sources"})
+        self.assertEqual(rewritten["version"], 2)
+        self.assertEqual(rewritten["kernel"], required)
+        entry, = rewritten["sources"]
+        self.assertEqual(entry["variant"], "desktop")
         self.assertEqual(
-            {key: rewritten[0][key] for key in ("default", "path", "size", "type")},
+            {key: entry[key] for key in ("default", "path", "size", "type")},
             {"default": True, "path": "localzet.squashfs", "size": 987654, "type": "fsimage"},
         )
-        self.assertEqual(rewritten[0]["id"], "localzet-desktop")
+        self.assertEqual(entry["id"], "localzet-desktop")
+        for unavailable in ("preinstalled_langs", "variations", "snapd_system_label", "locale_support"):
+            self.assertNotIn(unavailable, entry)
+
+    def test_rewrite_preserves_valid_optional_bridge_policy(self):
+        source = {"default": True, "type": "fsimage-layered",
+                  "path": "ubuntu.squashfs", "variant": "desktop"}
+        kernel = {"default": "linux-generic-hwe-24.04",
+                  "bridge": "linux-generic-hwe-26.04", "bridge_reasons": ["zfs", "drivers"]}
+        self.write_metadata(source, version=2, kernel=kernel)
+        output = self.root / "rewritten.yaml"
+        layers.rewrite_install_sources(self.metadata, output, 1000)
+        self.assertEqual(yaml.safe_load(output.read_text(encoding="utf-8"))["kernel"], kernel)
+
+    def test_rewrite_refuses_legacy_and_unrecognized_catalogs(self):
+        source = {"default": True, "type": "fsimage-layered",
+                  "path": "ubuntu.squashfs", "variant": "desktop"}
+        output = self.root / "rewritten.yaml"
+        self.metadata.write_text(yaml.safe_dump([source]), encoding="utf-8")
+        with self.assertRaisesRegex(layers.IsoSourceError, "Legacy source-list"):
+            layers.rewrite_install_sources(self.metadata, output, 1000)
+        self.assertFalse(output.exists())
+
+        for version in (1, 3, True, "2", None):
+            with self.subTest(version=version):
+                self.write_metadata(source, version=version, kernel={"default": "linux-generic-hwe-24.04"})
+                with self.assertRaisesRegex(layers.IsoSourceError, "version 2"):
+                    layers.rewrite_install_sources(self.metadata, output, 1000)
+                self.assertFalse(output.exists())
+
+        catalog = self.write_metadata(source, version=2, kernel={"default": "linux-generic-hwe-24.04"})
+        for changed in (
+            catalog | {"something-new": True},
+            catalog | {"sources": [source | {"variant": "server"}]},
+        ):
+            self.metadata.write_text(yaml.safe_dump(changed), encoding="utf-8")
+            with self.assertRaises(layers.IsoSourceError):
+                layers.rewrite_install_sources(self.metadata, output, 1000)
+            self.assertFalse(output.exists())
+
+    def test_rewrite_refuses_ambiguous_or_inconsistent_kernel_metadata(self):
+        source = {"default": True, "type": "fsimage-layered",
+                  "path": "ubuntu.squashfs", "variant": "desktop"}
+        default = {"default": "linux-generic-hwe-24.04"}
+        output = self.root / "rewritten.yaml"
+        for kernel in (
+            {}, [], "linux-generic-hwe-24.04", {"default": "linux-generic=7.0"},
+            {"default": "../linux-generic"}, {"default": "linux-generic:amd64"},
+            default | {"selector": "guess"}, default | {"bridge": "linux-generic"},
+            default | {"bridge_reasons": ["drivers"]},
+            default | {"bridge": "linux-generic", "bridge_reasons": ["drivers", "drivers"]},
+            default | {"bridge": "linux-generic", "bridge_reasons": ["unknown"]},
+            default | {"bridge": True, "bridge_reasons": ["zfs"]},
+        ):
+            with self.subTest(kernel=kernel):
+                self.write_metadata(source, version=2, kernel=kernel)
+                with self.assertRaises(layers.IsoSourceError):
+                    layers.rewrite_install_sources(self.metadata, output, 1000)
+                self.assertFalse(output.exists())
+
+        catalog = self.write_metadata(source, version=2, kernel=default)
+        content = yaml.safe_dump(catalog, sort_keys=False)
+        content = content.replace("  default: linux-generic-hwe-24.04\n",
+                                  "  default: linux-generic-hwe-24.04\n  default: linux-generic\n")
+        self.metadata.write_text(content, encoding="utf-8")
+        with self.assertRaisesRegex(layers.IsoSourceError, "duplicate"):
+            layers.rewrite_install_sources(self.metadata, output, 1000)
+        self.assertFalse(output.exists())
 
     def test_rewrite_rejects_nonpositive_image_size_without_output(self):
         self.write_metadata()

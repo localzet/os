@@ -83,8 +83,12 @@ def build_cidata_seed_iso(seed_dir: Path, seed_iso: Path) -> None:
 
 
 def prepare_autoinstall_iso(source_iso: Path, output_iso: Path, seed_iso: Path,
-                            scratch: Path) -> None:
-    """Build isolated installer media and its cloud-init NoCloud seed."""
+                            scratch: Path, *, retain_test_password: bool = False) -> str | None:
+    """Build isolated media; optionally return the synthetic token in memory.
+
+    This is only for the detached scratch TTY check. Both on-media configs
+    contain the crypt hash, never the clear token; OpenSSL reads it on stdin.
+    """
     seed_dir = scratch / "nocloud"
     seed_dir.mkdir()
     grub = scratch / "grub.cfg"
@@ -111,6 +115,7 @@ def prepare_autoinstall_iso(source_iso: Path, output_iso: Path, seed_iso: Path,
         ["openssl", "passwd", "-6", "-stdin"], input=password + "\n",
         check=True, capture_output=True, text=True,
     ).stdout.strip()
+    retained = password if retain_test_password else None
     password = ""
     autoinstall.write_text(
         yaml.safe_dump(build_autoinstall_config(hashed)["autoinstall"], sort_keys=False),
@@ -137,3 +142,4 @@ def prepare_autoinstall_iso(source_iso: Path, output_iso: Path, seed_iso: Path,
          "-commit", "-end"],
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
+    return retained

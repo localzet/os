@@ -7,6 +7,7 @@ on:
       - 'scripts/build-live-rootfs.sh'
       - 'scripts/assemble-live-iso.sh'
       - 'scripts/ubuntu_iso_layers.py'
+      - 'scripts/snap_seed.py'
       - 'scripts/build-desktop-deb.sh'
       - 'scripts/qemu-iso-smoke.py'
       - 'scripts/qemu-live-visual.py'
@@ -112,7 +113,7 @@ jobs:
         run: |
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
-          python3 scripts/qemu-iso-smoke.py dist/localzet-dev.iso --firmware bios --accel "$LOCALZET_QEMU_ACCEL" --timeout 480 --marker LOCALZET_LIVE_READY --log dist/bios.log
+          python3 scripts/qemu-iso-smoke.py dist/localzet-dev.iso --firmware bios --accel "$LOCALZET_QEMU_ACCEL" --timeout 480 --marker LOCALZET_LIVE_NO_PACKAGED_INSTALLER --log dist/bios.log
       - name: Capture real GNOME 50 Wayland scenes
         run: |
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
@@ -128,7 +129,7 @@ jobs:
           test -f dist/localzet-dev.iso
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
-          python3 scripts/qemu-iso-smoke.py dist/localzet-dev.iso --firmware uefi --accel "$LOCALZET_QEMU_ACCEL" --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd --timeout 480 --marker LOCALZET_LIVE_READY --log dist/uefi.log
+          python3 scripts/qemu-iso-smoke.py dist/localzet-dev.iso --firmware uefi --accel "$LOCALZET_QEMU_ACCEL" --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd --timeout 480 --marker LOCALZET_LIVE_NO_PACKAGED_INSTALLER --log dist/uefi.log
       - name: Publish UEFI diagnostic log
         if: always()
         run: |

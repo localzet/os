@@ -32,6 +32,8 @@ TARGET_SERIAL = "LZ_UI_TARGET"
 CONTROL_SERIAL = "LZ_UI_KEEP"
 READONLY_SERIAL = "LZ_UI_READONLY"
 LUKS_SERIAL = "LZ_UI_LUKS"
+APPLIED_PLAN_ATTESTATION = "subiquity-applied-actions-v1"
+EXPECTED_SOURCE_ID = "localzet-desktop"
 CONSOLE = re.compile(r"gnu grub|kernel panic|display output is not active|systemd\s*\[\s*1\s*\]|\btty\d+\b|login:|run a command", re.I)
 SCREENS = {
     "confirmation": ("ready to install", "review your choices", "confirm installation", "write changes to disk", "готово к установке", "просмотрите свой выбор", "подтвердите установку", "записать изменения"),
@@ -53,7 +55,21 @@ LOADING = ("preparing ubuntu", "preparing localzet", "подготовка ubunt
 OVERVIEW = ("type to search", "введите для поиска")
 OCR_TIMEOUT = 90
 HANDOFF_TIMEOUT = 240
+REVIEW_REFUSAL_EVIDENCE_WAIT = 20
+REVIEW_TARGET_REFUSAL = (
+    "guest operation installer_prepare_test failed: "
+    "Localzet chooser reported a handoff refusal: review-target"
+)
 INSTALLER_GUEST_FLOW_TIMEOUT = 370
+# The independent guest review check is bounded at 120 s.
+INSTALLER_REVIEW_STATE_RPC_TIMEOUT = 130
+INSTALLER_TAB_LIMIT = 12
+SOURCE_ONBOARDING_TIMEOUT = 240
+SOURCE_FRAME_ATTEMPTS = 6
+INSTALLER_WARNING = (
+    "Я понимаю, что все разделы и данные на диске "
+    f"serial:{TARGET_SERIAL} будут удалены"
+)
 def classify_screen(text):
     normalized = " ".join(text.casefold().split())
     if not normalized or CONSOLE.search(normalized):
@@ -131,6 +147,58 @@ def disk_arguments(scratch, target, control, protected=None):
     return result
 
 
+
+# v10.2.1 matches the Actions VM. Query device backends, not anonymous
+# parent/raw-file nodes: the top-level device name is our fixed -drive id.
+# https://github.com/qemu/qemu/blob/v10.2.1/block/qapi.c#L732-L772
+QMP_FIXTURE_ROLES = {"target": "target", "control": "keep", "readonly": "readonly", "luks": "luks"}
+QMP_MUTATION_FIELDS = (
+    "wr_operations", "wr_bytes", "unmap_operations", "unmap_bytes", "flush_operations",
+    "failed_wr_operations", "invalid_wr_operations", "failed_unmap_operations",
+    "invalid_unmap_operations", "failed_flush_operations", "invalid_flush_operations",
+)
+
+
+def fixture_block_counters(qmp):
+    """Observe only scratch disk backends. Unknown data is never emitted."""
+    try:
+        rows = qmp.execute("query-blockstats", {"query-nodes": False})
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 64:
+        return None
+    result = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        name = row.get("device")
+        if not isinstance(name, str) or name not in QMP_FIXTURE_ROLES:
+            continue
+        role = QMP_FIXTURE_ROLES[name]
+        stats = row.get("stats")
+        if role in result or not isinstance(stats, dict):
+            return None
+        counters = tuple(stats.get(field) for field in QMP_MUTATION_FIELDS)
+        if any(type(value) is not int or not 0 <= value < 2**64 for value in counters):
+            return None
+        result[role] = counters
+    return result if set(result) == set(QMP_FIXTURE_ROLES.values()) else None
+
+
+def fixture_block_window(before, after):
+    """Keep only fixed role/field names, not values, filenames or QMP data."""
+    if before is None or after is None:
+        return {"status": "unavailable"}
+    result = {}
+    for role, counters in after.items():
+        row = dict(zip(QMP_MUTATION_FIELDS, zip(before[role], counters, strict=True), strict=True))
+        result[role] = {
+            "increased": [field for field, (previous, current) in row.items() if current > previous],
+            "regressed": [field for field, (previous, current) in row.items() if current < previous],
+        }
+    return {"status": "observed", "roles": result}
+
+
 def read_evidence(path):
     if not path.is_file():
         return []
@@ -145,29 +213,107 @@ def read_evidence(path):
     return records
 
 
-def wait_for_handoff_record(path, process, timeout=HANDOFF_TIMEOUT):
+def wait_for_handoff_record(path, process, timeout=HANDOFF_TIMEOUT, *, phase="post-handoff"):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         records = read_evidence(path)
         record = next((item for item in reversed(records)
                        if item.get("type") == "storage"
-                       and item.get("phase") == "post-handoff"), None)
+                       and item.get("phase") == phase), None)
         if record is not None:
             return record
         if process.poll() is not None:
-            raise RuntimeError("QEMU exited before the post-handoff evidence arrived")
+            raise RuntimeError(f"QEMU exited before {phase} storage evidence arrived")
         time.sleep(1)
-    raise TimeoutError("Localzet installer handoff did not reach Subiquity review")
+    raise TimeoutError(f"Subiquity {phase} storage evidence was not observed")
+
+
+
+def wait_for_review_refusal_evidence(path, process, timeout=REVIEW_REFUSAL_EVIDENCE_WAIT):
+    """Leave a refused scratch guest alive briefly for read-only independent evidence."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for record in read_evidence(path):
+            if (record.get("type") == "post-handoff-attestation-refused"
+                    and record.get("code") == "protected-action-drift"
+                    and type(record.get("changed_action_count")) is int
+                    and record["changed_action_count"] > 0
+                    and isinstance(record.get("groups"), list) and record["groups"]):
+                return "protected-drift-observed"
+            target = record.get("target")
+            if (record.get("type") == "storage" and record.get("phase") == "post-handoff"
+                    and record.get("installer_state") == "NEEDS_CONFIRMATION"
+                    and isinstance(target, dict) and target.get("attestation") == APPLIED_PLAN_ATTESTATION):
+                return "independent-attestation-observed"
+        if process.poll() is not None:
+            return "unavailable-guest-exit"
+        time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
+    return "unavailable-timeout"
+
+
+REVIEW_DRIFT_REASON_CODES = frozenset({
+    "devlinks-format", "devlinks-membership", "stat-format", "stat-in-flight",
+    "stat-write-discard-flush", "stat-read-counter-regressed",
+})
+
+
+def review_drift_reason_codes(records):
+    """Report only classified public enums, never guest-provided values."""
+    codes = set()
+    for record in records:
+        if (record.get("type") != "post-handoff-attestation-refused"
+                or record.get("code") != "protected-action-drift"):
+            continue
+        groups = record.get("groups")
+        if not isinstance(groups, list) or not 1 <= len(groups) <= 64:
+            continue
+        for group in groups:
+            value = group.get("equivalence_refusal") if isinstance(group, dict) else None
+            if isinstance(value, str) and value in REVIEW_DRIFT_REASON_CODES:
+                codes.add(value)
+    return sorted(codes)
+
+
+def prepare_handoff_and_preserve_refusal(agent, evidence_file, process, report):
+    try:
+        return agent.call("installer_prepare_test", timeout=INSTALLER_GUEST_FLOW_TIMEOUT)
+    except RuntimeError as error:
+        if str(error) == REVIEW_TARGET_REFUSAL:
+            # The privileged helper can refuse before the separate observer's
+            # next poll. Record only whether independent evidence arrived; the
+            # original refusal must remain terminal, whatever it reports.
+            try:
+                report["review_refusal_observation"] = wait_for_review_refusal_evidence(
+                    evidence_file, process,
+                )
+            except OSError:
+                report["review_refusal_observation"] = "unavailable-read"
+            observation = report["review_refusal_observation"]
+            if observation in {"protected-drift-observed", "independent-attestation-observed",
+                               "unavailable-timeout", "unavailable-guest-exit", "unavailable-read"}:
+                # The report is still saved in the artifact. Surface only a
+                # fixed outcome in CI so the refusal can be triaged from logs.
+                print(f"review-target independent observation: {observation}", flush=True)
+            if observation == "protected-drift-observed":
+                try:
+                    codes = review_drift_reason_codes(read_evidence(evidence_file))
+                except OSError:
+                    codes = []
+                if codes:
+                    report["protected_drift_reason_codes"] = codes
+                    print("review-target protected changes: " + ",".join(codes), flush=True)
+        raise
 
 
 def assess_backend(record):
     """Observe actual guided eligibility, not permission to write or manual refusal."""
     if record.get("type") != "storage":
         raise ValueError("missing completed backend snapshot")
-    if record.get("phase") != "post-handoff":
-        raise ValueError("backend snapshot must be post-handoff")
+    if record.get("phase") != "pre-handoff":
+        raise ValueError("guided discovery snapshot must be pre-handoff")
     storage, guided = record["storage"], record["guided"]
-    if storage.get("status") != "DONE" or guided.get("status") != "DONE":
+    if (storage.get("status") != "DONE" or guided.get("status") != "DONE"
+            or guided.get("configured_present") is not False):
         raise ValueError("backend probe not completed")
     devices = record["inventory"]["blockdevices"]
     expected = {TARGET_SERIAL, CONTROL_SERIAL, READONLY_SERIAL, LUKS_SERIAL}
@@ -245,7 +391,7 @@ def assess_backend(record):
             "manual_path_unverified": True, "write_boundary_verified": False}
 
 
-def require_post_handoff_evidence(record, target_serial, hashes_before, hashes_after):
+def require_post_handoff_evidence(record, target_serial, hashes_before, hashes_after, *, firmware):
     """Require a real final-review screen and unchanged disposable disks."""
     if not isinstance(record, dict) or record.get("type") != "storage":
         raise ValueError("missing post-handoff installer evidence")
@@ -259,8 +405,22 @@ def require_post_handoff_evidence(record, target_serial, hashes_before, hashes_a
     target = record.get("target")
     if (not isinstance(config, dict) or config.get("target_serial") != target_serial
             or not isinstance(target, dict) or target.get("target_serial") != target_serial
-            or target.get("configured_target_count") != 1):
-        raise ValueError("autoinstall target is not bound to the selected serial")
+            or type(target.get("configured_target_count")) is not int
+            or target.get("configured_target_count") != 1
+            or target.get("attestation") != APPLIED_PLAN_ATTESTATION
+            or target.get("partition_table") != "gpt"
+            or firmware not in {"bios", "uefi"} or target.get("bootloader") != firmware.upper()
+            or not isinstance(target.get("configured_disk_id"), str)
+            or not target["configured_disk_id"]):
+        raise ValueError("applied storage plan is not bound to the selected serial")
+    partitions = target.get("partitions")
+    boot_kind = "efi-system" if firmware == "uefi" else "bios-grub"
+    if (not isinstance(partitions, list) or len(partitions) != 2
+            or any(not isinstance(part, dict) or type(part.get("size_bytes")) is not int
+                   or part["size_bytes"] <= 0 or type(part.get("number")) is not int
+                   or part["number"] != number or part.get("role") != role
+                   for part, number, role in zip(partitions, (1, 2), (boot_kind, "ext4-root")))):
+        raise ValueError("applied storage plan is missing the exact root and firmware partitions")
 
     ui = record.get("ui")
     if (not isinstance(ui, dict) or ui.get("page") != "confirmation"
@@ -282,6 +442,14 @@ def require_post_handoff_evidence(record, target_serial, hashes_before, hashes_a
             or not isinstance(frame_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", frame_hash)
             or resolution != [WIDTH, HEIGHT]):
         raise ValueError("QMP framebuffer does not prove the active confirmation screen")
+    ocr = frame_record.get("ocr")
+    if not isinstance(ocr, str):
+        raise ValueError("Missing framebuffer text for the final review")
+    ocr = ocr.casefold()
+    firmware_words = ("efi",) if firmware == "uefi" else ("bios", "grub")
+    if (not all(word in ocr for word in (target_serial.casefold(), "gpt", "ext4"))
+            or not any(word in ocr for word in firmware_words)):
+        raise ValueError("QMP review does not visibly show the selected target and partition/boot plan")
 
     hashes_valid = (
         isinstance(hashes_before, dict) and bool(hashes_before)
@@ -333,13 +501,34 @@ def frame(qmp, output, name, records):
     return record
 
 
+# Pinned Bootstrap 665 onboarding only. CodecsAndDrivers.Next saves the
+# chosen install source; the first StoragePage load merely reads the model.
+# The historical route is proven in real BIOS and UEFI frames (run #559).
+SOURCE_NEXT = {
+    "language": {"accessibility", "keyboard"},
+    "accessibility": {"keyboard"},
+    "keyboard": {"network"},
+    "network": {"installer-update", "try-install", "installation-mode", "applications", "software"},
+    "installer-update": {"try-install", "installation-mode", "applications", "software"},
+    "try-install": {"installation-mode", "applications", "software"},
+    "installation-mode": {"applications", "software"},
+    "applications": {"software"},
+    "software": {"storage"},
+}
+SOURCE_BUTTONS = {"next", "continue", "далее", "продолжить"}
+SOURCE_UPDATE_SKIP = {"skip", "пропустить"}
+SOURCE_STORAGE_TITLES = {"disk setup", "настройка диска"}
+
+
 ACCESSIBLE_ACTION_BUTTONS = {
     "next": NEXT,
+    "source-next": SOURCE_BUTTONS | SOURCE_UPDATE_SKIP,
 }
 ACCESSIBLE_ACTION_PAGES = {
     "next": set(SCREENS) - {
         "confirmation", "guided-storage", "loading",
     },
+    "source-next": set(SOURCE_NEXT),
 }
 STORAGE_OPTIONS = {"alongside", "erase", "manual"}
 KNOWN_INSTALLER_OPTIONS = {
@@ -469,6 +658,87 @@ def wait_for_installer(qmp, output, records, timeout=360):
         time.sleep(6)
     raise RuntimeError("upstream autostart did not reach a recognized installer page; no relaunch or input")
 
+
+
+
+def complete_bootstrap_source(qmp, agent, output, records, initial, actions,
+                              timeout=SOURCE_ONBOARDING_TIMEOUT):
+    """Use only the genuine onboarding wizard, stopping on first storage view."""
+    current = initial
+    deadline = time.monotonic() + timeout
+    if not current.get("active_frame") or current.get("screen") != "language":
+        raise RuntimeError("expected the active Bootstrap language page before source setup")
+    for step in range(len(SOURCE_NEXT)):
+        page = current["screen"]
+        if page not in SOURCE_NEXT or not current.get("active_frame") or time.monotonic() >= deadline:
+            raise RuntimeError("Bootstrap source setup stopped on an unapproved or expired page")
+        result = activate_installer_action(agent, "source-next", page)
+        labels = SOURCE_UPDATE_SKIP if page == "installer-update" else SOURCE_BUTTONS
+        if (result.get("window") != "Localzet OS" or result.get("button", "").casefold() not in labels
+                or (page == "installation-mode" and result.get("selected_option") != "interactive")):
+            raise RuntimeError("Bootstrap did not attest the expected non-storage onboarding action")
+        actions.append(result)
+
+        for attempt in range(SOURCE_FRAME_ATTEMPTS):
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Bootstrap source setup did not finish in time")
+            time.sleep(2)
+            observed = frame(qmp, output, f"01-source-{step:02d}-{attempt:02d}", records)
+            screen = observed.get("screen")
+            if not observed.get("active_frame") or screen in {None, "loading", page}:
+                continue  # Inspect frames only; never retry the action.
+            if screen not in SOURCE_NEXT[page]:
+                raise RuntimeError("Bootstrap source setup reached an unexpected wizard page")
+            if screen == "storage":
+                text = " ".join(observed.get("ocr", "").casefold().split())
+                if (page != "software" or not any(title in text for title in SOURCE_STORAGE_TITLES)):
+                    raise RuntimeError("could not prove the initial, read-only Bootstrap storage page")
+                return observed
+            current = observed
+            break
+        else:
+            raise TimeoutError("no verified Bootstrap source page transition")
+    raise RuntimeError("Bootstrap source setup did not reach the storage boundary")
+
+
+def capture_chooser_and_acknowledge(qmp, agent, output, records, report):
+    """Drive only the focused, unchecked warning for the disposable test SSD."""
+    def stage(name, selected, timeout):
+        result = agent.call("installer_stage_test", {"stage": name}, timeout=timeout)
+        if (result.get("window") != "Localzet Installer"
+                or result.get("target_serial") != TARGET_SERIAL
+                or result.get("target_selected") is not selected):
+            raise RuntimeError(f"unverified Localzet chooser at stage {name}")
+        if selected and (result.get("warning") != INSTALLER_WARNING
+                         or result.get("checked") is not False
+                         or type(result.get("focused")) is not bool):
+            raise RuntimeError("unverified serial-bound warning; no keyboard input")
+        return result
+
+    report["chooser_ui"] = stage("open", False, INSTALLER_GUEST_FLOW_TIMEOUT)
+    if not frame(qmp, output, "02-localzet-chooser", records)["active_frame"]:
+        raise RuntimeError("QMP did not capture the active Localzet chooser")
+    report["wipe_warning_ui"] = stage("select", True, INSTALLER_GUEST_FLOW_TIMEOUT)
+    if not frame(qmp, output, "03-serial-bound-warning", records)["active_frame"]:
+        raise RuntimeError("QMP did not capture the active serial-bound warning")
+
+    # GTK 4 does not expose a click action for GtkCheckButton or implement
+    # Component.GrabFocus. Only send Tab within the verified chooser, then
+    # one Space to its exact focused warning. Never send keys to Bootstrap.
+    for tab_count in range(INSTALLER_TAB_LIMIT + 1):
+        state = stage("focus", True, 10)
+        if state["focused"]:
+            report["wipe_warning_focused_ui"] = state
+            visual.press(qmp, "spc")
+            # Let the event reach GTK before reading CHECKED over AT-SPI.
+            time.sleep(0.25)
+            return
+        if tab_count < INSTALLER_TAB_LIMIT:
+            visual.press(qmp, "tab")
+            time.sleep(0.25)
+    raise RuntimeError("serial-bound warning could not be focused; no acknowledgement")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("iso", type=Path)
@@ -525,6 +795,14 @@ def main():
             process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors)
             try:
                 qmp = visual.QMP(monitor, timeout=30)
+                # The earliest QMP sample is cumulative from backend creation.
+                # Guest boot is not paused, so earlier activity belongs to this
+                # first window rather than being assumed absent.
+                initial_block = fixture_block_counters(qmp)
+                empty_block = {role: (0,) * len(QMP_MUTATION_FIELDS)
+                               for role in QMP_FIXTURE_ROLES.values()}
+                io_windows = {"initial_qmp": fixture_block_window(empty_block, initial_block)}
+                report["fixture_block_io"] = io_windows
                 agent = visual.GuestControl(agent_socket, timeout=30)
                 report["graphical_vt"] = visual.wait_for_ready(serial, process, 480, stderr)
                 report["wayland_agent"] = agent.wait_ready(timeout=90)
@@ -534,22 +812,60 @@ def main():
                 # The guest test channel follows the actual Localzet UI and
                 # stages only a serial-bound review. It never confirms install.
                 initial = wait_for_installer(qmp, args.out, records)
-                if not initial["active_frame"]:
-                    raise RuntimeError("upstream Bootstrap is not visible before handoff")
-                report["handoff_ui"] = agent.call(
-                    "installer_prepare_test", timeout=INSTALLER_GUEST_FLOW_TIMEOUT,
+                report["source_onboarding_actions"] = []
+                source_boundary = complete_bootstrap_source(
+                    qmp, agent, args.out, records, initial, report["source_onboarding_actions"],
                 )
+                report["source_storage_boundary_frame"] = source_boundary["file"]
+                baseline = wait_for_handoff_record(evidence_file, process, timeout=60, phase="pre-handoff")
+                if (baseline.get("graph_attestation_ready") is not True
+                        or baseline.get("source_id") != EXPECTED_SOURCE_ID):
+                    raise RuntimeError("no untouched storage baseline for the expected Localzet source")
+                report["pre_handoff_source_id"] = baseline["source_id"]
+                capture_chooser_and_acknowledge(qmp, agent, args.out, records, report)
+                pre_stage = fixture_block_counters(qmp)
+                io_windows["boot_to_pre_stage"] = fixture_block_window(initial_block, pre_stage)
+                try:
+                    report["handoff_ui"] = prepare_handoff_and_preserve_refusal(
+                        agent, evidence_file, process, report,
+                    )
+                finally:
+                    # On the expected typed refusal, the observation-only wait
+                    # has completed and the guest is still running untouched.
+                    # Sample before any review call, failure frame or VM exit.
+                    post_attempt = fixture_block_counters(qmp) if process.poll() is None else None
+                    attempt_window = fixture_block_window(pre_stage, post_attempt)
+                    io_windows["attempt_before_review_or_teardown"] = attempt_window
+                    if report.get("review_refusal_observation"):
+                        # Fixed fixture roles and counter categories only; no raw stats.
+                        for label, window in (
+                            ("boot-to-review", io_windows["boot_to_pre_stage"]),
+                            ("review-to-refusal-observer", attempt_window),
+                        ):
+                            if window["status"] != "observed":
+                                print(f"review-target QMP {label}: unavailable", flush=True)
+                                continue
+                            for role in ("keep", "readonly", "luks"):
+                                categories = window["roles"][role]
+                                up = ",".join(categories["increased"]) or "none"
+                                down = ",".join(categories["regressed"]) or "none"
+                                print(
+                                    f"review-target QMP {label} {role}: increased={up} regressed={down}",
+                                    flush=True,
+                                )
                 storage_record = wait_for_handoff_record(evidence_file, process)
-                storage_record["ui"] = agent.call("installer_review_state", timeout=90)
+                storage_record["ui"] = agent.call(
+                    "installer_review_state", timeout=INSTALLER_REVIEW_STATE_RPC_TIMEOUT,
+                )
                 storage_record["final_confirmation_started"] = False
                 review_frame = frame(qmp, args.out, "07-final-review", records)
                 storage_record["frame"] = review_frame
-                report["status"] = "serial-bound-final-review-captured"
                 report["target_serial"] = TARGET_SERIAL
                 report["final_review"] = require_post_handoff_evidence(
                     storage_record, TARGET_SERIAL, report["before"],
-                    {p.name: digest(p) for p in disks},
+                    {p.name: digest(p) for p in disks}, firmware=args.firmware,
                 )
+                report["status"] = "serial-bound-final-review-captured"
                 report["confirmation_ui"] = storage_record["ui"]
                 report["storage_phase"] = storage_record["phase"]
                 report["installer_state"] = storage_record["installer_state"]
@@ -575,7 +891,8 @@ def main():
                 if qmp:
                     qmp.close()
                 guest_records = read_evidence(evidence_file)
-                storage_record = next((r for r in guest_records if r.get("type") == "storage"), None)
+                storage_record = next((r for r in guest_records if r.get("type") == "storage"
+                                       and r.get("phase") == "pre-handoff"), None)
                 try:
                     report["backend_assessment"] = assess_backend(storage_record or {})
                 except (KeyError, TypeError, ValueError) as error:
@@ -583,11 +900,19 @@ def main():
                 report["after"] = {p.name: digest(p) for p in disks}
                 report["disks_unchanged"] = report["before"] == report["after"]
                 (args.out / "manifest.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+                if report.get("review_refusal_observation"):
+                    # Report only fixed fixture roles and post-teardown equality.
+                    # Equal final bytes do not exclude a transient mutation.
+                    for role, path in zip(("target", "keep", "readonly", "luks"), disks, strict=True):
+                        unchanged = report["before"][path.name] == report["after"][path.name]
+                        verdict = "unchanged" if unchanged else "changed"
+                        print(f"review-target fixture SHA256 after teardown {role}: {verdict}",
+                              flush=True)
                 if not report["disks_unchanged"]:
                     raise RuntimeError("a disposable disk changed before final confirmation")
                 if "error" not in report:
                     # In this path `guided.targets` are potential choices;
-                    # only Subiquity's configured serial-bound plan is active.
+                    # only Subiquity's attested applied model is active.
                     if ("backend_assessment_error" in report
                             and report.get("status") != "serial-bound-final-review-captured"):
                         raise RuntimeError(report["backend_assessment_error"])

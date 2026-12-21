@@ -1,0 +1,254 @@
+name: Partition baseline — real Ubuntu UEFI
+on:
+  push:
+    branches: [fix/installer-gtk-live-activation]
+    paths: ['.github/workflows/partition-ubuntu-efi-baseline.yml']
+permissions:
+  contents: read
+jobs:
+  ubuntu-efi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    steps:
+      - name: Install scratch VM tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf cloud-image-utils ubuntu-cloudimage-keyring gdisk
+      - name: Verify the official Ubuntu image and prepare isolated disks
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/lz-ubuntu-efi.XXXXXXXX")"
+          printf 'LZ_VM_DIR=%s\n' "$dir" >> "$GITHUB_ENV"
+          cd "$dir"
+          base=https://cloud-images.ubuntu.com/releases/resolute/release
+          img=ubuntu-26.04-server-cloudimg-amd64.img
+          download() {
+            curl --fail --silent --show-error --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 240 "$base/$1" -o "$1"
+          }
+          download SHA256SUMS
+          download SHA256SUMS.gpg
+          gpgv --keyring /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg SHA256SUMS.gpg SHA256SUMS
+          awk -v file="$img" '($2 == file || $2 == "*" file) && length($1)==64 && $1 !~ /[^0-9a-f]/ {print $1 "  " file; n++} END {exit n!=1}' SHA256SUMS > image.sha256
+          download "$img"
+          sha256sum --strict -c image.sha256
+          cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
+          # Оригинал только для чтения; VM пишет исключительно в QCOW2 overlay.
+          chmod 400 "$img"
+          qemu-img create -f qcow2 -F qcow2 -b "$dir/$img" system.qcow2
+          qemu-img resize system.qcow2 8G
+          cat > meta-data <<'EOF'
+          instance-id: lz-ubuntu-efi-fixture
+          local-hostname: lz-ubuntu-efi-fixture
+          EOF
+          cat > user-data <<'EOF'
+          #cloud-config
+          users: []
+          disable_root: true
+          ssh_pwauth: false
+          package_update: false
+          package_upgrade: false
+          network: {config: disabled}
+          write_files:
+            - path: /usr/local/sbin/lz-ubuntu-efi-proof
+              permissions: '0755'
+              content: |
+                #!/bin/bash
+                set -euo pipefail
+                test -d /sys/firmware/efi
+                . /etc/os-release
+                test "$ID:$VERSION_ID" = ubuntu:26.04
+                mountpoint -q /boot/efi
+                root_dev="$(findmnt -rn -o SOURCE /)"
+                esp_dev="$(findmnt -rn -o SOURCE /boot/efi)"
+                disk="$(lsblk -dnro PKNAME "$root_dev")"
+                test -n "$disk"
+                test "$disk" = "$(lsblk -dnro PKNAME "$esp_dev")"
+                test "$root_dev" != "$esp_dev"
+                test "$(lsblk -dnro PTTYPE "/dev/$disk")" = gpt
+                test "$(lsblk -dnro FSTYPE "$esp_dev")" = vfat
+                if [[ -e /var/lib/lz-efi-fixture/provisioned ]]; then
+                  if blkid -L cidata >/dev/null 2>&1 || blkid -L CIDATA >/dev/null 2>&1; then
+                    exit 1
+                  fi
+                  scratch=/dev/disk/by-partuuid/70cc6447-ad18-421c-b3e6-dad24bbb0b53
+                  if [[ -b "$scratch" ]]; then
+                    test "$(lsblk -dnro PKNAME "$scratch")" = "$disk"
+                    test "$scratch" -ef "$root_dev" && exit 1
+                    test "$scratch" -ef "$esp_dev" && exit 1
+                    dd if="$scratch" bs=512 count=1 status=none | grep -aFxq LZ_PARTITION_ONLY_SCRATCH_FIXTURE
+                    printf 'LZ_UBUNTU_NATIVE_UEFI_WITH_SCRATCH_OK\n' >/dev/ttyS0
+                  else
+                    printf 'LZ_UBUNTU_NATIVE_UEFI_WITHOUT_SEED_OK\n' >/dev/ttyS0
+                  fi
+                  systemctl --no-block poweroff
+                else
+                  install -d -m 0700 /var/lib/lz-efi-fixture
+                  touch /var/lib/lz-efi-fixture/provisioned
+                  printf 'LZ_UBUNTU_NATIVE_UEFI_FIRST_BOOT_OK\n' >/dev/ttyS0
+                  systemctl --no-block poweroff
+                fi
+            - path: /etc/systemd/system/lz-ubuntu-efi-proof.service
+              content: |
+                [Unit]
+                Description=Localzet isolated Ubuntu UEFI fixture
+                After=local-fs.target
+                [Service]
+                Type=oneshot
+                ExecStart=/usr/local/sbin/lz-ubuntu-efi-proof
+                [Install]
+                WantedBy=multi-user.target
+          runcmd:
+            - [systemctl, daemon-reload]
+            - [systemctl, enable, lz-ubuntu-efi-proof.service]
+            - [/usr/local/sbin/lz-ubuntu-efi-proof]
+          EOF
+          cloud-localds --disk-format raw seed.raw user-data meta-data
+      - name: Verify three Ubuntu UEFI boots and preserved GPT contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$LZ_VM_DIR"
+          # Without KVM the offline first boot can wait for network-online; keep bounded time for a clean shutdown.
+          run_vm() {
+            local log="$1"; shift
+            timeout --kill-after=10s 330s qemu-system-x86_64 \
+              -machine q35,accel=kvm:tcg -cpu max -smp 2 -m 2048 -nic none \
+              -nodefaults -display none -monitor none -serial stdio -no-reboot \
+              -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+              -drive if=pflash,format=raw,unit=1,file="$LZ_VM_DIR/vars.fd" \
+              -drive if=none,format=qcow2,id=os,file="$LZ_VM_DIR/system.qcow2" \
+              -device virtio-blk-pci,drive=os,bootindex=1 "$@" 2>&1 | tee "$log"
+          }
+          run_vm "$RUNNER_TEMP/lz-ubuntu-efi-first.log" \
+            -drive if=none,format=raw,readonly=on,id=seed,file="$LZ_VM_DIR/seed.raw" \
+            -device virtio-blk-pci,drive=seed
+          tr -d '\r' < "$RUNNER_TEMP/lz-ubuntu-efi-first.log" | grep -Fxq LZ_UBUNTU_NATIVE_UEFI_FIRST_BOOT_OK
+          run_vm "$RUNNER_TEMP/lz-ubuntu-efi-second.log"
+          tr -d '\r' < "$RUNNER_TEMP/lz-ubuntu-efi-second.log" | grep -Fxq LZ_UBUNTU_NATIVE_UEFI_WITHOUT_SEED_OK
+          # Снимок уже загрузившейся Ubuntu; не используем loop, NBD или устройство хоста.
+          qemu-img convert -f qcow2 -O raw system.qcow2 coexist.raw
+          test -f coexist.raw && test ! -L coexist.raw
+          bytes="$(stat -c %s coexist.raw)"
+          test "$bytes" -eq 8589934592
+          start=$((bytes / 512))
+          end=$((start + 131071))
+          sfdisk --json coexist.raw > gpt-before.json
+          sha256sum vars.fd > vars.sha256
+          protected_hash() {
+            local first="$1" last="$2"
+            dd if=coexist.raw iflag=skip_bytes,count_bytes bs=8M \
+              skip="$((first * 512))" count="$(((last - first + 1) * 512))" status=none | sha256sum
+          }
+          read -r first last < <(python3 -c 'import json; d=json.load(open("gpt-before.json"))["partitiontable"]; assert d["label"]=="gpt" and d["sectorsize"]==512 and 34<=d["firstlba"]<=2048 and d["firstlba"]<d["lastlba"]<=16777182; print(d["firstlba"],d["lastlba"])')
+          old_hash="$(protected_hash "$first" "$last")"
+          truncate -s +128M coexist.raw
+          # Меняем ровно GPT в копии, добавляя раздел за старой границей диска.
+          sgdisk --move-second-header coexist.raw
+          sgdisk --new=0:"$start":"$end" coexist.raw
+          sfdisk --json coexist.raw > gpt-new.json
+          part="$(python3 - "$start" "$end" <<'PY'
+          import json, sys
+          a = json.load(open("gpt-before.json"))["partitiontable"]
+          b = json.load(open("gpt-new.json"))["partitiontable"]
+          assert a["id"] == b["id"] and a["firstlba"] == b["firstlba"]
+          sig = lambda p: {k:v for k,v in p.items() if k != "node"}
+          old = {p["uuid"]: sig(p) for p in a["partitions"]}
+          new = {p["uuid"]: p for p in b["partitions"]}
+          assert all(k in new and sig(new[k]) == v for k,v in old.items())
+          assert all(p["start"] + p["size"] <= a["lastlba"] + 1 for p in old.values())
+          added = [p for k,p in new.items() if k not in old]
+          assert len(added) == 1 and len(b["partitions"]) == len(a["partitions"]) + 1
+          p = added[0]
+          start,end = map(int,sys.argv[1:])
+          assert p["start"] == start and p["size"] == end-start+1
+          num = p["node"].removeprefix(b["device"]).removeprefix("p")
+          assert num.isascii() and num.isdecimal() and int(num)>0
+          print(num)
+          PY
+          )"
+          sgdisk --partition-guid="$part:70cc6447-ad18-421c-b3e6-dad24bbb0b53" coexist.raw
+          sfdisk --json coexist.raw > gpt-final.json
+          python3 - "$start" "$end" <<'PY'
+          import json, os, sys
+          before = json.load(open("gpt-new.json"))["partitiontable"]
+          after = json.load(open("gpt-final.json"))["partitiontable"]
+          assert before["id"] == after["id"] and before["sectorsize"] == after["sectorsize"] == 512
+          start, end = map(int,sys.argv[1:])
+          assert after["partitions"] == [
+              dict(p, uuid="70CC6447-AD18-421C-B3E6-DAD24BBB0B53") if p["start"] == start else p
+              for p in before["partitions"]
+          ]
+          marker = b"LZ_PARTITION_ONLY_SCRATCH_FIXTURE\n"
+          fd = os.open("coexist.raw", os.O_RDWR | os.O_NOFOLLOW)
+          try:
+              assert os.fstat(fd).st_size == 8589934592 + 134217728
+              assert 8589934592 <= start*512 <= (end+1)*512-len(marker) < os.fstat(fd).st_size
+              assert os.pwrite(fd, marker, start * 512) == len(marker)
+              os.fsync(fd)
+          finally:
+              os.close(fd)
+          PY
+          test "$(protected_hash "$first" "$last")" = "$old_hash"
+          sha256sum --strict -c vars.sha256
+          printf 'LZ_EXISTING_UBUNTU_GPT_PARTITIONS_UNCHANGED_BEFORE_BOOT\n'
+          chmod 400 coexist.raw
+          qemu-img create -f qcow2 -F raw -b "$LZ_VM_DIR/coexist.raw" coexist.qcow2
+          # Проверяем загрузку Ubuntu после добавления раздела на тот же GPT.
+          mv system.qcow2 baseline.qcow2
+          mv coexist.qcow2 system.qcow2
+          run_vm "$RUNNER_TEMP/lz-ubuntu-efi-scratch.log"
+          sed -E 's/\r//g; s/^(\x1B\[K)+//' "$RUNNER_TEMP/lz-ubuntu-efi-scratch.log" | grep -Fx LZ_UBUNTU_NATIVE_UEFI_WITH_SCRATCH_OK
+          # После штатной загрузки Ubuntu может писать в свой rootfs. Сверяем
+          # GPT, новый раздел и существующий EFI System Partition (ESP).
+          qemu-img convert -f qcow2 -O raw system.qcow2 coexist-after-boot.raw
+          sfdisk --json coexist-after-boot.raw > gpt-after-boot.json
+          python3 - "$start" "$end" <<'PY'
+          import hashlib, json, os, stat, sys
+          before = json.load(open("gpt-final.json"))["partitiontable"]
+          after = json.load(open("gpt-after-boot.json"))["partitiontable"]
+          def stable(table):
+              return {k: ([{n:v for n,v in p.items() if n != "node"} for p in value]
+                          if k == "partitions" else value)
+                      for k, value in table.items() if k != "device"}
+          assert stable(before) == stable(after), "GPT changed during Ubuntu boot"
+          start, end = map(int, sys.argv[1:])
+          def extent_digest(path, first, last):
+              fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+              with os.fdopen(fd, "rb") as stream:
+                  meta = os.fstat(stream.fileno())
+                  assert stat.S_ISREG(meta.st_mode) and meta.st_size == 8589934592 + 134217728
+                  assert 0 < first * 512 < (last + 1) * 512 <= meta.st_size
+                  stream.seek(first * 512)
+                  remaining = (last - first + 1) * 512
+                  digest = hashlib.sha256()
+                  while remaining:
+                      chunk = stream.read(min(remaining, 1048576))
+                      assert chunk, "short partition extent read"
+                      digest.update(chunk)
+                      remaining -= len(chunk)
+                  return digest.hexdigest()
+          assert 8589934592 <= start * 512 < (end + 1) * 512
+          def unchanged(first, last):
+              return extent_digest("coexist.raw", first, last) == extent_digest("coexist-after-boot.raw", first, last)
+          assert unchanged(start, end), "scratch partition changed during Ubuntu boot"
+          esp_type = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+          esp, = [p for p in before["partitions"] if p["type"].lower() == esp_type]
+          esp_first, esp_last = esp["start"], esp["start"] + esp["size"] - 1
+          assert before["firstlba"] <= esp_first <= esp_last < start
+          assert unchanged(esp_first, esp_last), "existing EFI partition changed during Ubuntu boot"
+          print("LZ_UBUNTU_NATIVE_UEFI_POSTBOOT_ESP_UNCHANGED")
+          print("LZ_UBUNTU_NATIVE_UEFI_POSTBOOT_GPT_AND_SCRATCH_UNCHANGED")
+          PY
+          sha256sum --strict -c image.sha256
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: partition-ubuntu-efi-serial
+          path: ${{ runner.temp }}/lz-ubuntu-efi-*.log
+          if-no-files-found: ignore
+          retention-days: 7

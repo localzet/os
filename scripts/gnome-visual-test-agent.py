@@ -90,7 +90,7 @@ OPERATIONS = NO_ARGUMENTS | {
     "close_app", "open_app", "open_page", "open_popup", "select_theme",
     "wait_window", "wait_popup", "set_display_scale", "media_control",
     "wait_media_control_state", "glass_state", "installer_action", "installer_inspect",
-    "installer_select", "installer_prepare_test", "installer_review_state",
+    "installer_select", "installer_stage_test", "installer_prepare_test", "installer_review_state",
 }
 INSTALLER_PAGES = {
     "confirmation": ("ready to install", "review your choices", "confirm installation",
@@ -108,8 +108,20 @@ INSTALLER_PAGES = {
     "software": ("third-party software", "proprietary software", "стороннее программное обеспечение", "проприетарное"),
     "storage": ("disk setup", "disk partitioning", "erase disk and install", "manual partitioning", "install alongside", "настройка диска", "разметка диска", "стереть диск", "ручная разметка", "ручная установка", "установить рядом"),
 }
+SOURCE_ONBOARDING_PAGES = {
+    "language", "accessibility", "keyboard", "network", "installer-update",
+    "try-install", "installation-mode", "applications", "software",
+}
+SOURCE_ADVANCE = {"next", "continue", "далее", "продолжить"}
+SOURCE_UPDATE_SKIP = {"skip", "пропустить"}
+SOURCE_INTERACTIVE_LABELS = {"interactive installation", "интерактивная установка"}
+SOURCE_AUTOMATED_LABELS = {
+    "automated with autoinstall file", "automated with landscape", "автоматическая установка",
+    "автоматизированно с помощью файла автоустановки", "автоматизированно с landscape",
+}
 INSTALLER_ACTIONS = {
     "next": {"next", "continue", "далее", "продолжить", "skip", "пропустить"},
+    "source-next": SOURCE_ADVANCE | SOURCE_UPDATE_SKIP,
 }
 STORAGE_OPTIONS = {
     "alongside": {
@@ -141,6 +153,7 @@ SELECTABLE_CONTROL_ROLES = {
 INSTALLER_ACTION_PAGES = {
     # Storage navigation is allowed only after an exact safe choice is verified.
     "next": set(INSTALLER_PAGES) - {"confirmation", "guided-storage"},
+    "source-next": SOURCE_ONBOARDING_PAGES,
 }
 INSTALLER_BRAND_TOKENS = ("ubuntu", "localzet")
 INSTALLER_APP_TOKENS = ("bootstrap", "install", "установ")
@@ -153,14 +166,41 @@ INSTALLER_CONFIRM_LABELS = {
 }
 INSTALLER_TEST_TARGET = "LZ_UI_TARGET"
 INSTALLER_TEST_IDENTITY = f"serial:{INSTALLER_TEST_TARGET}"
+INSTALLER_TEST_TARGET_LABEL = f"Target disk: {INSTALLER_TEST_TARGET}"
+INSTALLER_TEST_ROW_ROLES = {"list item", "list box", "table row"}
+INSTALLER_TEST_REVIEW = "Подготовить и открыть финальную проверку Ubuntu"
+INSTALLER_TEST_WARNING = (
+    "Я понимаю, что все разделы и данные на диске "
+    f"{INSTALLER_TEST_IDENTITY} будут удалены"
+)
+# GtkLabel mnemonic relations take precedence over a GtkEntry LABEL.
 INSTALLER_TEST_ACCOUNT = {
-    "Full name": "Localzet Disposable Test",
-    "Username": "localzet-test",
-    "Password": "Localzet-Test-12345!",
-    "Confirm password": "Localzet-Test-12345!",
+    "Ваше имя": "Localzet Disposable Test",
+    "Имя пользователя": "localzet-test",
+    "Пароль": "Localzet-Test-12345!",
+    "Повторите пароль": "Localzet-Test-12345!",
 }
 SUBIQUITY_SOCKET = Path("/run/subiquity/socket")
 INSTALLER_TEST_FLOW_TIMEOUT = 360.0
+# GTK allows the privileged helper 110 s; keep time for its completion on GLib.
+INSTALLER_CHOOSER_CLOSE_TIMEOUT = 125.0
+INSTALLER_REVIEW_STATE_TIMEOUT = 120.0
+PREPARE_DIAGNOSTIC_CODES = {
+    "restart-rejected", "restart-transport", "restart-response",
+    "review-timeout", "review-backend-error", "review-state", "review-interactive",
+    "review-probe", "review-target", "review-unverified", "review-baseline",
+}
+PREPARE_DIAGNOSTIC_LABEL = "Не удалось безопасно подготовить проверку Ubuntu. Код: {}."
+# Match public, static GTK status labels only. Never return arbitrary UI text.
+INSTALLER_CHOOSER_REFUSALS = {
+    "Системный помощник не ответил вовремя. Диск не изменён.": "helper-timeout",
+    "Не удалось запустить системный помощник. Диск не изменён.": "helper-unavailable",
+    "Не удалось подготовить проверку Ubuntu. Проверьте права Live-сеанса и повторите попытку.":
+        "helper-prepare-refused",
+    "Системный помощник отклонил запрос. Диск не изменён.": "helper-rejected",
+    "Системный помощник вернул неполный ответ. Диск не изменён.": "helper-response-invalid",
+    "Ubuntu не подтвердила подготовку финальной проверки.": "review-not-verified",
+}
 MEDIA_CONTROLS = {
     "pause": "Пауза",
     "play": "Воспроизвести",
@@ -206,6 +246,7 @@ def validate_request(request: object) -> tuple[int, str, dict[str, str]]:
         "installer_action": {"action", "page"},
         "installer_inspect": {"page"},
         "installer_select": {"page", "option"},
+        "installer_stage_test": {"stage"},
         "wait_popup": {"popup"},
     }.get(operation, set())
     if set(arguments) != required:
@@ -232,6 +273,8 @@ def validate_request(request: object) -> tuple[int, str, dict[str, str]]:
             raise RequestError("unsupported installer UI action or page")
         if page not in INSTALLER_ACTION_PAGES[action]:
             raise RequestError("installer UI action is not allowed on this page")
+    if operation == "installer_stage_test" and arguments["stage"] not in {"open", "select", "focus"}:
+        raise RequestError("unsupported fixed installer stage")
     if operation == "installer_inspect" and arguments.get("page") not in {
         "storage", "filesystem-encryption",
     }:
@@ -640,7 +683,7 @@ def _session_is_graphical_user() -> None:
 
 
 def _installer_chooser_window(*, timeout: float = 45.0,
-                              deadline: float | None = None):
+                              deadline: float | None = None, allow_focus_request: bool = True):
     import pyatspi
 
     deadline = min(time.monotonic() + timeout, deadline or float("inf"))
@@ -658,7 +701,7 @@ def _installer_chooser_window(*, timeout: float = 45.0,
             return active[0]
         if len(windows) > 1:
             raise RuntimeError("multiple Localzet Installer windows are visible")
-        if len(windows) == 1 and not focus_requested:
+        if allow_focus_request and len(windows) == 1 and not focus_requested:
             focus_requested = True
             try:
                 windows[0].queryComponent().grabFocus()
@@ -812,39 +855,46 @@ def _wait_chooser_control(name: str, roles: set[str], *, timeout: float = 45.0,
     )
 
 
-def _select_test_target(nodes, *, deadline: float) -> dict:
+def _require_test_target(row, *, selected: bool) -> tuple:
     import pyatspi
 
-    target_name = f"Target disk: {INSTALLER_TEST_TARGET}"
-    row, _window, _nodes = _wait_chooser_control(
-        target_name, {"list item", "list box", "table row"},
-        timeout=90.0, deadline=deadline,
-    )
-    if not _has_accessible_state(row, pyatspi.STATE_ENABLED):
-        raise RuntimeError("fixed disposable target row is not enabled")
-    if not _has_accessible_state(row, pyatspi.STATE_SELECTABLE):
+    # GTK 4 maps GtkAccessibleState.DISABLED to SENSITIVE, not ENABLED.
+    states = row.getState()
+    if not states.contains(pyatspi.STATE_SENSITIVE):
+        raise RuntimeError("fixed disposable target row is not sensitive")
+    if not states.contains(pyatspi.STATE_SELECTABLE):
         raise RuntimeError("fixed disposable target row is not selectable")
+    parent = row.parent
+    children = [parent.getChildAtIndex(i) for i in range(parent.getChildCount())]
+    indexes = [i for i, node in enumerate(children)
+               if _node_name(node) == INSTALLER_TEST_TARGET_LABEL]
+    if len(indexes) != 1:
+        raise RuntimeError("fixed disposable target row is not unique in its list")
+    selected_indexes = [i for i, node in enumerate(children)
+                        if node.getState().contains(pyatspi.STATE_SELECTED)]
+    if selected_indexes != (indexes if selected else []):
+        raise RuntimeError("unexpected disk selection in the Localzet chooser")
+    return parent, indexes[0]
+
+
+def _wait_test_target(*, deadline: float):
+    return _wait_chooser_control(
+        INSTALLER_TEST_TARGET_LABEL, INSTALLER_TEST_ROW_ROLES, timeout=90.0, deadline=deadline,
+    )
+
+
+def _select_test_target(*, deadline: float) -> None:
+    row, _window, _nodes = _wait_test_target(deadline=deadline)
+    parent, index = _require_test_target(row, selected=False)
     try:
-        actions = row.queryAction()
-        if actions.nActions == 1:
-            selected = actions.doAction(0)
-        elif actions.nActions == 0:
-            parent = row.parent
-            selection = parent.querySelection()
-            indexes = [index for index in range(parent.getChildCount())
-                       if _node_name(parent.getChildAtIndex(index)) == target_name]
-            if len(indexes) != 1:
-                raise RuntimeError("target row is not uniquely selectable in its list")
-            selected = selection.selectChild(indexes[0])
-        else:
-            raise RuntimeError("target row exposes ambiguous actions")
+        # GtkListBox.SelectChild is the native selection API. GtkListBoxRow's
+        # generic Action list can expose unrelated actions, not a row click.
+        selected = parent.querySelection().selectChild(index)
     except Exception as error:
-        if isinstance(error, RuntimeError):
-            raise
         raise RuntimeError("AT-SPI could not select the fixed disposable target") from error
-    if selected is False or not _has_accessible_state(row, pyatspi.STATE_SELECTED):
-        raise RuntimeError("AT-SPI did not confirm the selected disposable target")
-    return {"serial": INSTALLER_TEST_TARGET, "selected": True}
+    if selected is not True:
+        raise RuntimeError("AT-SPI did not select the fixed disposable target")
+    _require_test_target(row, selected=True)
 
 
 def _set_test_entry(nodes, label: str, value: str, *, password: bool = False) -> None:
@@ -852,8 +902,8 @@ def _set_test_entry(nodes, label: str, value: str, *, password: bool = False) ->
 
     roles = {"text", "text entry", "entry", "password text"}
     control = _unique_named_control(nodes, label, roles)
-    if not _has_accessible_state(control, pyatspi.STATE_ENABLED):
-        raise RuntimeError(f"test field {label!r} is not enabled")
+    if not _has_accessible_state(control, pyatspi.STATE_SENSITIVE):
+        raise RuntimeError(f"test field {label!r} is not sensitive")
     try:
         editable = control.queryEditableText()
         if editable.setTextContents(value) is False:
@@ -869,55 +919,69 @@ def _set_test_entry(nodes, label: str, value: str, *, password: bool = False) ->
         raise RuntimeError(f"AT-SPI could not populate test field {label!r}") from error
 
 
-def _activate_test_checkbox(nodes, *, deadline: float) -> None:
+def _test_acknowledgement_state(*, checked: bool, deadline: float, wait: bool = True):
     import pyatspi
 
-    control, _window, _nodes = _wait_chooser_control(
-        "I understand this disk will be erased", {"check box", "checkbox"},
-        timeout=45.0, deadline=deadline,
-    )
-    control_deadline = min(time.monotonic() + 45.0, deadline)
-    while (not _has_accessible_state(control, pyatspi.STATE_ENABLED)
-           and time.monotonic() < control_deadline):
-        time.sleep(0.25)
-        control, _window, _nodes = _wait_chooser_control(
-            "I understand this disk will be erased", {"check box", "checkbox"},
-            timeout=1.0, deadline=deadline,
+    # The checkbox's explicit initial accessibility label is replaced by
+    # GtkCheckButton.set_label once the serial-bound plan arrives.
+    roles = {"check box", "checkbox"}
+    if wait:
+        control, window, nodes = _wait_chooser_control(
+            INSTALLER_TEST_WARNING, roles, deadline=deadline,
         )
-    if not _has_accessible_state(control, pyatspi.STATE_ENABLED):
-        raise RuntimeError("disposable disk acknowledgement did not become enabled")
-    if not _has_accessible_state(control, pyatspi.STATE_CHECKED):
-        try:
-            actions = control.queryAction()
-            if actions.nActions != 1 or not actions.doAction(0):
-                raise RuntimeError("AT-SPI could not acknowledge the disposable disk")
-        except Exception as error:
-            if isinstance(error, RuntimeError):
-                raise
-            raise RuntimeError("AT-SPI could not acknowledge the disposable disk") from error
-    if not _has_accessible_state(control, pyatspi.STATE_CHECKED):
-        raise RuntimeError("destructive acknowledgement was not reflected in the UI")
+    else:
+        # Keyboard permission is a passive reading, not a focus request or
+        # interaction with a foreign window/crash dialog to "fix" focus.
+        window = _installer_chooser_window(deadline=deadline, allow_focus_request=False)
+        nodes = _chooser_descendants(window)
+        control = _unique_named_control(nodes, INSTALLER_TEST_WARNING, roles)
+    row = _unique_named_control(nodes, INSTALLER_TEST_TARGET_LABEL, INSTALLER_TEST_ROW_ROLES)
+    _require_test_target(row, selected=True)
+    button = _unique_named_control(nodes, INSTALLER_TEST_REVIEW, {"button", "push button"})
+    if button.getState().contains(pyatspi.STATE_SENSITIVE):
+        raise RuntimeError("final review must still be disabled before test account entry")
+    state = control.getState()
+    if not state.contains(pyatspi.STATE_SENSITIVE):
+        raise RuntimeError("serial-bound acknowledgement is not sensitive")
+    if state.contains(pyatspi.STATE_CHECKED) != checked:
+        raise RuntimeError("unexpected acknowledgement state for the fixed disposable target")
+    if not window.getState().contains(pyatspi.STATE_ACTIVE):
+        raise RuntimeError("Localzet chooser lost focus")
+    return {
+        "window": _node_name(window), "target_serial": INSTALLER_TEST_TARGET,
+        "target_selected": True, "warning": _node_name(control),
+        "checked": checked, "focused": state.contains(pyatspi.STATE_FOCUSED),
+    }, nodes
 
 
-def _activate_test_review(nodes, *, deadline: float) -> str:
+def _activate_test_review(*, deadline: float) -> str:
     import pyatspi
 
-    button, _window, _nodes = _wait_chooser_control(
-        "Open final review", {"button", "push button"},
-        timeout=45.0, deadline=deadline,
-    )
     control_deadline = min(time.monotonic() + 45.0, deadline)
-    while (not _has_accessible_state(button, pyatspi.STATE_ENABLED)
+    button, window, nodes = _wait_chooser_control(
+        INSTALLER_TEST_REVIEW, {"button", "push button"},
+        timeout=45.0, deadline=control_deadline,
+    )
+    while (not _has_accessible_state(button, pyatspi.STATE_SENSITIVE)
            and time.monotonic() < control_deadline):
         time.sleep(0.25)
-        button, _window, _nodes = _wait_chooser_control(
-            "Open final review", {"button", "push button"},
-            timeout=1.0, deadline=deadline,
+        button, window, nodes = _wait_chooser_control(
+            INSTALLER_TEST_REVIEW, {"button", "push button"},
+            timeout=1.0, deadline=control_deadline,
         )
-    if (not _has_accessible_state(button, pyatspi.STATE_ENABLED)
-            or button.queryAction().nActions != 1):
-        raise RuntimeError("final review action is not uniquely available")
-    if not button.queryAction().doAction(0):
+    if time.monotonic() >= control_deadline:
+        raise TimeoutError("The Localzet review action did not become ready in time")
+    row = _unique_named_control(nodes, INSTALLER_TEST_TARGET_LABEL, INSTALLER_TEST_ROW_ROLES)
+    _require_test_target(row, selected=True)
+    warning = _unique_named_control(nodes, INSTALLER_TEST_WARNING, {"check box", "checkbox"})
+    if (not warning.getState().contains(pyatspi.STATE_CHECKED)
+            or not window.getState().contains(pyatspi.STATE_ACTIVE)):
+        raise RuntimeError("final review requires the active, acknowledged disposable target")
+    actions = button.queryAction()
+    if (not _has_accessible_state(button, pyatspi.STATE_SENSITIVE)
+            or actions.nActions != 1 or actions.getName(0) != "click"):
+        raise RuntimeError("final review click is not uniquely available")
+    if not actions.doAction(0):
         raise RuntimeError("AT-SPI could not open the final Ubuntu review")
     return _node_name(button)
 
@@ -955,7 +1019,7 @@ def _subiquity_confirmation_state() -> str | None:
     return state
 
 
-def _installer_review_state(*, timeout: float = 120.0,
+def _installer_review_state(*, timeout: float = INSTALLER_REVIEW_STATE_TIMEOUT,
                             deadline: float | None = None) -> dict:
     import pyatspi
 
@@ -996,10 +1060,7 @@ def _installer_review_state(*, timeout: float = 120.0,
     raise TimeoutError(f"Ubuntu final confirmation screen was not observed: {last}")
 
 
-def _installer_prepare_test() -> dict:
-    """Run the disposable CI handoff through the actual GTK/AT-SPI UI."""
-    _session_is_graphical_user()
-    deadline = time.monotonic() + INSTALLER_TEST_FLOW_TIMEOUT
+def _fixed_test_disk(*, deadline: float) -> dict:
     completed = subprocess.run(
         ["/usr/lib/localzet/localzet-installer-helper", "inventory"],
         check=True, capture_output=True, text=True,
@@ -1027,30 +1088,73 @@ def _installer_prepare_test() -> dict:
             f"rotational={target_disk.get('rotational')!r}; blockers={details})"
         )
 
-    window = _open_installer_chooser(deadline=deadline)
-    nodes = _chooser_descendants(window)
-    target = _select_test_target(nodes, deadline=deadline)
-    for label, value in INSTALLER_TEST_ACCOUNT.items():
-        _set_test_entry(nodes, label, value, password=label in {"Password", "Confirm password"})
-    _activate_test_checkbox(nodes, deadline=deadline)
-    review_button = _activate_test_review(nodes, deadline=deadline)
+    return target_disk
 
-    # The GTK app closes after Subiquity accepts the staged review request.
-    close_deadline = min(time.monotonic() + 30, deadline)
+
+def _installer_stage_test(stage: str) -> dict:
+    """Only open or navigate the exact disposable target in the Localzet chooser."""
+    _session_is_graphical_user()
+    deadline = time.monotonic() + (5.0 if stage == "focus" else INSTALLER_TEST_FLOW_TIMEOUT)
+    if stage == "open":
+        _fixed_test_disk(deadline=deadline)
+        _open_installer_chooser(deadline=deadline)
+        row, window, _nodes = _wait_test_target(deadline=deadline)
+        _require_test_target(row, selected=False)
+        return {"window": _node_name(window), "target_serial": INSTALLER_TEST_TARGET,
+                "target_selected": False}
+    if stage == "select":
+        _fixed_test_disk(deadline=deadline)
+        _select_test_target(deadline=deadline)
+    elif stage != "focus":
+        raise RuntimeError("unsupported fixed installer stage")
+    state, _nodes = _test_acknowledgement_state(
+        checked=False, deadline=deadline, wait=stage != "focus",
+    )
+    return state
+
+
+def _wait_for_chooser_handoff(*, deadline: float) -> None:
+    close_deadline = min(time.monotonic() + INSTALLER_CHOOSER_CLOSE_TIMEOUT, deadline)
     while time.monotonic() < close_deadline:
-        if not any(_role_name(node) in {"frame", "window"} and _is_showing(node)
-                   and " ".join(_node_name(node).casefold().split()) == "localzet installer"
-                   for node in _accessible_nodes()):
-            break
+        windows = [node for node in _accessible_nodes()
+                   if _role_name(node) in {"frame", "window"} and _is_showing(node)
+                   and " ".join(_node_name(node).casefold().split()) == "localzet installer"]
+        if not windows:
+            return
+        if len(windows) != 1:
+            raise RuntimeError("Multiple Localzet chooser windows during the handoff")
+        for entry in _chooser_descendants(windows[0]):
+            if _role_name(entry) != "label" or not _is_showing(entry):
+                continue
+            name = _node_name(entry)
+            refusal = INSTALLER_CHOOSER_REFUSALS.get(name)
+            if refusal is None:
+                refusal = next((code for code in PREPARE_DIAGNOSTIC_CODES
+                                if name == PREPARE_DIAGNOSTIC_LABEL.format(code)), None)
+            if refusal is not None:
+                raise RuntimeError(f"Localzet chooser reported a handoff refusal: {refusal}")
         time.sleep(0.25)
-    else:
-        raise RuntimeError("Localzet Installer did not close after successful handoff")
-    review = _installer_review_state(timeout=120, deadline=deadline)
+    raise TimeoutError("Localzet chooser did not close before the handoff deadline; final review not verified")
+
+
+def _installer_prepare_test() -> dict:
+    """Fill the fixed CI account and open, but do not confirm, final review."""
+    _session_is_graphical_user()
+    deadline = time.monotonic() + INSTALLER_TEST_FLOW_TIMEOUT
+    target_disk = _fixed_test_disk(deadline=deadline)
+    _state, nodes = _test_acknowledgement_state(checked=True, deadline=deadline)
+    for label, value in INSTALLER_TEST_ACCOUNT.items():
+        _set_test_entry(nodes, label, value, password=label in {"Пароль", "Повторите пароль"})
+    review_button = _activate_test_review(deadline=deadline)
+
+    # Closing is not proof; a separate active Bootstrap review is required.
+    _wait_for_chooser_handoff(deadline=deadline)
+    review = _installer_review_state(timeout=INSTALLER_REVIEW_STATE_TIMEOUT, deadline=deadline)
     review.update({"target_serial": INSTALLER_TEST_TARGET,
                    "target_identity": INSTALLER_TEST_IDENTITY,
-                   "target_status": target_status,
-                   "target_rotational": target_rotational,
-                   "target_selected": target["selected"],
+                   "target_status": target_disk["status"],
+                   "target_rotational": target_disk["rotational"],
+                   "target_selected": True,
                    "review_action": review_button,
                    "ready": True})
     return review
@@ -1151,6 +1255,27 @@ def _installer_select(page: str, option: str) -> dict:
             "selected_option": selected}
 
 
+
+def _require_interactive_install_mode(nodes, pyatspi):
+    """Refuse the source-route action unless the native interactive radio is selected."""
+    applicable = []
+    for node in nodes:
+        if _role_name(node) not in SELECTABLE_CONTROL_ROLES or not _is_showing(node):
+            continue
+        label = " ".join(_node_name(node).casefold().split())
+        for mode, labels in (("interactive", SOURCE_INTERACTIVE_LABELS),
+                             ("automated", SOURCE_AUTOMATED_LABELS)):
+            if any(label == name or label.startswith(name + " ") for name in labels):
+                checked = any(_has_accessible_state(node, state) for state in (
+                    pyatspi.STATE_CHECKED, pyatspi.STATE_SELECTED, pyatspi.STATE_PRESSED,
+                ))
+                applicable.append((mode, checked))
+                break
+    if ([checked for mode, checked in applicable if mode == "interactive"] != [True]
+            or any(mode == "automated" and checked for mode, checked in applicable)):
+        raise RuntimeError("native interactive installation mode is not independently verified")
+
+
 def _installer_action(action: str, page: str) -> dict:
     """Activate one fixed non-destructive Bootstrap action through AT-SPI."""
     import pyatspi
@@ -1179,13 +1304,19 @@ def _installer_action(action: str, page: str) -> dict:
         )
 
     nodes = list(_descendants(window))
-    accessible_text = " ".join(_node_name(node).casefold() for node in nodes)
+    if action == "source-next" and normalized_title != "localzet os":
+        raise RuntimeError("source setup requires the exact active Localzet OS Bootstrap window")
+    text_nodes = (node for node in nodes if _is_showing(node)) if action == "source-next" else nodes
+    accessible_text = " ".join(_node_name(node).casefold() for node in text_nodes)
     page_marker = next((marker for marker in INSTALLER_PAGES[page]
                         if marker in accessible_text), None)
     if page_marker is None:
         raise RuntimeError(f"active installer window does not expose the {page} page")
 
     selected_option = None
+    if action == "source-next" and page == "installation-mode":
+        _require_interactive_install_mode(nodes, pyatspi)
+        selected_option = "interactive"
     if page == "storage":
         selected_option = _selected_storage_option(nodes, pyatspi)
         if selected_option != "erase":
@@ -1195,6 +1326,9 @@ def _installer_action(action: str, page: str) -> dict:
         if selected_option != "none":
             raise RuntimeError("refusing Next unless no-encryption is visibly selected")
 
+    button_labels = INSTALLER_ACTIONS[action]
+    if action == "source-next":
+        button_labels = SOURCE_UPDATE_SKIP if page == "installer-update" else SOURCE_ADVANCE
     matches = []
     for node in nodes:
         if _role_name(node) not in {"button", "push button"}:
@@ -1202,7 +1336,7 @@ def _installer_action(action: str, page: str) -> dict:
         if not _is_showing(node) or not _has_accessible_state(node, pyatspi.STATE_ENABLED):
             continue
         name = _node_name(node)
-        if name.casefold() not in INSTALLER_ACTIONS[action]:
+        if name.casefold() not in button_labels:
             continue
         try:
             if node.queryAction().nActions >= 1:
@@ -1872,8 +2006,28 @@ def _desktop_ready() -> dict:
     }
 
 
+def _application_icon_resolution(desktop_path: Path, lookup, theme_root: Path) -> dict:
+    result = {
+        "desktop": desktop_path.name, "icon": "", "resolved": None, "uses_upstream": False,
+    }
+    if not desktop_path.is_file():
+        return {**result, "problem": "missing-desktop-entry"}
+    entry = configparser.ConfigParser(interpolation=None)
+    entry.read(desktop_path, encoding="utf-8")
+    icon = entry.get("Desktop Entry", "Icon", fallback="")
+    result["icon"] = icon
+    if not icon:
+        return {**result, "problem": "missing-icon-key"}
+    resolved = lookup(icon)
+    result["resolved"] = str(resolved) if resolved is not None else None
+    if resolved is None:
+        return {**result, "problem": "unresolved-icon"}
+    if resolved.is_relative_to(theme_root):
+        return {**result, "problem": "local-icon-instead-of-upstream"}
+    return {**result, "uses_upstream": True}
+
+
 def _icon_resolution() -> dict:
-    import configparser
     import gi
     gi.require_version("Gtk", "4.0")
     from gi.repository import Gdk, Gio, Gtk
@@ -1927,6 +2081,17 @@ def _icon_resolution() -> dict:
             "uses_expected_upstream": uses_expected_upstream,
         })
 
+    def lookup_application_icon(icon_name: str) -> Path | None:
+        if not theme.has_icon(icon_name):
+            return None
+        paintable = theme.lookup_icon(
+            icon_name, None, 32, 1, Gtk.TextDirection.LTR,
+            Gtk.IconLookupFlags.NONE,
+        )
+        icon_file = paintable.get_file() if paintable else None
+        icon_path = icon_file.get_path() if icon_file else None
+        return Path(icon_path) if icon_path else None
+
     upstream = []
     for desktop_path in (
         Path("/usr/share/applications/org.gnome.Nautilus.desktop"),
@@ -1935,24 +2100,9 @@ def _icon_resolution() -> dict:
         Path("/usr/share/applications/org.gnome.Calculator.desktop"),
         Path("/usr/share/applications/org.gnome.TextEditor.desktop"),
     ):
-        if not desktop_path.is_file():
-            upstream.append({"desktop": desktop_path.name, "resolved": None})
-            continue
-        entry = configparser.ConfigParser(interpolation=None)
-        entry.read(desktop_path, encoding="utf-8")
-        icon_name = entry["Desktop Entry"].get("Icon", "")
-        paintable = theme.lookup_icon(
-            icon_name, None, 32, 1, Gtk.TextDirection.LTR,
-            Gtk.IconLookupFlags.NONE,
-        ) if icon_name else None
-        icon_file = paintable.get_file() if paintable else None
-        resolved = Path(icon_file.get_path()) if icon_file else None
-        upstream.append({
-            "desktop": desktop_path.name,
-            "icon": icon_name,
-            "resolved": str(resolved) if resolved else None,
-            "uses_upstream": bool(resolved and not resolved.is_relative_to(icon_root)),
-        })
+        upstream.append(
+            _application_icon_resolution(desktop_path, lookup_application_icon, icon_root)
+        )
     failures = []
     if theme_name != expected_icon_theme:
         failures.append(f"theme={theme_name!r}, expected={expected_icon_theme!r}")
@@ -1963,7 +2113,8 @@ def _icon_resolution() -> dict:
         for item in places if not item.get("uses_expected_upstream")
     )
     failures.extend(
-        f"application {item['desktop']} resolved to {item['resolved']!r}, expected upstream icon"
+        f"application {item['desktop']}: {item['problem']}, "
+        f"icon={item['icon']!r}, resolved={item['resolved']!r}; expected upstream icon"
         for item in upstream if not item.get("uses_upstream")
     )
     result = {
@@ -1986,6 +2137,8 @@ def _icon_resolution() -> dict:
 def dispatch(operation: str, arguments: dict[str, str]) -> dict:
     if operation == "state":
         return _state()
+    if operation == "installer_stage_test":
+        return _installer_stage_test(arguments["stage"])
     if operation == "installer_prepare_test":
         return _installer_prepare_test()
     if operation == "installer_review_state":

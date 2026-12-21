@@ -1,6 +1,19 @@
 name: Installation smoke (BIOS and UEFI)
 on:
   workflow_dispatch:
+    inputs:
+      exercise_offline_installer:
+        description: Run the no-network install and detached boot on generated VM files only
+        type: boolean
+        default: false
+      exercise_offline_password_login:
+        description: Also prove real disposable user password login after the isolated offline install and detached boot
+        type: boolean
+        default: false
+      prove_paused_offline_refusal:
+        description: Check fixed wrong disk and extra disk faults without ever resuming disposable VMs
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -8,6 +21,10 @@ on:
       - 'apps/localzet-installer/**'
       - 'scripts/qemu-install-smoke.py'
       - 'scripts/qemu-subiquity-install-smoke.py'
+      - 'scripts/qemu_offline_installer.py'
+      - 'scripts/offline-kernel-pool.py'
+      - 'tests/test_offline_kernel_pool.py'
+      - 'tests/test_qemu_offline_installer.py'
       - 'scripts/qemu-interactive-installer.py'
       - 'scripts/gnome-visual-test-agent.py'
       - 'tests/test_qemu_interactive_installer.py'
@@ -37,6 +54,10 @@ on:
       - 'apps/localzet-installer/**'
       - 'scripts/qemu-install-smoke.py'
       - 'scripts/qemu-subiquity-install-smoke.py'
+      - 'scripts/qemu_offline_installer.py'
+      - 'scripts/offline-kernel-pool.py'
+      - 'tests/test_offline_kernel_pool.py'
+      - 'tests/test_qemu_offline_installer.py'
       - 'scripts/qemu-interactive-installer.py'
       - 'scripts/gnome-visual-test-agent.py'
       - 'tests/test_qemu_interactive_installer.py'
@@ -68,7 +89,68 @@ concurrency:
 jobs:
   install:
     runs-on: ubuntu-26.04
-    timeout-minutes: 90
+    timeout-minutes: >-
+      ${{ (
+        github.repository == 'localzet/os' && (
+          (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/installer-gtk-live-activation' &&
+            (inputs.exercise_offline_installer || inputs.exercise_offline_password_login)) ||
+          (github.event_name == 'pull_request' && github.event.action == 'synchronize' &&
+            github.ref == 'refs/pull/235/merge' && github.event.pull_request.number == 235 &&
+            github.event.pull_request.draft == true &&
+            github.event.pull_request.head.repo.full_name == 'localzet/os' &&
+            github.event.pull_request.head.ref == 'fix/installer-gtk-live-activation' &&
+            github.event.pull_request.base.repo.full_name == 'localzet/os' && github.event.pull_request.base.ref == 'main' &&
+            github.event.after == github.event.pull_request.head.sha &&
+            github.event.before == 'efbd897ded499513cf89c7c6190ba572a6073548')
+        )
+      ) && 180 || 90 }}
+    env:
+      # One run on the next reviewed same-repo draft update. Later pushes do not opt in.
+      LOCALZET_DISPOSABLE_OFFLINE_EXERCISE: >-
+        ${{ (
+          github.repository == 'localzet/os' && (
+            (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/installer-gtk-live-activation' &&
+              (inputs.exercise_offline_installer || inputs.exercise_offline_password_login)) ||
+            (github.event_name == 'pull_request' && github.event.action == 'synchronize' &&
+              github.ref == 'refs/pull/235/merge' && github.event.pull_request.number == 235 &&
+              github.event.pull_request.draft == true &&
+              github.event.pull_request.head.repo.full_name == 'localzet/os' &&
+              github.event.pull_request.head.ref == 'fix/installer-gtk-live-activation' &&
+              github.event.pull_request.base.repo.full_name == 'localzet/os' && github.event.pull_request.base.ref == 'main' &&
+              github.event.after == github.event.pull_request.head.sha &&
+              github.event.before == 'efbd897ded499513cf89c7c6190ba572a6073548')
+          )
+        ) && '1' || '0' }}
+      LOCALZET_DISPOSABLE_OFFLINE_TTY_LOGIN: >-
+        ${{ (
+          github.repository == 'localzet/os' && (
+            (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/installer-gtk-live-activation' &&
+              inputs.exercise_offline_password_login) ||
+            (github.event_name == 'pull_request' && github.event.action == 'synchronize' &&
+              github.ref == 'refs/pull/235/merge' && github.event.pull_request.number == 235 &&
+              github.event.pull_request.draft == true &&
+              github.event.pull_request.head.repo.full_name == 'localzet/os' &&
+              github.event.pull_request.head.ref == 'fix/installer-gtk-live-activation' &&
+              github.event.pull_request.base.repo.full_name == 'localzet/os' && github.event.pull_request.base.ref == 'main' &&
+              github.event.after == github.event.pull_request.head.sha &&
+              github.event.before == 'efbd897ded499513cf89c7c6190ba572a6073548')
+          )
+        ) && '1' || '0' }}
+      LOCALZET_DISPOSABLE_PAUSED_FAULT_PROOF: >-
+        ${{ (
+          github.repository == 'localzet/os' && (
+            (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/installer-gtk-live-activation' &&
+              inputs.prove_paused_offline_refusal) ||
+            (github.event_name == 'pull_request' && github.event.action == 'synchronize' &&
+              github.ref == 'refs/pull/235/merge' && github.event.pull_request.number == 235 &&
+              github.event.pull_request.draft == true &&
+              github.event.pull_request.head.repo.full_name == 'localzet/os' &&
+              github.event.pull_request.head.ref == 'fix/installer-gtk-live-activation' &&
+              github.event.pull_request.base.repo.full_name == 'localzet/os' && github.event.pull_request.base.ref == 'main' &&
+              github.event.after == github.event.pull_request.head.sha &&
+              github.event.before == 'efbd897ded499513cf89c7c6190ba572a6073548')
+          )
+        ) && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - name: Install visual test dependencies
@@ -137,6 +219,7 @@ jobs:
             dist/upstream/casper-files.txt --boot-config dist/upstream/grub.cfg --initrd-default dist/upstream/default-layer.conf --locale ru \
             | tee dist/upstream/resolved-layers.txt
       - name: Build disposable Localzet Desktop ISO
+        id: disposable_iso
         run: |
           set -o pipefail
           sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_BASE_ISO_VERIFIED=1 \
@@ -144,9 +227,19 @@ jobs:
             bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/install-root" 2>&1 | tee dist/rootfs-build.log
           sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_BASE_ISO_VERIFIED=1 \
             LOCALZET_BASE_ISO="$LOCALZET_BASE_ISO" LOCALZET_ROOTFS_PROFILE=live LOCALZET_AUTOINSTALL_TEST=1 \
+            LOCALZET_LIVE_INSTALLER_MODE=autoinstall-test \
             bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/install-live-root" 2>&1 | tee dist/live-rootfs-build.log
-          sudo env LOCALZET_LIVE_ROOTFS="$RUNNER_TEMP/install-live-root" bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/install-root" \
+          sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_LIVE_INSTALLER_MODE=autoinstall-test \
+            LOCALZET_LIVE_ROOTFS="$RUNNER_TEMP/install-live-root" bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/install-root" \
             "$PWD/dist/localzet-subiquity-test.iso" "$LOCALZET_BASE_ISO" 2>&1 | tee dist/iso-assemble.log
+          echo "::group::Observe signed offline kernel packages (read-only)"
+          if ! timeout 180s python3 scripts/offline-kernel-pool.py \
+              --rootfs "$RUNNER_TEMP/install-root" \
+              --iso "$PWD/dist/localzet-subiquity-test.iso" \
+              --upstream-catalog "$PWD/dist/upstream/install-sources.yaml" 2>/dev/null; then
+            echo "::warning title=Offline kernel observation::Read-only evidence unavailable; install gates unchanged."
+          fi
+          echo "::endgroup::"
           sudo rm -rf -- "$RUNNER_TEMP/install-root" "$RUNNER_TEMP/install-live-root"
           rm -f -- "$LOCALZET_BASE_ISO" "$RUNNER_TEMP/ubuntu-SHA256SUMS" \
             "$RUNNER_TEMP/ubuntu-SHA256SUMS.gpg" "$RUNNER_TEMP/ubuntu-signature.status"
@@ -222,6 +315,90 @@ jobs:
         run: |
           [[ "$UEFI_RESULT" == success ]] || { echo "UEFI install failed: $UEFI_RESULT" >&2; exit 1; }
           [[ "$BIOS_RESULT" == success ]] || { echo "BIOS install failed: $BIOS_RESULT" >&2; exit 1; }
+      - name: Check paused single-target offline inventory (BIOS)
+        id: paused_bios
+        if: ${{ !cancelled() && steps.disposable_iso.outcome == 'success' }}
+        timeout-minutes: 8
+        run: |
+          iso=dist/localzet-subiquity-test.iso
+          checksum="$(sha256sum -- "$iso")"
+          python3 scripts/qemu_offline_installer.py "$iso" \
+            --iso-sha256 "${checksum%% *}" --disposable-ci --accel tcg --firmware bios
+      - name: Check paused single-target offline inventory (UEFI)
+        id: paused_uefi
+        if: ${{ !cancelled() && steps.disposable_iso.outcome == 'success' }}
+        timeout-minutes: 8
+        run: |
+          iso=dist/localzet-subiquity-test.iso
+          checksum="$(sha256sum -- "$iso")"
+          python3 scripts/qemu_offline_installer.py "$iso" \
+            --iso-sha256 "${checksum%% *}" --disposable-ci --accel tcg --firmware uefi \
+            --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd \
+            --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd
+      - name: Prove wrong and extra scratch disks are refused before resume (BIOS)
+        id: paused_fault_bios
+        if: ${{ !cancelled() && env.LOCALZET_DISPOSABLE_PAUSED_FAULT_PROOF == '1' && steps.disposable_iso.outcome == 'success' && steps.paused_bios.outcome == 'success' }}
+        timeout-minutes: 12
+        run: |
+          iso=dist/localzet-subiquity-test.iso
+          checksum="$(sha256sum -- "$iso")"
+          result=0
+          for fault in extra-writable wrong-backing; do
+            if ! python3 scripts/qemu_offline_installer.py "$iso" \
+                --iso-sha256 "${checksum%% *}" --disposable-ci --accel tcg --firmware bios \
+                --prove-paused-refusal "$fault"; then
+              result=1
+            fi
+          done
+          exit "$result"
+      - name: Prove wrong and extra scratch disks are refused before resume (UEFI)
+        id: paused_fault_uefi
+        if: ${{ !cancelled() && env.LOCALZET_DISPOSABLE_PAUSED_FAULT_PROOF == '1' && steps.disposable_iso.outcome == 'success' && steps.paused_uefi.outcome == 'success' }}
+        timeout-minutes: 12
+        run: |
+          iso=dist/localzet-subiquity-test.iso
+          checksum="$(sha256sum -- "$iso")"
+          result=0
+          for fault in extra-writable wrong-backing; do
+            if ! python3 scripts/qemu_offline_installer.py "$iso" \
+                --iso-sha256 "${checksum%% *}" --disposable-ci --accel tcg --firmware uefi \
+                --prove-paused-refusal "$fault" \
+                --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd \
+                --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd; then
+              result=1
+            fi
+          done
+          exit "$result"
+      - name: Exercise one-target offline install and detached boot (BIOS)
+        id: exercise_offline_bios
+        if: ${{ !cancelled() && env.LOCALZET_DISPOSABLE_OFFLINE_EXERCISE == '1' && steps.disposable_iso.outcome == 'success' && steps.paused_bios.outcome == 'success' }}
+        timeout-minutes: 45
+        run: |
+          iso=dist/localzet-subiquity-test.iso
+          checksum="$(sha256sum -- "$iso")"
+          login_args=()
+          if [[ "$LOCALZET_DISPOSABLE_OFFLINE_TTY_LOGIN" == 1 ]]; then
+            login_args+=(--exercise-password-login)
+          fi
+          python3 scripts/qemu_offline_installer.py "$iso" \
+            --iso-sha256 "${checksum%% *}" --disposable-ci --exercise-install "${login_args[@]}" \
+            --accel kvm --kvm-acl-user "$(id -un)" --firmware bios
+      - name: Exercise one-target offline install and detached boot (UEFI)
+        id: exercise_offline_uefi
+        if: ${{ !cancelled() && env.LOCALZET_DISPOSABLE_OFFLINE_EXERCISE == '1' && steps.disposable_iso.outcome == 'success' && steps.paused_uefi.outcome == 'success' }}
+        timeout-minutes: 45
+        run: |
+          iso=dist/localzet-subiquity-test.iso
+          checksum="$(sha256sum -- "$iso")"
+          login_args=()
+          if [[ "$LOCALZET_DISPOSABLE_OFFLINE_TTY_LOGIN" == 1 ]]; then
+            login_args+=(--exercise-password-login)
+          fi
+          python3 scripts/qemu_offline_installer.py "$iso" \
+            --iso-sha256 "${checksum%% *}" --disposable-ci --exercise-install "${login_args[@]}" \
+            --accel kvm --kvm-acl-user "$(id -un)" --firmware uefi \
+            --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd \
+            --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd
       - name: Upload install evidence (never test ISO or disks)
         if: always()
         uses: actions/upload-artifact@v4
@@ -244,8 +421,20 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install visual test dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y python3-pil python3-numpy python3-yaml tesseract-ocr tesseract-ocr-rus
+          # Only runner-provided Ubuntu packages; don't consult unrelated preinstalled feeds.
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          ubuntu_keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
+          if [[ ! -s "$ubuntu_sources" || ! -r "$ubuntu_keyring" ]]; then
+            echo "Missing the runner's Ubuntu archive sources or keyring" >&2
+            exit 1
+          fi
+          ubuntu_apt=(sudo apt-get
+            -o "Dir::Etc::sourcelist=$ubuntu_sources"
+            -o Dir::Etc::sourceparts=-
+            -o "Dir::Etc::trusted=$ubuntu_keyring"
+            -o Dir::Etc::trustedparts=-)
+          "${ubuntu_apt[@]}" -o APT::Update::Error-Mode=any update
+          "${ubuntu_apt[@]}" install -y python3-pil python3-numpy python3-yaml tesseract-ocr tesseract-ocr-rus
       - name: Validate scripts
         run: |
           make test
@@ -255,10 +444,22 @@ jobs:
           python3 -m py_compile scripts/qemu-install-smoke.py scripts/qemu-subiquity-install-smoke.py scripts/subiquity_autoinstall.py scripts/qemu_accel.py scripts/qemu_serial.py scripts/ubuntu_iso_layers.py scripts/snap_seed.py scripts/qemu-interactive-installer.py
       - name: Install build dependencies
         run: |
+          # Only runner-provided Ubuntu packages; don't consult unrelated preinstalled feeds.
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          ubuntu_keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
+          if [[ ! -s "$ubuntu_sources" || ! -r "$ubuntu_keyring" ]]; then
+            echo "Missing the runner's Ubuntu archive sources or keyring" >&2
+            exit 1
+          fi
+          ubuntu_apt=(sudo apt-get
+            -o "Dir::Etc::sourcelist=$ubuntu_sources"
+            -o Dir::Etc::sourceparts=-
+            -o "Dir::Etc::trusted=$ubuntu_keyring"
+            -o Dir::Etc::trustedparts=-)
           sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
-          sudo apt-get clean
-          sudo apt-get update
-          sudo apt-get install -y acl curl gpgv mmdebstrap ubuntu-keyring snapd squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf initramfs-tools-core fdisk e2fsprogs cryptsetup-bin
+          "${ubuntu_apt[@]}" clean
+          "${ubuntu_apt[@]}" -o APT::Update::Error-Mode=any update
+          "${ubuntu_apt[@]}" install -y acl curl gpgv mmdebstrap ubuntu-keyring snapd squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools qemu-system-x86 ovmf initramfs-tools-core fdisk e2fsprogs cryptsetup-bin
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
@@ -312,6 +513,7 @@ jobs:
           set -o pipefail
           sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_BASE_ISO_VERIFIED=1 \
             LOCALZET_BASE_ISO="$LOCALZET_BASE_ISO" LOCALZET_ROOTFS_PROFILE=live LOCALZET_LIVE_VISUAL_TEST=1 \
+            LOCALZET_LIVE_INSTALLER_MODE=interactive-test \
             bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/interactive-root" 2>&1 | tee dist/interactive-build.log
           test ! -e "$RUNNER_TEMP/interactive-root/usr/lib/localzet/vm-installed-ready.sh"
           # Evidence collector exists only in this private disposable visual build.
@@ -323,7 +525,8 @@ jobs:
           sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_BASE_ISO_VERIFIED=1 \
             LOCALZET_BASE_ISO="$LOCALZET_BASE_ISO" LOCALZET_ROOTFS_PROFILE=install \
             bash scripts/build-live-rootfs.sh "$RUNNER_TEMP/interactive-install-root" 2>&1 | tee dist/interactive-install-build.log
-          sudo env LOCALZET_LIVE_ROOTFS="$RUNNER_TEMP/interactive-root" bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/interactive-install-root" \
+          sudo env LOCALZET_DISPOSABLE_VM=1 LOCALZET_LIVE_INSTALLER_MODE=interactive-test \
+            LOCALZET_LIVE_ROOTFS="$RUNNER_TEMP/interactive-root" bash scripts/assemble-live-iso.sh "$RUNNER_TEMP/interactive-install-root" \
             "$RUNNER_TEMP/localzet-interactive-test.iso" "$LOCALZET_BASE_ISO" 2>&1 | tee dist/interactive-assemble.log
           sudo rm -rf -- "$RUNNER_TEMP/interactive-root" "$RUNNER_TEMP/interactive-install-root"
           rm -f -- "$LOCALZET_BASE_ISO"

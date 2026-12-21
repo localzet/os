@@ -6,6 +6,7 @@ import subprocess
 import time
 
 MARKER = b"LOCALZET_LIVE_READY\n"
+PREVIEW_MARKER = b"LOCALZET_LIVE_NO_PACKAGED_INSTALLER\n"
 
 
 def run(*args):
@@ -101,14 +102,83 @@ def serial_ready_messages(vt_number: int) -> tuple[bytes, bytes]:
     )
 
 
+def preview_installer_boundary(root: Path = Path("/")) -> bool | None:
+    """Witness absence of the packaged installer; this is not a storage write lock."""
+    mode_path = root / "usr/lib/localzet/live-installer-mode"
+    if mode_path.is_symlink():
+        raise ValueError("untrusted Live installer mode marker")
+    try:
+        mode = mode_path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        # Legacy synthetic boot has no Live mode marker; never emit preview evidence.
+        return None
+    if mode in ("interactive-test", "autoinstall-test"):
+        return None
+    if mode != "none":
+        raise ValueError("unknown Live installer mode")
+    cmdline = (root / "proc/cmdline").read_text().split()
+    if "cloud-init=disabled" not in cmdline:
+        raise ValueError("Live preview did not boot with cloud-init disabled")
+    if any(token == "autoinstall" or token.startswith(
+            ("autoinstall=", "subiquity.autoinstallpath=", "localzet.install-test=")
+    ) for token in cmdline):
+        raise ValueError("Live preview booted with an installer switch")
+    marker = root / "etc/cloud/cloud-init.disabled"
+    if marker.is_symlink() or not marker.is_file():
+        raise ValueError("Live preview cloud-init disable marker is missing")
+    if not (root / "cdrom/casper/localzet-live.squashfs").is_file():
+        raise ValueError("Live preview media witness is missing")
+    for relative in (
+        "autoinstall.yaml",
+        "run/subiquity/socket",
+        "snap/ubuntu-desktop-bootstrap",
+        "snap/ubuntu-desktop-installer",
+        "snap/subiquity",
+        "usr/bin/localzet-installer",
+        "usr/lib/localzet/localzet-installer-helper",
+        "usr/lib/localzet/install-desktop-bootstrap.sh",
+        "etc/sudoers.d/localzet-installer",
+        "cdrom/casper/localzet.squashfs",
+        "cdrom/casper/install-sources.yaml",
+    ):
+        path = root / relative
+        if path.exists() or path.is_symlink():
+            raise ValueError(f"installer path present in Live preview: {relative}")
+    return True
+
+
+def active_preview_services() -> str:
+    result = subprocess.run(
+        ("systemctl", "list-units", "--no-legend", "--plain", "--no-pager",
+         "--state=active,activating,reloading,deactivating",
+         "snap.ubuntu-desktop-bootstrap.subiquity-server.service",
+         "snap.ubuntu-desktop-installer.subiquity-server.service",
+         "snap.subiquity.subiquity-server.service",
+         "cloud-init-main.service", "cloud-init-local.service",
+         "cloud-init-network.service", "cloud-init.service",
+         "cloud-config.service", "cloud-final.service"),
+        capture_output=True, text=True, timeout=5, check=True,
+    )
+    return result.stdout.strip()
+
+
 def main():
     deadline = time.monotonic() + 240
     previous = None
     while time.monotonic() < deadline:
         reason = readiness()
         if isinstance(reason, int):
+            try:
+                preview = preview_installer_boundary()
+                if preview and active_preview_services():
+                    raise ValueError("installer or cloud-init service active in Live preview")
+            except (OSError, subprocess.SubprocessError, ValueError) as error:
+                serial_write(f"LOCALZET_LIVE_INSTALLER_BOUNDARY_FAILED {error}\n".encode())
+                return 1
             vt_marker, ready_marker = serial_ready_messages(reason)
-            return 0 if serial_write(vt_marker) and serial_write(ready_marker) else 1
+            if not (serial_write(vt_marker) and serial_write(ready_marker)):
+                return 1
+            return 0 if preview is None or serial_write(PREVIEW_MARKER) else 1
         if reason != previous:
             print(f"Live readiness: {reason}", flush=True)
             serial_write(f"LOCALZET_LIVE_WAIT {reason}\n".encode())
